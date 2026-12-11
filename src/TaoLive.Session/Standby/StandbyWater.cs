@@ -55,6 +55,7 @@ public sealed class StandbyWater : IAsyncDisposable
     private int _targetDurationSec;                     // 喂水清单 TARGETDURATION（见过的最大分片秒数）
     private int _variantIndex;                          // 当前变体档（令 3：0=最低码率；RampUp 逐档升，不清缓冲）
     private List<string> _variantUrls = [];             // 主清单变体按带宽升序（令 3）
+    private string? _currentResolution;                 // 当前档画面参数账（清单 RESOLUTION，老板 12-11 令「参数兼容闸」）：入池段随账
     private bool _depositChecked;                       // 共享水认证账：本路由是否已过源级认证闸（一源一验）
     private bool _depositBlocked;                       // 认证未过：该路由终身不 Deposit（只准自播）
     private readonly List<BufferedSegment> _window = new();  // 喂水滑动窗口（拍板 B）：暴露给内核的分片账
@@ -302,7 +303,7 @@ public sealed class StandbyWater : IAsyncDisposable
                     SessionTrace.Emit($"[共享水] 源级认证未过，该路由只准自播不入共享库：{_source.Url}");
             }
             if (_library is not null && !_depositBlocked)
-                _library.Deposit(seg.OriginUrl, data, seg.DurationMs, seg.PdtSec);   // 共享段库（定稿条 6；令 3 按源分池）：备道进水喂主画面
+                _library.Deposit(seg.OriginUrl, data, seg.DurationMs, seg.PdtSec, Volatile.Read(ref _currentResolution));   // 共享段库（定稿条 6；令 3 按源分池；12-11 令参数账随段）：备道进水喂主画面
             lock (_lock)
             {
                 if (!_segmentBytes.TryAdd(seg.ProxyId, data)) continue;
@@ -555,6 +556,7 @@ public sealed class StandbyWater : IAsyncDisposable
         lock (_lock) _variantUrls = variants.Select(v => v.Url).ToList();
         var idx = Math.Clamp(Volatile.Read(ref _variantIndex), 0, variants.Count - 1);
         var variantUrl = variants[idx].Url;
+        Volatile.Write(ref _currentResolution, variants[idx].Resolution);   // 当前档分辨率账（参数兼容闸）
         var body = await FetchTextAsync(new Uri(variantUrl), ct).ConfigureAwait(false);
         return (body, new Uri(variantUrl));
     }
@@ -744,15 +746,17 @@ public static class HlsParser
     }
 
     /// <summary>主清单变体行（双网抢水令 3 码率口径）。</summary>
-    public sealed record HlsVariant(long Bandwidth, string Url);
+    public sealed record HlsVariant(long Bandwidth, string Url, string? Resolution = null);
 
     /// <summary>主清单变体解析（双网抢水令 3「备路一律最低码率」）：#EXT-X-STREAM-INF 的
-    /// BANDWIDTH 升序排列（同带宽按出现序稳定）；主清单里非注释行即变体 URI。
+    /// BANDWIDTH 升序排列（同带宽按出现序稳定）；RESOLUTION=WxH 一并记（老板 12-11 令
+    /// 「参数兼容闸」：跨源命中仅同档分辨率兼容直喂）。主清单里非注释行即变体 URI。
     /// 无变体返回空表。</summary>
     public static List<HlsVariant> ParseVariants(string body, Uri baseUri)
     {
         var result = new List<HlsVariant>();
         long pendingBandwidth = 0;
+        string? pendingResolution = null;
         foreach (var raw in body.Split('\n'))
         {
             var line = raw.TrimEnd('\r').Trim();
@@ -761,12 +765,31 @@ public static class HlsParser
                 var m = System.Text.RegularExpressions.Regex.Match(line, "BANDWIDTH=(?<b>\\d+)");
                 long.TryParse(m.Success ? m.Groups["b"].Value : "0",
                     System.Globalization.CultureInfo.InvariantCulture, out pendingBandwidth);
+                var r = System.Text.RegularExpressions.Regex.Match(line, "RESOLUTION=(?<r>\\d+x\\d+)");
+                pendingResolution = r.Success ? r.Groups["r"].Value : null;
                 continue;
             }
             if (line.StartsWith("#", StringComparison.Ordinal) || line.Length == 0) continue;
-            result.Add(new HlsVariant(pendingBandwidth, new Uri(baseUri, line).ToString()));
+            result.Add(new HlsVariant(pendingBandwidth, new Uri(baseUri, line).ToString(), pendingResolution));
             pendingBandwidth = 0;
+            pendingResolution = null;
         }
         return result.OrderBy(v => v.Bandwidth).ToList();
+    }
+
+    /// <summary>清单 MEDIA-SEQUENCE 账（老板 12-11 令「清单防回退」）：代理记上次序号，
+    /// 新拉清单序号倒退=CDN 滞后节点，沿用旧清单不喂旧段。解析不出返回 null。</summary>
+    public static long? ParseMediaSequence(string body)
+    {
+        foreach (var raw in body.Split('\n'))
+        {
+            var line = raw.TrimEnd('\r').Trim();
+            if (line.StartsWith("#EXT-X-MEDIA-SEQUENCE:", StringComparison.Ordinal))
+            {
+                var v = line["#EXT-X-MEDIA-SEQUENCE:".Length..].Trim();
+                return long.TryParse(v, System.Globalization.CultureInfo.InvariantCulture, out var seq) ? seq : null;
+            }
+        }
+        return null;
     }
 }

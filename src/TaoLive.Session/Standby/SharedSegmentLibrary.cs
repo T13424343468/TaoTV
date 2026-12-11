@@ -22,11 +22,12 @@ public sealed class SharedSegmentLibrary
     /// 三备/双网抢水路进水按源各立一本账，同源一个池互不挤占；换台不清水（令 4「备好的水不收」），
     /// 切回白得（令 8「切回立即从池接着播」）。</summary>
     public const long PerSourceMaxBytes = 8 * 1024 * 1024;
-    /// <summary>跨源对齐容差（秒，老板 12-10 令 2「按段地址/段序精确对齐」）：请求段与库内段
-    /// 绝对时刻差在此内才算同一段——对不上=缺号，等到了再补，绝不拿近似段顶数。</summary>
-    public const double PdtAlignToleranceSec = 0.5;
+    /// <summary>跨源对齐容差（秒，老板 12-11 令「接缝 ±0.1 秒」）：请求段与库内段
+    /// 绝对时刻差在此内才算同一段——对不上=缺号，等到了再补，绝不拿近似段顶数。
+    /// （旧 0.5 秒口径废：接缝重复帧上限随容差走，收到 ±0.1 秒杜绝可感知回跳。）</summary>
+    public const double PdtAlignToleranceSec = 0.1;
 
-    private sealed record Entry(byte[] Data, long DurationMs, double? PdtStartSec, long DepositedAtMs);
+    private sealed record Entry(byte[] Data, long DurationMs, double? PdtStartSec, long DepositedAtMs, string? Resolution);
 
     private readonly object _lock = new();
     private readonly long _maxBytes;
@@ -88,8 +89,10 @@ public sealed class SharedSegmentLibrary
     /// 跨频道不串水（URL 全局唯一），过期账 90 秒自清。</summary>
     public static SharedSegmentLibrary Shared { get; } = new();
 
-    /// <summary>入库（备道/蜂窝辅助抓到段即入）：总闸关或空账不进；超限从最旧逐出。</summary>
-    public void Deposit(string url, byte[] data, long durationMs, double? pdtStartSec = null)
+    /// <summary>入库（备道/蜂窝辅助抓到段即入）：总闸关或空账不进；超限从最旧逐出。
+    /// resolution=入池段画面参数账（清单 RESOLUTION，老板 12-11 令「参数兼容闸」）：
+    /// 跨源命中仅同档兼容直喂，不兼容回源——宁可这一段不白得，不让解码器重配出顿。</summary>
+    public void Deposit(string url, byte[] data, long durationMs, double? pdtStartSec = null, string? resolution = null)
     {
         if (!MasterEnabled || data.Length == 0) return;
         var nowMs = _clock.GetTimestampMs();
@@ -99,11 +102,11 @@ public sealed class SharedSegmentLibrary
             {
                 _bytes -= old.Data.Length;   // 同段重抓（直播头重叠）：覆盖旧账不重复计
                 _bytes += data.Length;
-                _segments[url] = new Entry(data, durationMs, pdtStartSec ?? old.PdtStartSec, nowMs);
+                _segments[url] = new Entry(data, durationMs, pdtStartSec ?? old.PdtStartSec, nowMs, resolution ?? old.Resolution);
             }
             else
             {
-                _segments[url] = new Entry(data, durationMs, pdtStartSec, nowMs);
+                _segments[url] = new Entry(data, durationMs, pdtStartSec, nowMs, resolution);
                 _bytes += data.Length;
             }
             Interlocked.Add(ref _depositedBytes, data.Length);
@@ -137,13 +140,21 @@ public sealed class SharedSegmentLibrary
     }
 
     /// <summary>按绝对时刻精确取水（老板 12-10 令 2「按段地址/段序精确对齐，缺号等到了再补，
-    /// 绝不跳段」）：请求段 [start,start+dur) 只与库内同一段对上（绝对时刻差在容差内、时长相当）
-    /// 才喂——废除旧「重叠过半就喂」近似口径（近似段喂进主画面=花屏，老板令「必须保证对齐啊！！！」）。
-    /// 对不上=缺号，返回未命中交调用方等到了再补（代理侧短候＋回源兜底），绝不拿别的段顶数。</summary>
+    /// 绝不跳段」；12-11 令接缝 ±0.1 秒）：请求段 [start,start+dur) 只与库内同一段对上（绝对时刻差
+    /// 在容差内、时长相当）才喂——废除旧「重叠过半就喂」近似口径（近似段喂进主画面=花屏，老板令
+    /// 「必须保证对齐啊！！！」）。对不上=缺号，返回未命中交调用方等到了再补（代理侧短候＋回源兜底），
+    /// 绝不拿别的段顶数。requestResolution=请求方画面参数账（非空时池内段分辨率必须一致才命中，
+    /// 老板 12-11 令「参数兼容闸」：不兼容回源，不让解码器重配出顿）。</summary>
     public bool TryTakeByPdt(double startSec, long durationMs, out byte[] data, out string? sourceUrl)
+        => TryTakeByPdt(startSec, durationMs, out data, out sourceUrl, out _, requestResolution: null);
+
+    /// <summary>精确取水全参版：matchedPdtSec=命中段绝对时刻账（代理 PTS 重写算偏移用）。</summary>
+    public bool TryTakeByPdt(double startSec, long durationMs, out byte[] data, out string? sourceUrl,
+        out double matchedPdtSec, string? requestResolution)
     {
         data = [];
         sourceUrl = null;
+        matchedPdtSec = 0;
         if (!MasterEnabled || durationMs <= 0) return false;
         var nowMs = _clock.GetTimestampMs();
         lock (_lock)
@@ -157,6 +168,9 @@ public sealed class SharedSegmentLibrary
                 var skew = Math.Abs(pdt - startSec);
                 if (skew > PdtAlignToleranceSec) continue;   // 段序对不上：缺号，绝不硬凑
                 if (Math.Abs(e.DurationMs - durationMs) > 1_500) continue;   // 时长不相当：不是同一段
+                if (requestResolution is not null && e.Resolution is not null
+                    && !string.Equals(e.Resolution, requestResolution, StringComparison.Ordinal))
+                    continue;   // 参数兼容闸：画面参数不一致不直喂（回源，不让解码器重配出顿）
                 if (skew < bestSkew) { bestSkew = skew; best = url; }
             }
             if (best is null) return false;
@@ -164,6 +178,7 @@ public sealed class SharedSegmentLibrary
             if (nowMs - entry.DepositedAtMs > EntryTtlMs) { DropLocked(best); return false; }
             data = entry.Data;
             sourceUrl = best;
+            matchedPdtSec = entry.PdtStartSec ?? startSec;
             Interlocked.Add(ref _servedBytes, data.Length);
             Interlocked.Increment(ref _servedCount);
             return true;

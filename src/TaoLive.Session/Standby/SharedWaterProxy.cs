@@ -19,11 +19,19 @@ namespace TaoLive.Session.Standby;
 /// </summary>
 public sealed class SharedWaterProxy : IAsyncDisposable
 {
-    /// <summary>缺号短候窗（毫秒，令 2「缺号等到了再补」）：跨源进水活跃时等本段入池的最长等待；
-    /// 超窗回源兜底，绝不因等水断粮。进水不活跃（跨源路死透）不候，直接回源。</summary>
-    public const int AlignWaitMs = 1_000;
+    /// <summary>缺号短候窗（毫秒，令 2「缺号等到了再补」；12-11 令「微卡顿：短候降窗」）：
+    /// 跨源进水活跃时等本段入池的最长等待；超窗回源兜底，绝不因等水断粮。进水不活跃
+    /// （跨源路死透）不候，直接回源。旧 1 秒口径废——直播边缘一次 1 秒阻塞直接吃掉库存，
+    /// 收到 200 毫秒内。</summary>
+    public const int AlignWaitMs = 200;
     /// <summary>跨源进水活跃窗（毫秒）：他池最近入库在此窗内才认定进水活跃、值得短候。</summary>
     public const int CrossFeedActiveMs = 10_000;
+    /// <summary>主清单短缓存（毫秒，12-11 令「清单短缓存」）：内核每次直播刷新都等一个源往返，
+    /// 缓存窗内复用上一份改写结果，砍掉大半回源。取 800 毫秒（直播刷新周期 2~6 秒的折半以下）。</summary>
+    public const int ManifestCacheMs = 800;
+    /// <summary>段序连续性容差（秒，老板 12-11 令「来源切换必须落在段边界上，±0.1 秒」）：
+    /// 跨源命中段起点与上一喂水段终点差超此值=接缝不齐，判缺号回源，绝不硬凑。</summary>
+    public const double SeamToleranceSec = 0.1;
 
     private readonly string _manifestUrl;                       // 主清单地址（票后真实流地址）
     private readonly IReadOnlyDictionary<string, string>? _headers;   // 装载请求头（UA/Referer 纪律同内核）
@@ -35,6 +43,12 @@ public sealed class SharedWaterProxy : IAsyncDisposable
     private readonly object _variantLock = new();
     private List<string> _variantUrls = [];      // 变体清单按带宽升序（令 3：先低码率出画）
     private int _variantIndex;                   // 当前变体档（0=最低；RampUp 逐档升）
+    private string? _currentResolution;          // 当前档画面参数账（清单 RESOLUTION，参数兼容闸）
+    private string? _manifestCacheBody;          // 主清单短缓存（12-11 令）：窗内复用改写结果
+    private long _manifestCacheAtMs;             // 缓存写入时刻（Environment.TickCount64 账）
+    private long _lastMediaSequence = -1;        // 清单防回退账（12-11 令）：上次喂出的 MEDIA-SEQUENCE
+    private double? _lastServedEndPdtSec;        // 段序连续性账（12-11 令）：上一喂水段终点绝对时刻（_seamLock 内读写）
+    private readonly object _seamLock = new();   // 段序账锁（double? 非原子，锁内读写）
     private HttpListener? _listener;
     private bool _disposed;
 
@@ -45,13 +59,15 @@ public sealed class SharedWaterProxy : IAsyncDisposable
     public int VariantIndex => Volatile.Read(ref _variantIndex);
 
     /// <summary>码率爬升（双网抢水令 3「上屏后逐步爬升」）：变体档 +1 封顶最高档；不清缓冲——
-    /// 新段从高档抓，旧窗照播，防水位归零引发弱灌误切。由会话层水位健康时定期调用。</summary>
+    /// 新段从高档抓，旧窗照播，防水位归零引发弱灌误切。由会话层水位健康时定期调用。
+    /// 升档沿清清单短缓存：下一拍清单请求立即按新档位改写（缓存不得跨档）。</summary>
     public void RampUp()
     {
         lock (_variantLock)
         {
             if (_variantIndex < _variantUrls.Count - 1) _variantIndex++;
         }
+        Volatile.Write(ref _manifestCacheBody, null);
     }
 
     public SharedWaterProxy(string manifestUrl, IReadOnlyDictionary<string, string>? headers,
@@ -151,36 +167,89 @@ public sealed class SharedWaterProxy : IAsyncDisposable
         }
     }
 
-    /// <summary>按序取水（定稿条 6＋双网抢水令 2）：本源池 URL 命中 → 本源池 PDT 精确对齐 →
-    /// 跨源池 PDT 精确对齐 → 缺号短候（跨源进水活跃时等本段入池，等到了再补，绝不跳段）→
-    /// 按需原址拉（拉到顺手入库）。</summary>
+    /// <summary>按序取水（定稿条 6＋双网抢水令 2＋12-11 无感知令）：本源池 URL 命中 → 本源池 PDT
+    /// 精确对齐 → 跨源池 PDT 精确对齐（命中段 PTS/PCR 重写平移到主源时间基，参数兼容闸＋段序
+    /// 连续性校验）→ 缺号短候（跨源进水活跃时等本段入池，等到了再补，绝不跳段）→ 按需原址拉
+    /// （拉到顺手入库）。</summary>
     private async Task<byte[]?> ServeSegmentAsync(string segUrl, CancellationToken ct)
     {
-        if (_library.TryTake(segUrl, out var hit)) return hit;
+        if (_library.TryTake(segUrl, out var hit)) { NoteServed(segUrl); return hit; }
         // 跨源对齐：主清单段记过 PDT 账才试（本源池先试——同源不同 CDN 地址；再跨源池）
         if (_library.TryGetPdt(segUrl, out var startSec, out var durMs))
         {
-            if (_library.TryTakeByPdt(startSec, durMs, out var aligned, out _)) return aligned;
-            if (TryTakeCrossSourcePdt(startSec, durMs, out var cross, out _)) return cross;
+            var resolution = Volatile.Read(ref _currentResolution);
+            if (_library.TryTakeByPdt(startSec, durMs, out var aligned, out _, out var alignedPdt, resolution))
+                return await ServeAlignedAsync(aligned, segUrl, startSec, durMs, alignedPdt, ct).ConfigureAwait(false);
+            if (TryTakeCrossSourcePdt(startSec, durMs, out var cross, out _, out var crossPdt, resolution))
+                return await ServeAlignedAsync(cross, segUrl, startSec, durMs, crossPdt, ct).ConfigureAwait(false);
             // 缺号短候（令 2「缺号等到了再补，绝不跳段」）：跨源进水活跃才候——进水死透不白等
-            if (CrossFeedActive() && await WaitForAlignedSegmentAsync(startSec, durMs, ct).ConfigureAwait(false))
-                return _library.TryTakeByPdt(startSec, durMs, out var late, out _) ? late
-                    : TryTakeCrossSourcePdt(startSec, durMs, out var lateCross, out _) ? lateCross : null;
+            if (CrossFeedActive() && await WaitForAlignedSegmentAsync(startSec, durMs, resolution, ct).ConfigureAwait(false))
+            {
+                if (_library.TryTakeByPdt(startSec, durMs, out var late, out _, out var latePdt, resolution))
+                    return await ServeAlignedAsync(late, segUrl, startSec, durMs, latePdt, ct).ConfigureAwait(false);
+                if (TryTakeCrossSourcePdt(startSec, durMs, out var lateCross, out _, out var lateCrossPdt, resolution))
+                    return await ServeAlignedAsync(lateCross, segUrl, startSec, durMs, lateCrossPdt, ct).ConfigureAwait(false);
+            }
         }
         var data = await _fetcher(new Uri(segUrl), _headers, ct).ConfigureAwait(false);
-        _library.Deposit(segUrl, data, durMs);   // 按需拉到的也入库：下拍备道/主画面互喂
+        _library.Deposit(segUrl, data, durMs, _library.TryGetPdt(segUrl, out var p, out var d) ? p : null,
+            Volatile.Read(ref _currentResolution));   // 按需拉到的也入库：下拍备道/主画面互喂（参数账随段）
+        NoteServed(segUrl);
         return data;
     }
 
+    /// <summary>对齐命中喂水（12-11 无感知令）：命中段起点与上一喂水段终点差超接缝容差=来源切换
+    /// 没落在段边界上，判缺号回源绝不硬凑；命中别源字节（URL 不同）先做 PTS/PCR 重写平移到主源
+    /// 时间基（偏移=主源段 PDT−别源段 PDT），内核零感知。重写不确定=原样喂（不挡播放）。</summary>
+    private async Task<byte[]> ServeAlignedAsync(byte[] data, string segUrl, double startSec, long durMs,
+        double matchedPdtSec, CancellationToken ct)
+    {
+        double? lastEnd;
+        lock (_seamLock) lastEnd = _lastServedEndPdtSec;
+        if (lastEnd is { } end && Math.Abs(startSec - end) > SeamToleranceSec)
+            return await FetchFallbackAsync(segUrl, ct).ConfigureAwait(false);   // 接缝不齐：回源，绝不硬凑
+        byte[] payload = data;
+        if (Math.Abs(matchedPdtSec - startSec) > 0.001)
+        {
+            // 别源时间基：PTS/PCR 统一平移（offset=主源段 PDT−别源段 PDT），时间轴与主源连续
+            var rewritten = TsTimestampRewriter.Rewrite(data, startSec - matchedPdtSec);
+            if (rewritten is not null) payload = rewritten;
+        }
+        NoteServed(segUrl);
+        return payload;
+    }
+
+    /// <summary>接缝不齐/短候落空的回源兜底：拉到顺手入库（参数账随段），喂水账照记。</summary>
+    private async Task<byte[]> FetchFallbackAsync(string segUrl, CancellationToken ct)
+    {
+        var data = await _fetcher(new Uri(segUrl), _headers, ct).ConfigureAwait(false);
+        _library.Deposit(segUrl, data, _library.TryGetPdt(segUrl, out var p, out var d) ? d : 0,
+            _library.TryGetPdt(segUrl, out var p2, out _) ? p2 : null,
+            Volatile.Read(ref _currentResolution));
+        NoteServed(segUrl);
+        return data;
+    }
+
+    /// <summary>喂水段序账（12-11 令）：上一喂水段终点绝对时刻=段起点+时长（PDT 账有则用）。</summary>
+    private void NoteServed(string segUrl)
+    {
+        if (_library.TryGetPdt(segUrl, out var p, out var d))
+            lock (_seamLock) _lastServedEndPdtSec = p + d / 1000.0;
+    }
+
     /// <summary>跨源池精确对齐取水（令 2/3：按源分池后跨池对齐——按源池＋全局辅助池都枚举，
-    /// 本源池除外）。命中返回字节与来源 URL。</summary>
-    private bool TryTakeCrossSourcePdt(double startSec, long durationMs, out byte[] data, out string? sourceUrl)
+    /// 本源池除外）。命中返回字节与来源 URL、命中段绝对时刻账（PTS 重写偏移用）。
+    /// requestResolution=参数兼容闸（12-11 令）：非空时池内段分辨率必须一致才命中。</summary>
+    private bool TryTakeCrossSourcePdt(double startSec, long durationMs, out byte[] data, out string? sourceUrl,
+        out double matchedPdtSec, string? requestResolution)
     {
         data = [];
         sourceUrl = null;
+        matchedPdtSec = 0;
         foreach (var pool in CrossPools())
         {
-            if (pool.TryTakeByPdt(startSec, durationMs, out data, out sourceUrl)) return true;
+            if (pool.TryTakeByPdt(startSec, durationMs, out data, out sourceUrl, out matchedPdtSec, requestResolution))
+                return true;
         }
         return false;
     }
@@ -201,16 +270,17 @@ public sealed class SharedWaterProxy : IAsyncDisposable
         return false;
     }
 
-    /// <summary>缺号短候（令 2）：每 100ms 探一次本段是否已入池（本源池/跨源池），最长 AlignWaitMs；
-    /// 等到返回 true（调用方重取），超窗返回 false 交回源兜底。</summary>
-    private async Task<bool> WaitForAlignedSegmentAsync(double startSec, long durationMs, CancellationToken ct)
+    /// <summary>缺号短候（令 2；12-11 令短候降窗）：每 50ms 探一次本段是否已入池（本源池/跨源池），
+    /// 最长 AlignWaitMs（200 毫秒）；等到返回 true（调用方重取），超窗返回 false 交回源兜底。</summary>
+    private async Task<bool> WaitForAlignedSegmentAsync(double startSec, long durationMs,
+        string? requestResolution, CancellationToken ct)
     {
         var deadline = Environment.TickCount64 + AlignWaitMs;
         while (Environment.TickCount64 < deadline)
         {
-            await Task.Delay(100, ct).ConfigureAwait(false);
-            if (_library.TryTakeByPdt(startSec, durationMs, out _, out _)) return true;
-            if (TryTakeCrossSourcePdt(startSec, durationMs, out _, out _)) return true;
+            await Task.Delay(50, ct).ConfigureAwait(false);
+            if (_library.TryTakeByPdt(startSec, durationMs, out _, out _, out _, requestResolution)) return true;
+            if (TryTakeCrossSourcePdt(startSec, durationMs, out _, out _, out _, requestResolution)) return true;
         }
         return false;
     }
@@ -221,6 +291,10 @@ public sealed class SharedWaterProxy : IAsyncDisposable
     /// 内核直连原址取分片——叠加机制不生效也不碍播放。</summary>
     private async Task<string?> BuildRewrittenManifestAsync(CancellationToken ct)
     {
+        // 主清单短缓存（12-11 令）：窗内复用上一份改写结果，砍掉大半回源（内核刷新周期 2~6 秒）
+        var cached = Volatile.Read(ref _manifestCacheBody);
+        if (cached is not null && Environment.TickCount64 - Volatile.Read(ref _manifestCacheAtMs) < ManifestCacheMs)
+            return cached;
         string body;
         try
         {
@@ -232,6 +306,7 @@ public sealed class SharedWaterProxy : IAsyncDisposable
         if (body.Contains("#EXT-X-ENDLIST", StringComparison.Ordinal)) return body;   // 点播/回看：不改写直通
         var baseUri = new Uri(_manifestUrl);
         var segments = HlsParser.ParseSegments(body, baseUri);
+        string? resolution = null;
         if (segments.Count == 0)
         {
             // 双网抢水令 3「换屏瞬间先低码率出画再爬升」：主清单（多档变体）→ 按当前档位
@@ -241,6 +316,7 @@ public sealed class SharedWaterProxy : IAsyncDisposable
             lock (_variantLock) _variantUrls = variants.Select(v => v.Url).ToList();
             var idx = Math.Clamp(VariantIndex, 0, variants.Count - 1);
             var variantUrl = variants[idx].Url;
+            resolution = variants[idx].Resolution;   // 当前档分辨率账（参数兼容闸）
             string variantBody;
             try
             {
@@ -253,8 +329,18 @@ public sealed class SharedWaterProxy : IAsyncDisposable
             if (segments.Count == 0) return variantBody;
             body = variantBody;
         }
+        // 清单防回退（12-11 令）：新拉清单 MEDIA-SEQUENCE 倒退=CDN 滞后节点，沿用缓存旧清单，
+        // 直播头绝不倒退（倒退=内核重取旧段重播=倒放）。无缓存账（首次/序号解析不出）放行。
+        var seq = HlsParser.ParseMediaSequence(body);
+        if (seq is { } s && Volatile.Read(ref _lastMediaSequence) is { } last && last >= 0 && s < last)
+        {
+            var cachedBody = Volatile.Read(ref _manifestCacheBody);
+            if (cachedBody is not null) return cachedBody;
+        }
         foreach (var seg in segments)
             _library.NotePdt(seg.OriginUrl, seg.PdtSec, seg.DurationMs);   // 主清单段 PDT 账（跨源对齐依据）
+        Volatile.Write(ref _currentResolution, resolution);   // 当前档分辨率账（参数兼容闸）
+        if (seq is { } ok) Volatile.Write(ref _lastMediaSequence, ok);
         var sb = new StringBuilder(body.Length + segments.Count * 24);
         foreach (var raw in body.Split('\n'))
         {
@@ -272,7 +358,10 @@ public sealed class SharedWaterProxy : IAsyncDisposable
             var abs = new Uri(baseUri, line.Trim()).ToString();
             sb.AppendLine($"/seg/{Convert.ToHexString(Encoding.UTF8.GetBytes(abs))}");
         }
-        return sb.ToString();
+        var rewrittenBody = sb.ToString();
+        Volatile.Write(ref _manifestCacheBody, rewrittenBody);   // 短缓存落账（防回退沿用也吃这份）
+        Volatile.Write(ref _manifestCacheAtMs, Environment.TickCount64);
+        return rewrittenBody;
     }
 
     private static string RewriteKeyLine(string line, Uri baseUri)

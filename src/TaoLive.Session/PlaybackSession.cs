@@ -30,6 +30,9 @@ public sealed class PlaybackSession : IPlaybackSession
     public const int MainSignalWaterFloorMs = 1_000;
     /// <summary>坏票轮换封顶：本次播放最多换新票次数（vc165 口径，超封顶上抛自救）。</summary>
     private const int MaxReissuePerPlay = 2;
+    /// <summary>接棒对齐容差（毫秒，老板 12-11 令「备源升主上屏也是 ±0.1 秒」）：跨源实测偏移
+    /// 新源落后超此值=对不齐不换屏，保持旧画面续播。</summary>
+    private const long SeamToleranceMs = 100;
     /// <summary>后台恢复重接阈值（毫秒）：后台超过此时长重接直播边缘（Shim ResumeAfterBackground 口径）。</summary>
     private const long ResumeRebuildThresholdMs = 10_000;
     /// <summary>源冷却窗（毫秒）：内核报错后此时长内视为源已知断供（vc177 断粮快切口径）。</summary>
@@ -857,8 +860,22 @@ public sealed class PlaybackSession : IPlaybackSession
             var feedUrl = target.TakeFeedUrl() ?? newSource.Url;   // 本地水整包喂入；非 HLS 直连原址
             var headers = BuildLoadHeaders(newSource, feedUrl);
             // 对帧原子切换（拍板 A）：预热命中直接激活；未命中现场预装载——旧画面全程播到激活沿，零冻结。
-            // 先对后播（先对后播批 2026-12-09）：对准参数随入，寻位在激活沿之前挂账落预装实例
-            var (switched, _) = await TryAtomicSwitchAsync(target, feedUrl, headers, alignOffsetMs, alignBackMs).ConfigureAwait(false);
+            // 先对后播（先对后播批 2026-12-09）：对准参数随入，寻位在激活沿之前挂账落预装实例。
+            // 接棒 ±0.1 秒闸（老板 12-11 令「备源升主上屏也是 ±0.1 秒」）：跨源实测偏移新源落后
+            // 超 0.1 秒=对不齐不换屏（aborted），保持旧画面续播，不走降级不黑屏。
+            var (switched, _, aborted) = await TryAtomicSwitchAsync(target, feedUrl, headers, alignOffsetMs, alignBackMs).ConfigureAwait(false);
+            if (aborted)
+            {
+                SessionTrace.Emit("[会话] 换屏放弃：跨源偏移超 ±0.1 秒对不齐（不达标不换屏）");
+                _currentSource = from;   // 账回滚：旧源继续在播，换屏计数与换线账一并还原
+                _failoverCount--;
+                if (from is not null)
+                {
+                    var oldIdx = _sources.FindIndex(s => s.SourceId == from.SourceId);
+                    if (oldIdx >= 0) _sourceIndex = oldIdx;
+                }
+                return false;
+            }
             if (switched)
             {
                 _lastLoadedUrl = feedUrl;
@@ -941,20 +958,22 @@ public sealed class PlaybackSession : IPlaybackSession
     /// 首帧）再激活。返回 false=内核不支持或预装载/激活失败，调用方走先停后建降级。
     /// 对帧对音（老板 2026-12-06 终版口径）：激活前指纹比对——同源硬比对双对上才激活；跨源感知
     /// 对齐算实测偏移随激活返回交寻位；指纹未就绪不空等、2 秒对不上落账，均走兜底
-    /// （直接激活+静音过渡已接住）。返回 (是否切换成功, 跨源实测偏移毫秒)。
+    /// （直接激活+静音过渡已接住）。返回 (是否切换成功, 跨源实测偏移毫秒, 是否放弃换屏)。
+    /// 接棒 ±0.1 秒闸（老板 12-11 令「备源升主上屏也是 ±0.1 秒」）：跨源实测偏移新源落后超
+    /// 0.1 秒=直播无法前进对准，aborted=true 交调用方放弃换屏（旧画面续播，不降级不黑屏）。
     /// 先对后播（先对后播批 2026-12-09，老板令「播几秒又突然退回去播」）：对准寻位前置到激活沿
     /// 之前——指纹比对后、激活前挂账（内核缺省目标=预装实例），激活出画即在对准位置；
     /// 旧口径激活后寻位=画面先露直播头再倒回重播，废。</summary>
-    private async Task<(bool Switched, long? CrossOffsetMs)> TryAtomicSwitchAsync(StandbyWater target, string feedUrl, IReadOnlyDictionary<string, string>? headers, long alignOffsetMs, long alignBackMs)
+    private async Task<(bool Switched, long? CrossOffsetMs, bool Aborted)> TryAtomicSwitchAsync(StandbyWater target, string feedUrl, IReadOnlyDictionary<string, string>? headers, long alignOffsetMs, long alignBackMs)
     {
-        if (_kernel is not IPreloadCapableKernel pre) return (false, null);
+        if (_kernel is not IPreloadCapableKernel pre) return (false, null, false);
         try
         {
             if (!ReferenceEquals(_preloadedRoute, target))
             {
                 // 未预热（或预热的是别的路）：现场预装载，旧画面继续播不被打断
                 var ok = await pre.PreloadAsync(feedUrl, headers, CancellationToken.None).ConfigureAwait(false);
-                if (!ok || _stopped) { await pre.DiscardPreloadedAsync().ConfigureAwait(false); return (false, null); }
+                if (!ok || _stopped) { await pre.DiscardPreloadedAsync().ConfigureAwait(false); return (false, null, false); }
             }
             // 对帧对音比对（终版口径①②③）：预热路径指纹已前置积累，即刻出结果；
             // 现场预装载指纹未就绪不空等直接兜底（静音过渡接住）
@@ -965,7 +984,11 @@ public sealed class PlaybackSession : IPlaybackSession
                     _preDecodeActive = true;
             }
             var crossOffsetMs = await CompareFingerprintsBeforeActivateAsync().ConfigureAwait(false);
-            if (_stopped) { await pre.DiscardPreloadedAsync().ConfigureAwait(false); return (false, null); }
+            if (_stopped) { await pre.DiscardPreloadedAsync().ConfigureAwait(false); return (false, null, false); }
+            // 接棒 ±0.1 秒闸（12-11 令）：跨源实测偏移新源落后超 0.1 秒=对不齐，放弃换屏
+            // （旧画面续播；负偏移直播无法前进，硬换=画面跳变，违背无感知口径）
+            if (crossOffsetMs is { } off && off < -SeamToleranceMs)
+                return (false, crossOffsetMs, true);
             // 先对后播（先对后播批 2026-12-09）：对准寻位挂账前置到激活沿之前——挂账由内核落预装
             // 实例（激活沿同步落位），出画即在对准位置。跨源指纹对上=按实测偏移回退（比 PDT 估算准）；
             // 否则沿 PDT 窗口/水位回退口径。负偏移（新源落后）直播无法前进，交 PDT 口径
@@ -976,15 +999,15 @@ public sealed class PlaybackSession : IPlaybackSession
             if (!await pre.ActivatePreloadedAsync(CancellationToken.None).ConfigureAwait(false))
             {
                 await pre.DiscardPreloadedAsync().ConfigureAwait(false);
-                return (false, null);
+                return (false, null, false);
             }
-            return (true, crossOffsetMs);
+            return (true, crossOffsetMs, false);
         }
         catch (Exception activateEx)
         {
             try { await pre.DiscardPreloadedAsync().ConfigureAwait(false); }
             catch (Exception discardEx) { SessionTrace.Emit($"[会话] 预装弃装失败不阻断：{discardEx.Message}（激活异常：{activateEx.Message}）"); }
-            return (false, null);
+            return (false, null, false);
         }
     }
 
