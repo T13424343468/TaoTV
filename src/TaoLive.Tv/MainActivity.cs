@@ -420,6 +420,7 @@ public partial class MainActivity : Activity
         {
             var pulse = new FramePulse();
             DateTimeOffset lastReport = DateTimeOffset.UtcNow;
+            DateTimeOffset? prevTickAt = null; // 零帧账：相邻两拍间隔（满 10 秒=中间确有 10 秒无帧）
             DateTimeOffset? startupFirstTick = null; // 起播流畅台账：本内核首个出帧时刻
             bool startupStallSeen = false;           // 起播稳定窗内卡顿疑点
             bool startupReported = false;            // 台账只记一次
@@ -470,17 +471,18 @@ public partial class MainActivity : Activity
                 {
                     startupFirstTick = atUtc;
                 }
+                // 零帧账修正（老板 12-12 令「修」，与手机同口径）：原挂 10 秒报点沿查 P95 窗，窗未暖
+                // （样本不足 5 个）即报「视频停滞」——首帧刚上屏就同秒误报假警报；且真停帧时帧拍停发，
+                // 本处理器根本不跑，原判据只会误报不会真报。改记相邻两拍间隔：间隔满 10 秒=中间确有 10 秒无帧。
+                if (prevTickAt is { } prevTick && atUtc - prevTick >= TimeSpan.FromSeconds(10))
+                {
+                    CrashNet.Record("[视频停滞] 出画中间隔 10 秒无视频帧（白屏只出声排查锚点）");
+                    c.NotifyVideoStall(); // vc87 停滞信号接入：记账归会话预防泵，窗内满 2 次预防换线
+                }
+                prevTickAt = atUtc;
                 if (atUtc - lastReport < TimeSpan.FromSeconds(10)) return;
                 lastReport = atUtc;
-                var p95 = pulse.WindowP95Ms();
-                // 真机反馈批#10 打点（2026-11-15）：出画中 10 秒零视频帧=「白屏只出声」排查锚点，
-                // 音视频齐 Ready 才 Playing，此态停帧指向视频解码/渲染层（ExoPlayer 无软解兜底，与 vc53 VLC 本质差异）
-                if (p95 is not { } ms)
-                {
-                    CrashNet.Record("[视频停滞] 出画中 10 秒无视频帧（白屏只出声排查锚点）");
-                    c.NotifyVideoStall(); // vc87 停滞信号接入：记账归会话预防泵，窗内满 2 次预防换线
-                    return;
-                }
+                if (pulse.WindowP95Ms() is not { } ms) return; // 窗未暖不出数：不判停滞（见上）不判平稳
                 // vc70 慢帧流接线：平稳疑点交会话记账（画面平稳优先令：壳层只埋点，攒满判线归预防泵）——
                 // 台账三张定案「画面不停地抖」=慢帧流坏线，既有自救全不触发，靠平稳账单独定罪换源
                 if (pulse.StallSuspicion)

@@ -8,7 +8,8 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <ApplicationId>com.taolive.phone</ApplicationId>
     <!-- AI 版基线纠偏批（2026-12-03 老板令「拿历史版本去做」）：以 vc26 为基线续号 vc27，AI 增强 + 全开关默认开 -->
-    <ApplicationVersion>32</ApplicationVersion>
+    <!-- 2026-12-12 修：内部版本号长期停在 32 没跟交付命名走，日志自证 vc32 被误读旧包——对齐交付线 vc36，此后随包递增 -->
+    <ApplicationVersion>36</ApplicationVersion>
     <ApplicationDisplayVersion>1.0</ApplicationDisplayVersion>
     <AndroidApplication>true</AndroidApplication>
     <SupportedOSPlatformVersion>24</SupportedOSPlatformVersion>

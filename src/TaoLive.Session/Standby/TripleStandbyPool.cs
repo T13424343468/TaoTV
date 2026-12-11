@@ -198,6 +198,8 @@ public sealed class TripleStandbyPool : IAsyncDisposable
 
     private void OnRouteReady(object? sender, StandbyWater route)
     {
+        // 连死账清零（首死重连令 12-12）：路就绪=真缓过来，之后再死算新一轮首死
+        lock (DeadStreakByUrl) DeadStreakByUrl[route.Source.Url] = 0;
         // 闸四修复（P1-5）：检查+置位合并为一次 CAS，双路同时就绪只放一条宣布冠军
         if (Interlocked.CompareExchange(ref _winnerAnnounced, 1, 0) != 0) return;
         try { WinnerReady?.Invoke(this, route); }
@@ -230,13 +232,15 @@ public sealed class TripleStandbyPool : IAsyncDisposable
         PromoteReplacement(route);
     }
 
-    // ============ 性能刀①：死源冷却账（2026-12-11 令） ============
-    // 判死即入 5 分钟冷却（进程级，跨池重建存活）：期内同源同网静默重连不回池——防双源台
-    // 另一源死时两条路撞墙空转；期满轻量探针试活（3 秒封顶），活才回池，探死重记冷却。
-    // 晋升其他候选不受冷却管；主路会话重装载口径不动（12-11 令「不要退避 等就是白等」）。
+    // ============ 死源处置（2026-12-12 令改「首死重连、连死冷却」） ============
+    // 首次判死：立即同源同网静默重连——瞬时抖动不罚 5 分钟白等；重连后再死（连死）才入 5 分钟
+    // 冷却（进程级，跨池重建存活）：期内同源同网静默重连不回池——防双源台另一源死时两条路撞墙
+    // 空转；期满轻量探针试活（3 秒封顶），活才回池，探死重记冷却。连死账挂路就绪沿清零
+    // （Ready=真缓过来，之后再死算新一轮首死）。晋升其他候选不受冷却管；主路会话重装载口径不动。
     private static readonly TimeSpan DeadCooldown = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(3);
     private static readonly Dictionary<string, long> DeadCooldownUntilMs = new(StringComparer.Ordinal);
+    private static readonly Dictionary<string, int> DeadStreakByUrl = new(StringComparer.Ordinal); // 连死账（进程级）
 
     /// <summary>冷却期满回池任务：期满探活，活才重建死源路（池已弃装/容量满则放弃）。</summary>
     private async Task CooldownRebuildAsync(StandbyWater deadRoute)
@@ -267,6 +271,12 @@ public sealed class TripleStandbyPool : IAsyncDisposable
                 DeadCooldownUntilMs[url] = _clock.GetTimestampMs() + (long)DeadCooldown.TotalMilliseconds;
             return;
         }
+        await RebuildDeadRouteAsync(deadRoute).ConfigureAwait(false);
+    }
+
+    /// <summary>首死立即重连（同源同网）：池未弃装且有余位才回，满位交晋升补槽。</summary>
+    private async Task RebuildDeadRouteAsync(StandbyWater deadRoute)
+    {
         lock (_lock)
         {
             if (_disposed || _routes.Count >= _cap) return;   // 池已弃装或容量满：不回池
@@ -274,10 +284,11 @@ public sealed class TripleStandbyPool : IAsyncDisposable
         await StartReplacementAsync(deadRoute.Source, deadRoute.NetworkIndex).ConfigureAwait(false);
     }
 
-    /// <summary>补位（铁律 9＋双网抢水令 5/6/7）：死槽先同源同网静默重连（令 6「哪张网断了重连
-    /// 哪张」，封顶 2 次、60 秒间隔重计），超封顶走既有补位晋升——死路即时除账弃装；族释放改判
-    /// 「无存活同族路才释放」（双网同源两路不误放族，防外族源挤进同族）；晋升路保持死路网序
-    /// （net1 候选须直连源或第二取票口在位，令 7 防盗链绑 IP）；耗尽→上抛（会话重装载死源带退避）。</summary>
+    /// <summary>补位（铁律 9＋双网抢水令 5/6/7）：死槽处置按「首死重连、连死冷却」口径（令 6
+    /// 「哪张网断了重连哪张」；首死立即同源同网重连顶槽不烧候选，连死入 5 分钟冷却并晋升新候选
+    /// 补槽）——死路即时除账弃装；族释放改判「无存活同族路才释放」（双网同源两路不误放族，防外族
+    /// 源挤进同族，首死重连沿族账不动）；晋升路保持死路网序（net1 候选须直连源或第二取票口在位，
+    /// 令 7 防盗链绑 IP）；耗尽→上抛（会话重装载死源带退避）。</summary>
     private void PromoteReplacement(StandbyWater deadRoute)
     {
         lock (_lock)
@@ -287,12 +298,23 @@ public sealed class TripleStandbyPool : IAsyncDisposable
         }
         _ = deadRoute.DisposeAsync().AsTask();   // 死路弃装（幂等，事件已发不再重复）
 
-        // 性能刀①：死源冷却——判死即记账 5 分钟，期内同源同网静默重连不回池（晋升照走补槽）；
-        // 期满由冷却任务轻量探针试活，活才回池。主路会话重装载口径不动。
-        // （原「同源同网静默重连 2 次/60 秒」被冷却账取代：判死即冷却，重试也是同样结果的白等。）
+        // 死源处置（2026-12-12 令「首死重连、连死冷却」）：首死立即同源同网静默重连顶槽——槽位由
+        // 重连路自己补上，不烧新候选；连死才入 5 分钟冷却（期满探针试活，活才回池）并晋升新候选补槽。
+        // 主路会话重装载口径不动。
+        int deadStreak;
+        lock (DeadStreakByUrl)
+        {
+            DeadStreakByUrl.TryGetValue(deadRoute.Source.Url, out deadStreak);
+            DeadStreakByUrl[deadRoute.Source.Url] = deadStreak + 1;
+        }
+        if (deadStreak == 0)
+        {
+            _ = Task.Run(() => RebuildDeadRouteAsync(deadRoute));   // 首死：立即重连，不罚白等
+            return;
+        }
         lock (DeadCooldownUntilMs)
             DeadCooldownUntilMs[deadRoute.Source.Url] = _clock.GetTimestampMs() + (long)DeadCooldown.TotalMilliseconds;
-        _ = Task.Run(() => CooldownRebuildAsync(deadRoute));
+        _ = Task.Run(() => CooldownRebuildAsync(deadRoute));    // 连死：入冷却，期满探活回池
 
         SourceInfo? promoted;
         lock (_lock)
