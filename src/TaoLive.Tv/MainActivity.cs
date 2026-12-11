@@ -1591,7 +1591,9 @@ public partial class MainActivity : Activity
                             continue;
                         }
                     }
-                    CrashNet.Record($"[探活] {ch.Name} 直连探活 HTTP {(int)res.StatusCode}（{HostOf(ep)}）");
+                    // [日志瘦身 2026-12-12 令] 正常探活结果不落账：预检 5 分钟一轮扫全台表，
+                    // 逐源落账=刷屏主犯；判死/异常沿（上方各条）保留，正常 HTTP 响应不写。
+                    // CrashNet.Record($"[探活] {ch.Name} 直连探活 HTTP {(int)res.StatusCode}（{HostOf(ep)}）");
                     } // using(res)：响应体用完即弃
                 }
             }

@@ -380,7 +380,7 @@ public partial class MainActivity : Activity
                     if (string.Equals(s.Url, url, StringComparison.Ordinal)) return true;
                 return false;
             };
-            CrashNet.Record("[接线] 内核埋点接线完成（帧节拍/首帧/故障/尺寸/取片/圆点/缓冲三档）");
+            CrashNet.Record("[接线] 内核埋点接线完成（帧节拍/首帧/故障/尺寸/取片/圆点/缓冲三档）", detail: true); // 2026-12-12 日志瘦身令：一次性装配确认非事件沿，详级
         }
 
         // 换台遮罩真实出画撤除（真机反馈批#11 续修 2026-11-15）：内核 Ready 即撤遮罩会露旧台冻结帧

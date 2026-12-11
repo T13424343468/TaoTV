@@ -1652,7 +1652,9 @@ public sealed class ExoPlayerKernel : KernelBase, IPlayerKernel, IPlayerKernelEx
                     : vSelected == 0
                         ? "视频轨未选中（疑本机解码器不支持，Media3 静默跳过）"
                         : "视频轨正常选中";
-                ExoPlayerKernel.DiagSink?.Invoke($"[视频轨盘点] 声明{vDeclared}路 选中{vSelected}路 {vVerdict}{vCodecs}");
+                // [日志瘦身 2026-12-12 令] 轨盘点属每次装载的正常进展，非事件沿非异常：详级落账
+                // （前缀 [详] 与会话层 SessionTrace.DetailTag 同值，内核层不依赖会话层故用字面量）
+                ExoPlayerKernel.DiagSink?.Invoke("[详][视频轨盘点] 声明" + vDeclared + "路 选中" + vSelected + "路 " + vVerdict + vCodecs);
             }
             catch { /* 打点不致命 */ }
         }
@@ -1744,8 +1746,9 @@ public sealed class ExoPlayerKernel : KernelBase, IPlayerKernel, IPlayerKernelEx
                 string name = decoderName ?? "未知";
                 bool software = name.StartsWith("OMX.google", StringComparison.Ordinal)
                     || name.StartsWith("c2.android", StringComparison.Ordinal);
+                // [日志瘦身 2026-12-12 令] 解码器初始化属每次装载的正常进展：详级落账（[详] 同 DetailTag）
                 ExoPlayerKernel.DiagSink?.Invoke(
-                    $"[DecoderInit] {name}（{(software ? "软解" : "硬解")}，初始化 {initializationDurationMs}ms）");
+                    "[详][DecoderInit] " + name + "（" + (software ? "软解" : "硬解") + "，初始化 " + initializationDurationMs + "ms）");
             }
             catch { /* 打点不致命 */ }
         }
