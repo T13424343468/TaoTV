@@ -17,7 +17,7 @@ bash build-phone-apk.sh || { echo "[失败] 手机包"; exit 1; }
 PHONE_APK=$(find src/TaoLive.Phone/bin/Release/net10.0-android36.0/android-arm64/publish -name "*-Signed.apk" | head -1)
 
 echo "=== [2/3] 电视 arm32（全量裁剪 AOT） $(date +%T) ==="
-for i in 1 2 3 4 5; do rm -rf src/TaoLive.Tv/obj src/TaoLive.Tv/bin 2>/dev/null for d in src/TaoLive.Tv/obj src/TaoLive.Tv/bin; do rm -rf "$d"; donefor d in src/TaoLive.Tv/obj src/TaoLive.Tv/bin; do rm -rf "$d"; done break; sleep 1; done
+for i in 1 2 3 4 5; do rm -rf src/TaoLive.Tv/obj src/TaoLive.Tv/bin 2>/dev/null && break; sleep 1; done
 dotnet publish src/TaoLive.Tv/TaoLive.Tv.csproj -c Release \
   -r android-arm -p:RunAOTCompilation=true -p:AndroidPackageFormat=apk \
   -p:AndroidBuildAbi=android-arm -p:AndroidSdkDirectory="$ANDROID_SDK" -p:JavaSdkDirectory="$JDK" \
@@ -27,7 +27,7 @@ TV32_APK=$(find src/TaoLive.Tv/bin/Release/net10.0-android36.0/android-arm/publi
 echo "[出包成功] $TV32_APK"; md5sum "$TV32_APK"
 
 echo "=== [3/3] 电视 arm64（全量裁剪 AOT） $(date +%T) ==="
-for i in 1 2 3 4 5; do rm -rf src/TaoLive.Tv/obj src/TaoLive.Tv/bin 2>/dev/null for d in src/TaoLive.Tv/obj src/TaoLive.Tv/bin; do rm -rf "$d"; donefor d in src/TaoLive.Tv/obj src/TaoLive.Tv/bin; do rm -rf "$d"; done break; sleep 1; done
+for i in 1 2 3 4 5; do rm -rf src/TaoLive.Tv/obj src/TaoLive.Tv/bin 2>/dev/null && break; sleep 1; done
 dotnet publish src/TaoLive.Tv/TaoLive.Tv.csproj -c Release \
   -r android-arm64 -p:RunAOTCompilation=true -p:AndroidPackageFormat=apk \
   -p:AndroidBuildAbi=android-arm64 -p:AndroidSdkDirectory="$ANDROID_SDK" -p:JavaSdkDirectory="$JDK" \
