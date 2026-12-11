@@ -29,6 +29,7 @@ public sealed class WifiAssist : IAsyncDisposable
     private System.Net.Http.HttpClient? _routeHttp;        // 路所配 HTTP 客户端（退下随路回收，防换源泄漏）
     private bool _disposed;
 
+    /// <summary>构造：注入源读数与共享水库，双通道出手时建 WiFi 攒水路用。</summary>
     public WifiAssist(Func<SourceInfo?> sourceReader, SharedSegmentLibrary library)
     {
         _sourceReader = sourceReader;
@@ -75,8 +76,10 @@ public sealed class WifiAssist : IAsyncDisposable
         cm.RegisterNetworkCallback(request, new WatchCallback(transport));
     }
 
+    /// <summary>网络回调账：OnAvailable 记网、OnLost 同网才清（防网络切换沿误清他网账）。</summary>
     private sealed class WatchCallback(TransportType transport) : ConnectivityManager.NetworkCallback
     {
+        /// <summary>网络可用沿：按传输类型各记各的账（WiFi 记辅路账、网线记主路账）。</summary>
         public override void OnAvailable(Network network)
         {
             if (transport == TransportType.Wifi) Volatile.Write(ref _wifiNetwork, network);
@@ -139,7 +142,7 @@ public sealed class WifiAssist : IAsyncDisposable
                 _routeSource = source;
                 CrashNet.Record($"[WiFi辅路] 双通道出手（水位不足，网线主路口径）：{source.Url}");
             }
-            catch (Exception ex) { CrashNet.Record($"[WiFi辅路] 辅助路起失败不致命：{ex.Message}"); }
+            catch (Exception ex) { CrashNet.Record($"[WiFi辅路] 辅助路起失败不致命：{ex.Message}", detail: true); }
         }
         await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
     }
@@ -160,7 +163,7 @@ public sealed class WifiAssist : IAsyncDisposable
         _ = Task.Run(async () =>
         {
             try { await route.DisposeAsync().ConfigureAwait(false); }
-            catch (Exception ex) { CrashNet.Record($"[WiFi辅路] 辅助路退下异常不致命：{ex.Message}"); }
+            catch (Exception ex) { CrashNet.Record($"[WiFi辅路] 辅助路退下异常不致命：{ex.Message}", detail: true); }
             try { http?.Dispose(); } catch { /* 客户端回收异常不致命（修红自查 2026-12-04：换源重建不再泄漏，对齐 Win NetAssist 口径） */ }
         });
     }

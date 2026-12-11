@@ -54,9 +54,12 @@ public static class CrashNet
 
     /// <summary>记录一条异常（文本版）。主线程只入队，磁盘 IO 交给后台批量拍。
     /// vc95 诊断：同步镜像一条到系统日志（Log.Info，tag=taolive）——云端测试 logcat 直出，
-    /// 台账文件拉取时机受限时（Case A 拉到空账）链路卡点仍可从 logcat 取证。</summary>
-    public static void Record(string text)
+    /// 台账文件拉取时机受限时（Case A 拉到空账）链路卡点仍可从 logcat 取证。
+    /// 2026-12-12 日志瘦身令：detail=true 为详级（设计内降级/兜底路径）——照常异步落台账
+    /// （批量拍，主线程零 IO，不丢证），诊断页崩溃页签过滤不显示，一键复制仍给全量。</summary>
+    public static void Record(string text, bool detail = false)
     {
+        if (detail) text = SessionTrace.DetailTag + text; // 详级标记：页面过滤按此识别，复制全量含
         try { Android.Util.Log.Info("taolive", text.Length > 512 ? text[..512] : text); } catch { }
         try { Enqueue($"{DateTime.Now:yyyy-MM-dd HH:mm:ss}  {text}\n\n"); }
         catch { }

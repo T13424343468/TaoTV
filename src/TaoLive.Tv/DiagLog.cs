@@ -45,6 +45,17 @@ public static class DiagLog
         return reader.ReadToEnd();
     }
 
+    /// <summary>详级过滤（2026-12-12 日志瘦身令）：剔除带详级标记（SessionTrace.DetailTag）的行，
+    /// 诊断页各页签只显示必要日志；一键复制不走此过滤（全量含详级）。空账返回原文本（含占位提示）。</summary>
+    public static string FilterEssential(string tail)
+    {
+        if (string.IsNullOrEmpty(tail) || !tail.Contains(TaoLive.Session.SessionTrace.DetailTag, StringComparison.Ordinal))
+            return tail;
+        var kept = tail.Split('\n')
+            .Where(l => !l.Contains(TaoLive.Session.SessionTrace.DetailTag, StringComparison.Ordinal));
+        return string.Join("\n", kept);
+    }
+
     /// <summary>从日志尾部提取最近的失败/崩溃打点（最多 max 条）。</summary>
     public static string RecentFailuresFromLog(string tail, int max)
     {

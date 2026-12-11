@@ -92,7 +92,7 @@ public static class AuraWiring
             // 音画同出闸门接线（老板 2026-12-05 15:0x 令）：内核闸门放行查询接引擎首帧上屏账——
             // 画面首帧上屏前音频出静音，上屏即同出；引擎关（直出）时查询返回真不扣音。
             ExoPlayerKernel.AudioGateQuery = () => AuraVideoEngine.FirstFrameOnScreen;
-            TaoLive.Session.SessionTrace.Sink?.Invoke("[Aura] 引擎装配完成（精简版：纯杜比/HDR 映射，零 AI 零 NPU）");
+            TaoLive.Session.SessionTrace.Sink?.Invoke(TaoLive.Session.SessionTrace.DetailTag + "[Aura] 引擎装配完成（精简版：纯杜比/HDR 映射，零 AI 零 NPU）"); // 2026-12-12 日志瘦身令：一次性装配确认，详级
         }
         catch (System.Exception ex)
         {

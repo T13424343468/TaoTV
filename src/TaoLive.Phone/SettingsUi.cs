@@ -92,7 +92,7 @@ public partial class MainActivity
                     var url = await _resolver.ResolveAsync(endpoint, ch.Id, ch.Name).ConfigureAwait(false);
                     if (string.IsNullOrEmpty(url))
                     {
-                        CrashNet.Record($"[预热] {ch.Name} 备线票焐热未成照常走既有自救");
+                        CrashNet.Record($"[预热] {ch.Name} 备线票焐热未成照常走既有自救", detail: true);
                         return;
                     }
                     // 日志瘦身令 2026-12-06：焐热完成属正常进展，不落账（焐热未成仍落账）
@@ -101,7 +101,7 @@ public partial class MainActivity
             }
             catch (Exception ex)
             {
-                CrashNet.Record($"[预热] {ch.Name} 备线票焐热未成照常走既有自救：{ex.Message}");
+                CrashNet.Record($"[预热] {ch.Name} 备线票焐热未成照常走既有自救：{ex.Message}", detail: true);
             }
         });
     }
@@ -139,7 +139,7 @@ public partial class MainActivity
                 StartActivity(new Intent(action));
                 return;
             }
-            catch (Exception ex) { CrashNet.Record($"[设置跳转] 打开系统设置失败降级下一级：{ex.Message}"); } // 第11轮 P3修：原标签「[MemoryLevel] 内存分级调不动…」系复制粘贴残留，跳系统设置失败被记成内存分级账，台账误导诊断
+            catch (Exception ex) { CrashNet.Record($"[设置跳转] 打开系统设置失败降级下一级：{ex.Message}", detail: true); } // 第11轮 P3修：原标签「[MemoryLevel] 内存分级调不动…」系复制粘贴残留，跳系统设置失败被记成内存分级账，台账误导诊断
         }
         ShowToast("请在手机系统设置中调整该权限"); // 手机版口径：无遥控器，指引系统设置
     }
@@ -326,6 +326,7 @@ public partial class MainActivity
     /// vc141 老板令（2026-11-28「打开文件改一键复制」）：📄 钮改复制当前日志——后台读日志尾扫（64KB 截尾，
     /// 与崩溃页签同口径），主线程写系统剪贴板 + Toast「已复制」；无日志文件给「暂无日志文件」不裸崩。
     /// 原「打开源文件」出口（LogProvider 系统查看器）随令退役。
+    /// 2026-12-12 日志瘦身令：复制给全量（含详级行）——页面显示过滤详级，复制不过滤，取证不丢。
     /// </summary>
     private void CopyDiagLog()
     {
@@ -347,7 +348,7 @@ public partial class MainActivity
                     }
                     catch (Exception ex)
                     {
-                        CrashNet.Record($"[诊断] 复制日志失败：{ex.Message}");
+                        CrashNet.Record($"[诊断] 复制日志失败：{ex.Message}", detail: true);
                         ShowToast("复制失败，请重试");
                     }
                 });
@@ -355,7 +356,7 @@ public partial class MainActivity
         }
         catch (Exception ex)
         {
-            CrashNet.Record($"[诊断] 复制日志失败：{ex.Message}");
+            CrashNet.Record($"[诊断] 复制日志失败：{ex.Message}", detail: true);
             ShowToast("复制失败，请重试");
         }
     }
@@ -386,7 +387,7 @@ public partial class MainActivity
         }
         catch (Exception ex)
         {
-            CrashNet.Record($"[诊断] 打开目录失败：{ex.Message}");
+            CrashNet.Record($"[诊断] 打开目录失败：{ex.Message}", detail: true);
             ShowToast("打开失败，请重试");
         }
     }
@@ -407,7 +408,7 @@ public partial class MainActivity
             {
                 text = _diagTab switch
                 {
-                    0 => BuildRunStats(ReadLogTailSafe(1024 * 1024)),
+                    0 => BuildRunStats(DiagLog.FilterEssential(ReadLogTailSafe(1024 * 1024))), // 详级过滤：统计只算必要日志（2026-12-12 日志瘦身令）
                     1 => ReadCrashTail(),
                     _ => BuildDiagChecklist(),
                 };
@@ -458,13 +459,15 @@ public partial class MainActivity
         return path.Exists() ? ReadLogTail(path.AbsolutePath!, maxBytes) : "（暂无运行台账）";
     }
 
-    /// <summary>崩溃日志尾扫：64KB 截尾视图。</summary>
+    /// <summary>崩溃日志尾扫：64KB 截尾视图。2026-12-12 日志瘦身令：详级行（设计内降级/兜底）
+    /// 页面不显示，只显示必要日志；一键复制（CopyDiagLog）不走此过滤，全量含详级。</summary>
     private string ReadCrashTail()
     {
         var path = new Java.IO.File(FilesDir!, "taolive_crash.log");
         if (!path.Exists()) return "（暂无崩溃日志）";
         var text = ReadLogTail(path.AbsolutePath!, 64 * 1024);
-        return text.Length > 16000 ? "…\n" + text[^16000..] : text;
+        text = text.Length > 16000 ? "…\n" + text[^16000..] : text;
+        return DiagLog.FilterEssential(text); // 详级过滤：页面只显示必要（2026-12-12 日志瘦身令）
     }
 
     // ---- vc141 老板令「日志按 v26 原型分级别样式」（2026-11-28）：只加类型与颜色字母缩写，其它保持现状 ----
@@ -1280,7 +1283,7 @@ public partial class MainActivity
             CloseSettingsPanel();
             close.RequestFocus();
         }
-        catch (Exception ex) { CrashNet.Record($"[关于] 打开失败：{ex.Message}"); ShowToast("关于打开失败"); }
+        catch (Exception ex) { CrashNet.Record($"[关于] 打开失败：{ex.Message}", detail: true); ShowToast("关于打开失败"); }
     }
 
     private void CloseLicensePanel()
@@ -1388,7 +1391,7 @@ public partial class MainActivity
             StartDiagLiveRefresh(); // 页面开着定时重读（老板 2026-12-10 令）：新写入日志 2 秒内上屏
             if (_diagTabs.Count > 0) _diagTabs[0].RequestFocus();
         }
-        catch (Exception ex) { CrashNet.Record($"[诊断] 打开失败：{ex.Message}"); ShowToast("诊断日志打开失败"); }
+        catch (Exception ex) { CrashNet.Record($"[诊断] 打开失败：{ex.Message}", detail: true); ShowToast("诊断日志打开失败"); }
     }
 
     /// <summary>topbar 常驻钮统一样式（vc119 老板令：emoji 字符退场改 BarIconView 几何自绘——
@@ -1583,7 +1586,7 @@ public partial class MainActivity
                 });
             });
         }
-        catch (Exception ex) { CrashNet.Record($"[统计] 打开失败：{ex.Message}"); ShowToast("运行统计打开失败"); }
+        catch (Exception ex) { CrashNet.Record($"[统计] 打开失败：{ex.Message}", detail: true); ShowToast("运行统计打开失败"); }
     }
 
     private void CloseStatsPanel()
@@ -1935,7 +1938,7 @@ public partial class MainActivity
             CloseSettingsPanel();
             close.RequestFocus(); // 默认焦点落「关闭」，防误改
         }
-        catch (Exception ex) { CrashNet.Record($"[进阶调优] 打开失败：{ex.Message}"); ShowToast("进阶调优打开失败"); }
+        catch (Exception ex) { CrashNet.Record($"[进阶调优] 打开失败：{ex.Message}", detail: true); ShowToast("进阶调优打开失败"); }
     }
 
     /// <summary>

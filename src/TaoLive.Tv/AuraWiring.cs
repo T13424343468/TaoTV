@@ -88,7 +88,7 @@ public static class AuraWiring
             WireSinkFactory();
             // 音画同出闸门接线（老板 2026-12-05 15:0x 令，电视端同步手机）
             ExoPlayerKernel.AudioGateQuery = () => AuraVideoEngine.FirstFrameOnScreen;
-            TaoLive.Session.SessionTrace.Sink?.Invoke("[Aura] 引擎装配完成（精简版：纯杜比/HDR 映射，零 AI 零 NPU）");
+            TaoLive.Session.SessionTrace.Sink?.Invoke(TaoLive.Session.SessionTrace.DetailTag + "[Aura] 引擎装配完成（精简版：纯杜比/HDR 映射，零 AI 零 NPU）"); // 2026-12-12 日志瘦身令：一次性装配确认，详级
         }
         catch (System.Exception ex)
         {

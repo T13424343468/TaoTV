@@ -94,7 +94,7 @@ public partial class MainActivity
                     var url = await _resolver.ResolveAsync(endpoint, ch.Id, ch.Name).ConfigureAwait(false);
                     if (string.IsNullOrEmpty(url))
                     {
-                        CrashNet.Record($"[预热] {ch.Name} 备线票焐热未成照常走既有自救");
+                        CrashNet.Record($"[预热] {ch.Name} 备线票焐热未成照常走既有自救", detail: true);
                         return;
                     }
                     // 日志瘦身令 2026-12-06：焐热完成属正常进展，不落账（焐热未成仍落账）
@@ -103,7 +103,7 @@ public partial class MainActivity
             }
             catch (Exception ex)
             {
-                CrashNet.Record($"[预热] {ch.Name} 备线票焐热未成照常走既有自救：{ex.Message}");
+                CrashNet.Record($"[预热] {ch.Name} 备线票焐热未成照常走既有自救：{ex.Message}", detail: true);
             }
         });
     }
@@ -141,7 +141,7 @@ public partial class MainActivity
                 StartActivity(new Intent(action));
                 return;
             }
-            catch (Exception ex) { CrashNet.Record($"[设置跳转] 打开系统设置失败降级下一级：{ex.Message}"); } // 第11轮 P3修：原标签「[MemoryLevel] 内存分级调不动…」系复制粘贴残留，跳系统设置失败被记成内存分级账，台账误导诊断
+            catch (Exception ex) { CrashNet.Record($"[设置跳转] 打开系统设置失败降级下一级：{ex.Message}", detail: true); } // 第11轮 P3修：原标签「[MemoryLevel] 内存分级调不动…」系复制粘贴残留，跳系统设置失败被记成内存分级账，台账误导诊断
         }
         ShowToast("请按遥控器「设置/菜单」键进入电视系统设置"); // ③文字指引
     }
@@ -701,9 +701,10 @@ public partial class MainActivity
             _root.AddView(overlay, new FrameLayout.LayoutParams(-1, -1));
             CloseSettingsPanel();
             close.RequestFocus();
-            // 读盘+解析后台走（#23）：1MB 尾扫不占主线程，读前先判文件还在（可能被一键清理删掉）
+            // 读盘+解析后台走（#23）：1MB 尾扫不占主线程，读前先判文件还在（可能被一键清理删掉）。
+            // 2026-12-12 日志瘦身令：统计只算必要日志（详级过滤）
             LoadOverlayBodyAsync(scroll, () =>
-                BuildRunStats(System.IO.File.Exists(path.AbsolutePath!) ? ReadLogTail(path.AbsolutePath!, 1024 * 1024) : "（暂无运行台账）"),
+                BuildRunStats(DiagLog.FilterEssential(System.IO.File.Exists(path.AbsolutePath!) ? ReadLogTail(path.AbsolutePath!, 1024 * 1024) : "（暂无运行台账）")),
                 "统计中…", () => ReferenceEquals(_crashOverlay, overlay));
         }
         catch { ShowToast("统计读取失败"); }
@@ -752,12 +753,13 @@ public partial class MainActivity
             _root.AddView(overlay, new FrameLayout.LayoutParams(-1, -1));
             CloseSettingsPanel(); // 打开日志页即收起设置页，两层页面不叠显
             close.RequestFocus(); // 默认焦点落「关闭」——防误清日志
-            // 读盘后台走（#23）：64KB 尾扫+截断不占主线程
+            // 读盘后台走（#23）：64KB 尾扫+截断不占主线程。
+            // 2026-12-12 日志瘦身令：详级行（设计内降级/兜底）页面不显示，只显示必要；导出快照仍全量。
             LoadOverlayBodyAsync(scroll, () =>
             {
                 var text = ReadLogTail(path.AbsolutePath!, 64 * 1024);
                 if (text.Length > 16000) text = "…\n" + text[^16000..];
-                return text;
+                return DiagLog.FilterEssential(text); // 详级过滤：页面只显示必要
             }, "读取中…", () => ReferenceEquals(_crashOverlay, overlay));
         }
         catch { ShowToast("日志读取失败"); }
@@ -887,7 +889,7 @@ public partial class MainActivity
             // 快照组装后台走（#23）：内存探测+256KB 日志尾扫+逐行统计不占主线程
             LoadOverlayBodyAsync(scroll, BuildDiagSnapshot, "诊断中…", () => ReferenceEquals(_diagOverlay, overlay));
         }
-        catch (Exception ex) { CrashNet.Record($"[诊断] 打开失败：{ex.Message}"); ShowToast("诊断打开失败"); }
+        catch (Exception ex) { CrashNet.Record($"[诊断] 打开失败：{ex.Message}", detail: true); ShowToast("诊断打开失败"); }
     }
 
     private void CloseDiagPanel()
@@ -947,7 +949,7 @@ public partial class MainActivity
             CloseSettingsPanel();
             close.RequestFocus();
         }
-        catch (Exception ex) { CrashNet.Record($"[关于] 打开失败：{ex.Message}"); ShowToast("关于打开失败"); }
+        catch (Exception ex) { CrashNet.Record($"[关于] 打开失败：{ex.Message}", detail: true); ShowToast("关于打开失败"); }
     }
 
     private void CloseLicensePanel()
@@ -1324,7 +1326,7 @@ public partial class MainActivity
             CloseSettingsPanel();
             close.RequestFocus(); // 默认焦点落「关闭」，防误改
         }
-        catch (Exception ex) { CrashNet.Record($"[进阶调优] 打开失败：{ex.Message}"); ShowToast("进阶调优打开失败"); }
+        catch (Exception ex) { CrashNet.Record($"[进阶调优] 打开失败：{ex.Message}", detail: true); ShowToast("进阶调优打开失败"); }
     }
 
     private void CloseAdvancedPanel()

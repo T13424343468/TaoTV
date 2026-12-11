@@ -958,7 +958,7 @@ public partial class MainActivity : Activity
                 _pausedForBackground = true;
                 _pausedAtMs ??= System.Environment.TickCount64;
             }
-            catch (Exception ex) { CrashNet.Record($"[生命周期] 后台闸兜底暂停失败：{ex.Message}"); }
+            catch (Exception ex) { CrashNet.Record($"[生命周期] 后台闸兜底暂停失败：{ex.Message}", detail: true); }
             return; // 后台不铺 UI 账，回前台统一续播
         }
         if (e.State == PlaybackState.Playing) _backupPrefill?.Dispose(); // 包7 灌水版：当前源出画即停灌水
@@ -1229,7 +1229,7 @@ public partial class MainActivity : Activity
                 _manager?.Current?.ResumeAfterBackground(pausedMs);
                 // 日志瘦身令 2026-12-06：回前台续播属正常流程，不落账（恢复失败仍落账）
             }
-            catch (Exception ex) { CrashNet.Record($"[生命周期] 回前台恢复失败：{ex.Message}"); }
+            catch (Exception ex) { CrashNet.Record($"[生命周期] 回前台恢复失败：{ex.Message}", detail: true); }
         }
     }
 
@@ -1249,7 +1249,7 @@ public partial class MainActivity : Activity
         if (cur is not null)
         {
             try { cur.PausePlayback(); _pausedForBackground = true; _pausedAtMs ??= System.Environment.TickCount64; }
-            catch (Exception ex) { CrashNet.Record($"[生命周期] 切后台暂停失败：{ex.Message}"); }
+            catch (Exception ex) { CrashNet.Record($"[生命周期] 切后台暂停失败：{ex.Message}", detail: true); }
         }
         StartKeepAlive(); // 老板令 #20：切后台保活（已在跑则幂等跳过）
     }
@@ -1320,7 +1320,7 @@ public partial class MainActivity : Activity
         catch (Exception ex)
         {
             _keepAliveOn = false;
-            CrashNet.Record($"[生命周期] 后台保活服务起失败（不挡播放）：{ex.GetType().Name}");
+            CrashNet.Record($"[生命周期] 后台保活服务起失败（不挡播放）：{ex.GetType().Name}", detail: true);
         }
     }
 
@@ -2504,7 +2504,7 @@ public partial class MainActivity : Activity
             UpdatePersistentReadoutVisibility(); // 浮层开=常驻读数藏（vc153 同口径）
             _root.AddView(overlay, new FrameLayout.LayoutParams(-1, -1));
         }
-        catch (Exception ex) { CrashNet.Record($"[画质] 档位弹层打开失败：{ex.Message}"); }
+        catch (Exception ex) { CrashNet.Record($"[画质] 档位弹层打开失败：{ex.Message}", detail: true); }
     }
 
     private FrameLayout? _qualityOverlay; // 画质档位弹层（窗口唯一令：独立层，返回键逐层收口）
