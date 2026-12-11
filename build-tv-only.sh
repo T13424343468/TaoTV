@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+# 电视 32/64 重出（vc36，dcf0aa84 口径）。修两处：
+# ① 坑80：电视 csproj RuntimeIdentifiers 默认 android-arm，光传 -r 盖不住，64 位包会装进 v7a 库；
+#    必须 export TAOLIVE_TV_RIDS=android-arm64（deliver-vc30-gates.sh 实证口径）。
+# ② 每包出完立即归档，防止下一架构清理步误删上一架构产物。
 set -uo pipefail
 REPO=/root/workspace/taolive-src
 DOTNET_ROOT=/root/workspace/.dotnet
@@ -11,34 +15,34 @@ cd "$REPO"
 OUT=/root/workspace/taolive-deliveries
 mkdir -p "$OUT"
 SHORT=dcf0aa84
+AAPT="$ANDROID_SDK/build-tools/34.0.0/aapt"
 
-echo "=== [1/3] 手机 arm64 重出（清单版本号修正后） $(date +%T) ==="
-bash build-phone-apk.sh || { echo "[失败] 手机包"; exit 1; }
-PHONE_APK=$(find src/TaoLive.Phone/bin/Release/net10.0-android36.0/android-arm64/publish -name "*-Signed.apk" | head -1)
+build_tv() { # $1=rid(android-arm|android-arm64) $2=标签 $3=期望ABI(armeabi-v7a|arm64-v8a)
+  local RID="$1" LABEL="$2" WANT="$3" APK GOT EXTRA
+  if [ "$RID" = "android-arm64" ]; then export TAOLIVE_TV_RIDS=android-arm64; else unset TAOLIVE_TV_RIDS || true; fi
+  echo "=== 电视 $LABEL（全量裁剪 AOT，RID=$RID） $(date +%T) ==="
+  local d
+  for d in src/*/; do
+    local i
+    for i in 1 2 3 4 5; do rm -rf "${d}obj" "${d}bin" 2>/dev/null && break; sleep 1; done
+  done
+  dotnet publish src/TaoLive.Tv/TaoLive.Tv.csproj -c Release \
+    -r "$RID" -p:RunAOTCompilation=true -p:AndroidPackageFormat=apk \
+    -p:AndroidBuildAbi="$RID" -p:AndroidSdkDirectory="$ANDROID_SDK" -p:JavaSdkDirectory="$JDK" \
+    -maxcpucount:1 -p:UseSharedCompilation=false -m:1 || { echo "[失败] 电视 $LABEL"; exit 1; }
+  APK=$(find "src/TaoLive.Tv/bin/Release/net10.0-android36.0/$RID/publish" -name "*-Signed.apk" | head -1)
+  [ -n "$APK" ] || { echo "[验收失败] 电视 $LABEL 没找到签名 apk"; exit 1; }
+  # 闸① 包内 ABI 必须恰好只有期望架构
+  GOT=$(unzip -l "$APK" | grep -o 'lib/[^/]*/' | sort -u | sed 's|^lib/||; s|/$||' | tr '\n' ' ')
+  echo "$GOT" | grep -qw "$WANT" || { echo "[验收失败] 电视 $LABEL 包内缺 $WANT（实有: $GOT）"; exit 1; }
+  EXTRA=$(echo "$GOT" | tr ' ' '\n' | grep -vw "$WANT" | grep -v '^$' || true)
+  [ -z "$EXTRA" ] || { echo "[验收失败] 电视 $LABEL 包内混入多余 ABI: $EXTRA"; exit 1; }
+  # 闸② 版本号必须 36
+  "$AAPT" dump badging "$APK" | grep -E "^package:" | grep -q "versionCode='36'" || { echo "[验收失败] 电视 $LABEL versionCode 非 36"; exit 1; }
+  cp "$APK" "$OUT/TaoLive-电视-$LABEL-vc36-$SHORT.apk.zip"
+  echo "[出包成功] 电视 $LABEL"; md5sum "$OUT/TaoLive-电视-$LABEL-vc36-$SHORT.apk.zip"
+}
 
-echo "=== [2/3] 电视 arm32（全量裁剪 AOT） $(date +%T) ==="
-for i in 1 2 3 4 5; do rm -rf src/TaoLive.Tv/obj src/TaoLive.Tv/bin 2>/dev/null && break; sleep 1; done
-dotnet publish src/TaoLive.Tv/TaoLive.Tv.csproj -c Release \
-  -r android-arm -p:RunAOTCompilation=true -p:AndroidPackageFormat=apk \
-  -p:AndroidBuildAbi=android-arm -p:AndroidSdkDirectory="$ANDROID_SDK" -p:JavaSdkDirectory="$JDK" \
-  -maxcpucount:1 -p:UseSharedCompilation=false -m:1 || { echo "[失败] 电视 arm32"; exit 1; }
-TV32_APK=$(find src/TaoLive.Tv/bin/Release/net10.0-android36.0/android-arm/publish -name "*-Signed.apk" | head -1)
-[ -n "$TV32_APK" ] || { echo "[验收失败] 电视 arm32 没找到签名 apk"; exit 1; }
-echo "[出包成功] $TV32_APK"; md5sum "$TV32_APK"
-
-echo "=== [3/3] 电视 arm64（全量裁剪 AOT） $(date +%T) ==="
-for i in 1 2 3 4 5; do rm -rf src/TaoLive.Tv/obj src/TaoLive.Tv/bin 2>/dev/null && break; sleep 1; done
-dotnet publish src/TaoLive.Tv/TaoLive.Tv.csproj -c Release \
-  -r android-arm64 -p:RunAOTCompilation=true -p:AndroidPackageFormat=apk \
-  -p:AndroidBuildAbi=android-arm64 -p:AndroidSdkDirectory="$ANDROID_SDK" -p:JavaSdkDirectory="$JDK" \
-  -maxcpucount:1 -p:UseSharedCompilation=false -m:1 || { echo "[失败] 电视 arm64"; exit 1; }
-TV64_APK=$(find src/TaoLive.Tv/bin/Release/net10.0-android36.0/android-arm64/publish -name "*-Signed.apk" | head -1)
-[ -n "$TV64_APK" ] || { echo "[验收失败] 电视 arm64 没找到签名 apk"; exit 1; }
-echo "[出包成功] $TV64_APK"; md5sum "$TV64_APK"
-
-echo "=== 归档命名 ==="
-cp "$PHONE_APK" "$OUT/TaoLive-手机-arm64-vc36-$SHORT.apk.zip"
-cp "$TV32_APK"  "$OUT/TaoLive-电视-arm32-vc36-$SHORT.apk.zip"
-cp "$TV64_APK"  "$OUT/TaoLive-电视-arm64-vc36-$SHORT.apk.zip"
-md5sum "$OUT"/*-vc36-$SHORT.apk.zip
+build_tv android-arm arm32 armeabi-v7a
+build_tv android-arm64 arm64 arm64-v8a
 echo "=== ALL DONE $(date +%T) ==="
