@@ -269,6 +269,9 @@ public sealed class PlaybackSession : IPlaybackSession
         pool.RaceTimedOut += OnRaceTimedOut;
         pool.PoolExhausted += OnPoolExhausted;
         pool.RouteDied += OnPoolRouteDied;
+        // 性能刀③「备路候而不跑」（2026-12-11 令全部落码）：主路忙闲探针=资源闸播放健康口径——
+        // 在播且水位中线以上=健康，备路只轮清单不拉分片；竞速期/无播放/水位掉档探针放行，备路升全量。
+        StandbyWater.MainBusyHealthy = () => _gate is { } g && g.IsPlaybackActive && g.PlaybackHealthy;
         _pool = pool;
         SetState(PlaybackState.Loading, "race_start");
         try

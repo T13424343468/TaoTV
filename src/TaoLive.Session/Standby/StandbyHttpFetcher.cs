@@ -35,8 +35,26 @@ internal static class StandbyHttpFetcher
                 req.Headers.TryAddWithoutValidation(kv.Key, kv.Value);
         if (!req.Headers.Contains("User-Agent"))
             req.Headers.TryAddWithoutValidation("User-Agent", FallbackUserAgent);
-        using var resp = await Client.SendAsync(req, ct).ConfigureAwait(false);
+        // 性能刀⑩（2026-12-11 令）：响应头到即读流——按 Content-Length 一次配准缓冲流式灌满，
+        // 替代 ReadAsByteArrayAsync 的整包增长拷贝（分片 MB 级反复搬）；无长度声明回落旧口径。
+        using var resp = await Client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
         resp.EnsureSuccessStatusCode();
+        var declared = resp.Content.Headers.ContentLength;
+        if (declared is >= 0)
+        {
+            var buf = new byte[declared.Value];
+            await using var stream = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+            var total = 0;
+            while (total < buf.Length)
+            {
+                var n = await stream.ReadAsync(buf.AsMemory(total, buf.Length - total), ct).ConfigureAwait(false);
+                if (n == 0) break;
+                total += n;
+            }
+            if (total == buf.Length) return buf;
+            Array.Resize(ref buf, total);   // 短包：裁到实际长度
+            return buf;
+        }
         return await resp.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
     }
 }

@@ -64,6 +64,9 @@ public sealed class ResourceGate : IResourceGate, ProbeScheduler.IProbeNetworkRe
         }
     }
 
+    /// <summary>当前是否播放期（性能刀③「备路候而不跑」探针输入）。</summary>
+    public bool IsPlaybackActive => _playbackActive;
+
     /// <summary>播放水位回报：会话层随缓冲回调上报当前缓冲与目标时长（毫秒）。</summary>
     public void SetPlaybackWaterMs(long bufferedMs, long targetMs)
     {

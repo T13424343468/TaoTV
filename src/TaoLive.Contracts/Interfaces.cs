@@ -223,6 +223,8 @@ public interface IResourceGate
     bool IsWeakNetwork { get; }
     /// <summary>播放状态回报：起播置 true，停止/出错置 false（L2 会话层调用）。</summary>
     void SetPlaybackActive(bool active);
+    /// <summary>当前是否播放期（性能刀③「备路候而不跑」探针输入：在播且健康才让备路歇）。</summary>
+    bool IsPlaybackActive { get; }
     /// <summary>播放水位回报（毫秒）：会话层随缓冲回调上报；目标水位=当前缓冲档位满水位。</summary>
     void SetPlaybackWaterMs(long bufferedMs, long targetMs);
     /// <summary>后台动作放行判定（老板 2026-12-02 令）：无播放放行；有播放仅水位中线（目标一半）以上放行。</summary>

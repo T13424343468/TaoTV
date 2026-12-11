@@ -53,15 +53,17 @@ public partial class MainActivity : Activity
     private long _healthLastAtMs;
     private readonly SwitchDebouncer _debouncer = new();
     private TextureView _videoView = default!; // 视频载体（真机反馈批#6 修）：TextureView 在视图树内可被盖，SurfaceView 独立窗口层被盖即整层不渲染
-    private int _videoW; // 视频真实宽高（老板 2026-12-02 令接线）：内核探得即记账，换台清零回落 16:9
-    private int _videoH;
+    // 读数空值根因修复（2026-12-11 排查令）：内核事件账随内核走（进程级静态账），壳只读——
+    // 原实例字段被进程级 once-block 闭包钉死首个壳，Activity 重建后新壳账本恒零=读数恒「—」。
+    private static int _videoW; // 视频真实宽高（老板 2026-12-02 令接线）：内核探得即记账，换台清零回落 16:9（账随内核走，重建不孤儿）
+    private static int _videoH;
     private Surface? _textureSurface; // 自建 Surface（SurfaceTexture 就绪后创建，生命周期归壳层）
     private TextView _toast = default!;
     private TextView _emptyState = default!;
     private readonly TaoLive.Session.NetGuard _netGuard = new();
     private readonly Handler _main = new(Looper.MainLooper!);
     private bool _onPlayerPage;
-    private bool _surfaceAttachConfirmed; // 挂面守卫：本台输出面已确认出画（帧节拍/首帧沿置真，换台/换面清零）
+    private static bool _surfaceAttachConfirmed; // 挂面守卫：本台输出面已确认出画（帧节拍/首帧沿置真，换台/换面清零；账随内核走，新壳对账置假待新面确认）
     private long _surfaceGuardSinceMs = System.Environment.TickCount64; // 挂面守卫：起算时刻（换台/换面重置，满窗未见出画即补挂）
     private int _attachTriesStateEdge, _attachTriesShowPlayer, _attachTriesTexture; // 挂面守卫取证：三挂面沿尝试计数（与手机同口径）
     private bool _listOpen; // vc53 抽屉口径：抽屉开着=列表键位，画面在面板下继续
@@ -70,16 +72,16 @@ public partial class MainActivity : Activity
     private Java.Lang.Runnable? _digitCommit;
     private bool _watchdogRunning;
     private bool _watchdogStopped;
-    private long _lastVideoFrameAtMs;   // #75 音画同出兜底：最近一次视频帧单调时刻（0=尚未出过帧）
-    private int _stallRebuildCount;     // #75：同源快速重建连续计数（有帧即清账，2 次封顶切线路）
+    private static long _lastVideoFrameAtMs;   // #75 音画同出兜底：最近一次视频帧单调时刻（0=尚未出过帧；账随内核走，重建不孤儿）
+    private static int _stallRebuildCount;     // #75：同源快速重建连续计数（有帧即清账，2 次封顶切线路；账随内核走）
     private int _silentReviveCount;     // 断流终态静默续命计数（老板令 2026-12-03：出画后有水断流内部代点「立即重试」；Playing/换台清账，封顶对齐「断流重试次数」旋钮）
     private static int SilentReviveCap => MainPlaybackManager.SelfHealMaxAttempts; // 与判据/提示同账：断流重试次数旋钮（默认不限制，哨兵 0=不封顶）
     private long? _failoverAtMs; // 换源黑屏埋点账（黑屏镜黄④）：换源起点 → Playing 出画恢复时长落运行台账
     // —— 画质档位（接线4，老板 2026-12-02 令「按源设置」）：按源记账 + 智能档账本 ——
     private BitrateCapStore? _bitrateCaps;
     private string? _bitrateCapKey;                  // 当前已套上限的源键（换源即重查账，泵内对账）
-    private readonly Dictionary<string, SmartBitrate> _smartBitrates = new(StringComparer.Ordinal); // 智能账按源留存（回台续账）
-    private SmartBitrate? _smartBitrate;             // 当前源的智能账（手动档=null，手动优先）
+    private static readonly Dictionary<string, SmartBitrate> _smartBitrates = new(StringComparer.Ordinal); // 智能账按源留存（回台续账；账随内核走，重建不孤儿）
+    private static SmartBitrate? _smartBitrate;             // 当前源的智能账（手动档=null，手动优先；账随内核走）
 
     // —— 将死先知（老板 2026-12-06 令「没断就先动」，与 Phone 同步）：水位斜率持续走负且按当前斜率
     //    即将见底，先把下一条备线票焐热（走既有 WeakFill 同路：焐票+灌水，不切线不动画面）——
@@ -270,7 +272,8 @@ public partial class MainActivity : Activity
         // 包可诊断兜底落崩溃日志（不吞异常事实，失败原因可查）
         // 点火收尾即读库换表（老板 2026-12-04 令「数据提前备好，启动只读不准备」）：预置库随包
         // 圆点翻绿恢复账（六条拍板令②电视端同步）：声明须在内核工厂调用点之前（编译器定值分析）
-        int gateDotRecoverStreak = 0;
+        // 读数空值修复：原局部变量被闭包钉死首个壳，改静态账随内核走（重建不孤儿）
+        gateDotRecoverStreak = 0;
 
         // 毫秒级拷贝落位（种子指纹随包落好，启动零灌种零清退零网络），点火完成立刻读本地库
         // 重建壳层频道表——255 台多源列表即出，不等订阅不等探活，主线程只做换表刷屏。
@@ -612,9 +615,15 @@ public partial class MainActivity : Activity
         // SegmentFetcher/TicketManager 统一实现（M1 验收口径：备源全走缓存层），壳层不再接静态委托
         } // ← #15 once-block 闭合：以下为每壳（per-OnCreate）必跑段
 
-        // 服务图已就位（once-block 首建、跨壳复用）：本壳字段接回进程级实例
+        // 服务图已就位（once-block 已建、跨壳复用）：本壳字段接回进程级实例
         _services = _processServices!; // once-block 已跑过：进程级必非空
         _manager = _processManager!;   // vc8 主链切换：会话管理器进程级单实例，跨壳复用
+
+        // 新壳对账（读数空值修复配套，2026-12-11 排查令）：内核事件账已改进程级静态（随内核走，重建不孤儿），
+        // 本壳只做两件对账——①输出面确认账置假：新壳新面，待本壳帧节拍重新确认（防旧壳真账掩盖新面漏挂）；
+        // ②帧率滑窗重置：新壳从零起窗，2 秒内读数自然恢复，不留旧窗毛刺。
+        _surfaceAttachConfirmed = false;
+        _fpsWinStartMs = null; _fpsWinLastTotal = 0; _measuredFps = 0f;
 
         // —— per-OnCreate 段：引用本壳回调/账本/偏好的接线，每次壳重建都要重挂（闭包持 this 的全在这） ——
 
@@ -2082,15 +2091,16 @@ public partial class MainActivity : Activity
     }
 
     private string _lastWaterText = ""; // 上一拍页头第二行文案（水位+画面时刻）：读数不可靠期间保持显示，不闪归零（vc85 水位跟手令）
-    private long? _fpsWinStartMs;      // 实测帧率滑窗起点（老板 12-04 令「不要码率 要帧率FPS」，电视端同步手机）
-    private long _fpsWinLastTotal;     // 滑窗起点时的内核全量出帧计数（12-04 实锤：数 10Hz 节流拍把 25 帧源记成 8，改数帧不数拍）
-    private float _measuredFps;        // 最近一窗实测帧率（换内核/会话清账，真实不虚标）
+    private static long? _fpsWinStartMs;      // 实测帧率滑窗起点（老板 12-04 令「不要码率 要帧率FPS」，电视端同步手机；账随内核走，重建不孤儿）
+    private static long _fpsWinLastTotal;     // 滑窗起点时的内核全量出帧计数（12-04 实锤：数 10Hz 节流拍把 25 帧源记成 8，改数帧不数拍）
+    private static float _measuredFps;        // 最近一窗实测帧率（换内核/会话清账，真实不虚标；账随内核走）
 
     // —— 开画闸三色圆点（老板 2026-12-02 定稿：接，列表页同款样式）——————
     // 灰=闸未开（攒流中）、绿=闸开（首帧已出）、红=异常（内核报错/会话失败，救回变绿）。
     // 挂所有显示实时水位的地方：页头水位行/节目单条（TV）；诊断快照页为纯文本，以「开画闸：绿/灰/红」文字态呈现。
     private enum GateDotState { Accumulating, Opened, Faulted }
-    private GateDotState _gateDot = GateDotState.Accumulating;
+    private static int gateDotRecoverStreak; // 圆点翻红恢复账（六条拍板令②；账随内核走，重建不孤儿）
+    private static GateDotState _gateDot = GateDotState.Accumulating;
     private string GateDotColor() => _gateDot switch
     {
         GateDotState.Opened => "#7ED182",  // 列表页同款绿
@@ -2201,8 +2211,19 @@ public partial class MainActivity : Activity
         // （vc3 手机真机实锤：中断态整行冻结，画面时刻与控制条/节目单条错位）；
         // 切台换代除外（上方归零口径）：新台从 0 起涨，不挂旧台账
         _lastWaterText = HeadlineLine(_lastHeadlineAheadMs ?? 0);
-        _waterLevelText.TextFormatted = GateDotLine(_lastWaterText);
+        // 性能刀⑦扩容（2026-12-11 令）：泵全家「文本没变不刷」——页头行含画面时刻（秒级变），
+        // 250ms 泵每拍重建 SpannableString＋setText 大半白做；圆点色与文案都没变才跳过。
+        var headlineDot = GateDotColor();
+        if (_lastHeadlineDrawn != _lastWaterText || _lastHeadlineDot != headlineDot)
+        {
+            _lastHeadlineDrawn = _lastWaterText;
+            _lastHeadlineDot = headlineDot;
+            _waterLevelText.TextFormatted = GateDotLine(_lastWaterText);
+        }
     }
+
+    private string? _lastHeadlineDrawn; // 性能刀⑦扩容：页头行上一拍文案（没变不刷）
+    private string? _lastHeadlineDot;   // 性能刀⑦扩容：页头行上一拍圆点色
 
     private long? _lastHeadlineAheadMs; // 页头读数上一拍（读不出续刷不归零；切台换代归零重涨）
     private object? _lastWaterSession;  // 水位显示上一拍所属会话（切台检测锚：会话引用换代即归零）
@@ -2221,10 +2242,21 @@ public partial class MainActivity : Activity
         if (aheadMs is { } a) _lastEpgAheadMs = a;
         // 读不出≠没货：保持上一拍数值继续刷（画面时刻跟钟走、圆点跟当前闸色）——与页头同口径
         // （vc3 手机真机实锤：中断态整行冻结错位）
+        // 性能刀⑦扩容（2026-12-11 令）：节目单条「没变不刷」——文案与圆点色全没变才落。
         _lastEpgClock = PictureClock(_lastEpgAheadMs ?? 0);
-        _epgNow.Text = EpgNowLine(_lastEpgClock);
-        if (_epgWater is { } water) water.TextFormatted = GateDotLine($"实时水位：{(int)Math.Round((_lastEpgAheadMs ?? 0) / 1000.0)}秒");
+        var epgLine = EpgNowLine(_lastEpgClock);
+        var epgDot = GateDotColor();
+        if (epgLine != _lastEpgDrawn || epgDot != _lastEpgDot)
+        {
+            _lastEpgDrawn = epgLine;
+            _lastEpgDot = epgDot;
+            _epgNow.Text = epgLine;
+            if (_epgWater is { } water) water.TextFormatted = GateDotLine($"实时水位：{(int)Math.Round((_lastEpgAheadMs ?? 0) / 1000.0)}秒");
+        }
     }
+
+    private string? _lastEpgDrawn; // 性能刀⑦扩容：节目单条上一拍文案（没变不刷）
+    private string? _lastEpgDot;   // 性能刀⑦扩容：节目单条上一拍圆点色
 
     private long? _lastEpgAheadMs; // 节目单条读数上一拍（读不出续刷不归零）
 

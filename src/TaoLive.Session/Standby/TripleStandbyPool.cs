@@ -230,6 +230,50 @@ public sealed class TripleStandbyPool : IAsyncDisposable
         PromoteReplacement(route);
     }
 
+    // ============ 性能刀①：死源冷却账（2026-12-11 令） ============
+    // 判死即入 5 分钟冷却（进程级，跨池重建存活）：期内同源同网静默重连不回池——防双源台
+    // 另一源死时两条路撞墙空转；期满轻量探针试活（3 秒封顶），活才回池，探死重记冷却。
+    // 晋升其他候选不受冷却管；主路会话重装载口径不动（12-11 令「不要退避 等就是白等」）。
+    private static readonly TimeSpan DeadCooldown = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(3);
+    private static readonly Dictionary<string, long> DeadCooldownUntilMs = new(StringComparer.Ordinal);
+
+    /// <summary>冷却期满回池任务：期满探活，活才重建死源路（池已弃装/容量满则放弃）。</summary>
+    private async Task CooldownRebuildAsync(StandbyWater deadRoute)
+    {
+        var url = deadRoute.Source.Url;
+        while (true)
+        {
+            long until;
+            lock (DeadCooldownUntilMs) until = DeadCooldownUntilMs.TryGetValue(url, out var u) ? u : 0;
+            var remainMs = until - _clock.GetTimestampMs();
+            if (remainMs <= 0) break;
+            await Task.Delay(TimeSpan.FromMilliseconds(Math.Min(remainMs, 1_000))).ConfigureAwait(false);
+            lock (_lock) if (_disposed) return;
+        }
+        bool alive;
+        try
+        {
+            using var probeCt = CancellationTokenSource.CreateLinkedTokenSource(CancellationToken.None);
+            probeCt.CancelAfter(ProbeTimeout);
+            await StandbyHttpFetcher.Fetch(new Uri(url), StandbyWater.ParseHeaders(deadRoute.Source.Headers), probeCt.Token)
+                .ConfigureAwait(false);
+            alive = true;
+        }
+        catch { alive = false; }
+        if (!alive)
+        {
+            lock (DeadCooldownUntilMs)
+                DeadCooldownUntilMs[url] = _clock.GetTimestampMs() + (long)DeadCooldown.TotalMilliseconds;
+            return;
+        }
+        lock (_lock)
+        {
+            if (_disposed || _routes.Count >= _cap) return;   // 池已弃装或容量满：不回池
+        }
+        await StartReplacementAsync(deadRoute.Source, deadRoute.NetworkIndex).ConfigureAwait(false);
+    }
+
     /// <summary>补位（铁律 9＋双网抢水令 5/6/7）：死槽先同源同网静默重连（令 6「哪张网断了重连
     /// 哪张」，封顶 2 次、60 秒间隔重计），超封顶走既有补位晋升——死路即时除账弃装；族释放改判
     /// 「无存活同族路才释放」（双网同源两路不误放族，防外族源挤进同族）；晋升路保持死路网序
@@ -243,12 +287,12 @@ public sealed class TripleStandbyPool : IAsyncDisposable
         }
         _ = deadRoute.DisposeAsync().AsTask();   // 死路弃装（幂等，事件已发不再重复）
 
-        // 令 6「哪张网断了重连哪张（同源同网）」：先静默重连原源原网，不换源不换网
-        if (TryTakeSlotRebuild(deadRoute))
-        {
-            _ = Task.Run(() => StartReplacementAsync(deadRoute.Source, deadRoute.NetworkIndex));
-            return;
-        }
+        // 性能刀①：死源冷却——判死即记账 5 分钟，期内同源同网静默重连不回池（晋升照走补槽）；
+        // 期满由冷却任务轻量探针试活，活才回池。主路会话重装载口径不动。
+        // （原「同源同网静默重连 2 次/60 秒」被冷却账取代：判死即冷却，重试也是同样结果的白等。）
+        lock (DeadCooldownUntilMs)
+            DeadCooldownUntilMs[deadRoute.Source.Url] = _clock.GetTimestampMs() + (long)DeadCooldown.TotalMilliseconds;
+        _ = Task.Run(() => CooldownRebuildAsync(deadRoute));
 
         SourceInfo? promoted;
         lock (_lock)
@@ -272,27 +316,6 @@ public sealed class TripleStandbyPool : IAsyncDisposable
             return;
         }
         _ = Task.Run(() => StartReplacementAsync(promoted, deadRoute.NetworkIndex));   // 晋升路保持死路网序
-    }
-
-    /// <summary>同源同网静默重连封顶账（令 5/6）：每槽最多 2 次，60 秒间隔重计（用池内时钟）。</summary>
-    private const int MaxSlotSilentRebuilds = 2;
-    private const long SlotRebuildIntervalMs = 60_000;
-    private readonly Dictionary<string, (int Count, long WindowStartMs)> _slotRebuilds = new();
-
-    /// <summary>取静默重连名额（令 6）：同源同网槽位封顶内返回 true 并记账。</summary>
-    private bool TryTakeSlotRebuild(StandbyWater deadRoute)
-    {
-        lock (_lock)
-        {
-            if (_disposed) return false;
-            var key = $"{deadRoute.Source.SourceId}:{deadRoute.NetworkIndex}";
-            var nowMs = _clock.GetTimestampMs();
-            var (count, windowStart) = _slotRebuilds.TryGetValue(key, out var acc) ? acc : (0, nowMs);
-            if (nowMs - windowStart >= SlotRebuildIntervalMs) (count, windowStart) = (0, nowMs);   // 间隔重计
-            if (count >= MaxSlotSilentRebuilds) return false;
-            _slotRebuilds[key] = (count + 1, windowStart);
-            return true;
-        }
     }
 
     /// <summary>补位路起跑（静默重连与晋升共用）：建路入池即异步起跑，起跑失败交死亡账走再补位。</summary>

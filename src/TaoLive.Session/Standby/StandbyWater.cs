@@ -40,6 +40,7 @@ public sealed class StandbyWater : IAsyncDisposable
     private readonly Queue<BufferedSegment> _buffer = new();
     private readonly Dictionary<string, byte[]> _segmentBytes = new(StringComparer.Ordinal);    // 环形缓冲字节账（按代理 id）
     private readonly Dictionary<string, string> _originByProxyId = new(StringComparer.Ordinal); // 代理 id → 原始分片地址
+    private readonly HashSet<string> _seenOrigins = new(StringComparer.Ordinal); // 性能刀⑨：已入账原始地址（哈希查重，替代逐段线性扫字典；账随 _originByProxyId 同口径终身保留）
     private readonly Dictionary<string, byte[]> _keyCache = new(StringComparer.Ordinal);        // 加密流密钥按需拉取缓存
     private Task? _loop;
     private HttpListener? _listener;
@@ -112,6 +113,11 @@ public sealed class StandbyWater : IAsyncDisposable
     /// <summary>死亡沿（连续 3 败）：补位输入。</summary>
     public event EventHandler<StandbyWater>? Died;
 
+    /// <summary>主路忙闲探针（性能刀③「备路候而不跑」，2026-12-11 老板令全部落码）：true=主路在播且水位健康，
+    /// 备路只轮清单不拉分片（省带宽省算力）；水位掉档/竞速期/无播放探针返回 false，备路升全量拉片。
+    /// 会话层装配（挂资源闸播放健康口径）；null=无探针（旧口径全量拉，测试兜底）。</summary>
+    public static Func<bool>? MainBusyHealthy;
+
     public StandbyWater(SourceInfo source, SegmentFetcher fetcher, TimeProvider? clock = null,
         StandbyWaterOptions? options = null, int networkIndex = 0)
     {
@@ -170,12 +176,31 @@ public sealed class StandbyWater : IAsyncDisposable
 
     // ============ 攒水主循环 ============
 
+    /// <summary>性能刀②「一眼死快判」：连接拒绝/DNS 解析失败/TLS 握手失败——重试同结果，一次判死。
+    /// 慢/超时/中断类返回 false，保留三败口径。</summary>
+    internal static bool IsFastFail(Exception ex)
+    {
+        for (var cur = (Exception?)ex; cur is not null; cur = cur.InnerException)
+        {
+            if (cur is SocketException se)
+            {
+                return se.SocketErrorCode is SocketError.ConnectionRefused
+                    or SocketError.HostNotFound
+                    or SocketError.HostUnreachable
+                    or SocketError.NetworkUnreachable
+                    or SocketError.NetworkDown;
+            }
+            if (cur is System.Security.Authentication.AuthenticationException) return true;   // TLS 握手失败
+        }
+        return false;
+    }
+
     private async Task RunLoopAsync(CancellationToken ct)
     {
         // 攒水自适应轮询（老板 2026-12-06 04:4x 令「同意」）：有新片→马上拉下一轮（追头不停）；
-        // 无新片→空转间隔 500ms 起步逐次翻倍、封顶 2 秒（防 CDN 风控，最坏每路每秒 2 次清单请求）。
-        // 封顶取 PollIntervalMs 与 2 秒的较小值：测试注入短窗照常生效。
-        var idleCapMs = Math.Min(_options.PollIntervalMs, 2_000);
+        // 无新片→空转间隔 500ms 起步逐次翻倍、封顶 8 秒（性能刀④ 2026-12-11 令：追头封顶 2 秒→8 秒降频，
+        // 防 CDN 风控，最坏每路每 8 秒 1 次清单请求）。封顶取 PollIntervalMs 与 8 秒的较小值：测试注入短窗照常生效。
+        var idleCapMs = Math.Min(_options.PollIntervalMs, 8_000);
         var idleDelayMs = Math.Min(500, idleCapMs);
         while (!ct.IsCancellationRequested && !_dead)
         {
@@ -195,9 +220,11 @@ public sealed class StandbyWater : IAsyncDisposable
                     continue;
                 }
                 var streak = Interlocked.Increment(ref _failStreak);
-                if (streak >= DeathStreakCap)
+                // 性能刀②「一眼死快判」（2026-12-11 令）：连接拒绝/DNS 解析失败/TLS 握手失败一次判死——
+                // 这类错误重试也是同样结果，三败口径白等两轮（约 40 秒）。慢/超时类保留三败口径。
+                if (streak >= DeathStreakCap || IsFastFail(ex))
                 {
-                    MarkDead(ex.Message);
+                    MarkDead(IsFastFail(ex) ? $"fast_fail:{ex.Message}" : ex.Message);
                     return;
                 }
             }
@@ -223,10 +250,14 @@ public sealed class StandbyWater : IAsyncDisposable
         if (!body.Contains("#EXTM3U", StringComparison.Ordinal))
             throw new InvalidOperationException("standby manifest not m3u8 (ticket api url)");
         var baseUri = new Uri(_manifestUrl);
-        // 双网抢水令 3「备路一律最低码率」：主清单（多级清单）→ 按当前档位（默认最低）跟进变体清单
-        if (HlsParser.ParseSegments(body, baseUri).Count == 0)
-            (body, baseUri) = await FollowVariantAsync(body, baseUri, ct).ConfigureAwait(false);
+        // 双网抢水令 3「备路一律最低码率」：主清单（多级清单）→ 按当前档位（默认最低）跟进变体清单。
+        // 性能刀⑧（2026-12-11 令）：解析一次复用——原口径先探后用各解析一遍（各做整单切串），白费一遍。
         var segments = HlsParser.ParseSegments(body, baseUri);
+        if (segments.Count == 0)
+        {
+            (body, baseUri) = await FollowVariantAsync(body, baseUri, ct).ConfigureAwait(false);
+            segments = HlsParser.ParseSegments(body, baseUri);
+        }
         if (segments.Count == 0) return false;
         var hasNew = false;
 
@@ -237,15 +268,20 @@ public sealed class StandbyWater : IAsyncDisposable
             var lastIdx = lastOrigin is null ? -1 : segments.FindIndex(s => s.OriginUrl == lastOrigin);
             if (_buffer.Count > 0 && (lastIdx < 0 || segments.Count - 1 - lastIdx > ChaseLagSegments))
                 ResetBufferLocked();
-            // 加密头记账（喂水清单重建用）：最近一次清单的 KEY 行原样存，喂水时改写指向本地
-            foreach (var raw in body.Split('\n'))
+            // 加密头记账（喂水清单重建用）：最近一次清单的 KEY 行原样存，喂水时改写指向本地。
+            // 性能刀⑧：按行扫描不切串（原 body.Split('\n') 每拍整单分配字符串数组）。
+            ReadOnlySpan<char> rest = body;
+            while (!rest.IsEmpty)
             {
-                var line = raw.TrimEnd('\r');
-                if (line.StartsWith("#EXT-X-KEY", StringComparison.Ordinal)) _lastKeyLine = line;
+                int nl = rest.IndexOf('\n');
+                ReadOnlySpan<char> line = nl >= 0 ? rest[..nl] : rest;
+                rest = nl >= 0 ? rest[(nl + 1)..] : default;
+                line = line.TrimEnd('\r');
+                if (line.StartsWith("#EXT-X-KEY", StringComparison.Ordinal)) _lastKeyLine = line.ToString();
             }
             foreach (var seg in segments)
             {
-                if (_originByProxyId.ContainsValue(seg.OriginUrl)) continue;   // 已在账
+                if (!_seenOrigins.Add(seg.OriginUrl)) continue;   // 已在账（性能刀⑨：哈希查重，原 ContainsValue 线性扫全字典）
                 var proxyId = $"seg{Interlocked.Increment(ref _proxySeq)}";
                 _originByProxyId[proxyId] = seg.OriginUrl;
                 var buffered = new BufferedSegment(proxyId, seg.DurationMs, seg.OriginUrl, seg.PdtSec);
@@ -255,7 +291,10 @@ public sealed class StandbyWater : IAsyncDisposable
                 hasNew = true;
             }
         }
-        await FillBufferAsync(ct).ConfigureAwait(false);
+        // 性能刀③「备路候而不跑」（2026-12-11 老板令全部落码）：主路在播且水位健康时只轮清单不拉分片
+        // （清单照追、段账照记，主路掉档/竞速期探针放行即升全量拉片）——省带宽省算力，接缝口径不动。
+        if (MainBusyHealthy?.Invoke() != true)
+            await FillBufferAsync(ct).ConfigureAwait(false);
         UpdateWater();
         CheckReady();
         TrimToMaintain();   // 保水维持档（老板 12-06 令）：就绪判定后裁旧，水位维持起播线不追 24MB 全满

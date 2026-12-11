@@ -26,6 +26,7 @@ public sealed class FingerprintAudioProcessor : BaseAudioProcessor
     private int _strideCarry;                      // 取符号步进余数
     private int _channels = 1;                     // 声道数（onConfigure 记）
     private bool _active;                          // 配置成功才记账
+    private byte[]? _scratch;                      // 性能刀⑥（2026-12-11 令）：跨桥搬运缓冲复用（音频线程串行调用，实例私有免池）
 
     /// <summary>配置：透传原格式（不改采样率/声道/位深），仅记账声道数。</summary>
     protected override AudioProcessorAudioFormat OnConfigure(AudioProcessorAudioFormat? inputAudioFormat)
@@ -72,10 +73,17 @@ public sealed class FingerprintAudioProcessor : BaseAudioProcessor
         int samples = remaining / frameBytes;
         if (samples <= 0) return;
         int pos = buf.Position();
-        byte[] raw;
+        byte[]? raw;
         try
         {
-            raw = new byte[remaining];
+            // 性能刀⑥：缓冲复用（音频线程串行，实例私有即线程安全）——原每缓冲新分配，48kHz 双声道
+            // 每秒几十次 MB 级以下分配全喂给 GC，音频线程被 GC 停顿拖慢=画面跟钟卡
+            raw = _scratch;
+            if (raw is null || raw.Length < remaining)
+            {
+                raw = new byte[remaining];
+                _scratch = raw;
+            }
             buf.Get(raw, 0, remaining);   // 一次跨桥搬运（相对读）
             buf.Position(pos);            // 位图还原：透传路径 Remaining() 语义不变
         }
@@ -111,10 +119,14 @@ public sealed class FingerprintAudioProcessor : BaseAudioProcessor
         }
     }
 
+    // 性能刀⑪（2026-12-11 令）：大端分支零分配——原每样本 new byte[4]（Java NIO 缺省即大端，
+    // 最坏约 4.8 万次/秒小分配跑在音频线程），改手工移位换算。
     private static float GetFloat(byte[] b, int i, bool le)
-        => le
-            ? BitConverter.ToSingle(b, i)
-            : BitConverter.ToSingle(new byte[] { b[i + 3], b[i + 2], b[i + 1], b[i] }, 0);
+    {
+        if (le) return BitConverter.ToSingle(b, i);
+        var bits = (b[i] << 24) | (b[i + 1] << 16) | (b[i + 2] << 8) | b[i + 3];
+        return BitConverter.Int32BitsToSingle(bits);
+    }
 
     private static float GetShort(byte[] b, int i, bool le)
         => le ? (short)(b[i] | (b[i + 1] << 8)) : (short)((b[i] << 8) | b[i + 1]);

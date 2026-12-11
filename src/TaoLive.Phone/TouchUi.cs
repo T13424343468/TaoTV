@@ -563,17 +563,26 @@ public partial class MainActivity
         string clock = PictureClock(buffered);
         bool hasNow = _epgNowTitle is { } t && t.Length > 0;
         bool hasNext = _epgNextText is { } n && n.Length > 0;
-        _cbTitle.Text = ch is null ? "TaoLive" : ch.Name;
+        // 性能刀⑦扩容（2026-12-11 令）：控制条泵「没变不刷」——四行文本与圆点色全没变才落
+        // （画面时刻秒级变，250ms 泵大半拍白做字符串与 SpannableString 重建）。
+        string cbTitle = ch is null ? "TaoLive" : ch.Name;
         // vc131 老板令：节目单整块——当前+接下来合并单块文本，左对齐换行（原两段分挂退场）
         string epg = hasNow ? _epgNowTitle! : "";
         if (hasNext) epg = (epg.Length > 0 ? epg + " " : "") + $"· 接下来：{_epgNextText}";
         string q = QualityReadout(); // 画质跟刷（老板 12-04 令：节目名行尾部追加，与黑区读数并存）
         if (q.Length > 0 && q != "—") epg = (epg.Length > 0 ? epg + " · " : "") + q;
+        string waterLine = $"· 实时水位：{buffered / 1000}秒";
+        string cbKey = $"{clock}|{GateDotColor()}|{cbTitle}|{epg}|{waterLine}";
+        if (cbKey == _lastCbDrawKey) return;
+        _lastCbDrawKey = cbKey;
+        _cbTitle.Text = cbTitle;
         _cbNowName.Text = epg;
         _cbNowName.Visibility = hasNow || hasNext || (q.Length > 0 && q != "—") ? ViewStates.Visible : ViewStates.Gone;
         _cbNowTime.Text = $"画面时刻：{clock}";
-        _cbAuxWater.TextFormatted = GateDotLine($"· 实时水位：{buffered / 1000}秒"); // 开画闸圆点随拍跟色（老板 2026-12-02 定稿）
+        _cbAuxWater.TextFormatted = GateDotLine(waterLine); // 开画闸圆点随拍跟色（老板 2026-12-02 定稿）
     }
+
+    private string? _lastCbDrawKey; // 性能刀⑦扩容：控制条上一拍绘制键（没变不刷）
 
     /// <summary>换台（触屏滑动手势口径）：±1 环绕，走既有 PlayAt 链路（预检死台拦截、防抖全继承）。</summary>
     private void SwitchChannel(int dir)

@@ -880,9 +880,11 @@ public class TripleStandbySessionTests
     }
 
     [Fact]
-    public async Task 备路掉线_先同源同网静默重连_超封顶再晋升()
+    public async Task 备路掉线_死源入冷却_晋升补槽()
     {
-        // 令 6「哪张网断了重连哪张（同源同网）」：死槽先原源原网重建，超封顶才走补位晋升
+        // 性能刀①（2026-12-11 令）：死源判死即入 5 分钟冷却，期内同源同网不回池（防撞墙空转，
+        // 原静默重连 2 次/60 秒口径废除）；晋升照走补槽——候选顶上，死源除账。
+        // 期满探活回池由冷却任务自驱（5 分钟窗测试不等，进程级冷却账跨池存活）。
         var fetcher = new ScriptedFetcher();
         var pool = new L3TripleStandbyPool(
             [Src(1, "a.example"), Src(2, "b.example"), Src(3, "c.example"), Src(4, "d.example")], [], 3,
@@ -894,15 +896,8 @@ public class TripleStandbySessionTests
         pool.RouteDied += (_, r) => { if (r.Source.SourceId == 2) bDied.TrySetResult(); };
         fetcher.DeadPrefixes.Add("http://b.example/");                  // 杀热备 b
         await bDied.Task.WaitAsync(TimeSpan.FromSeconds(8));            // 死沿除账
-        fetcher.DeadPrefixes.Remove("http://b.example/");               // 断流恢复：静默重连原源原网
-        await WaitUntilAsync(() => pool.Routes.Any(r => r.Source.SourceId == 2 && r.IsReady), 8000);
 
-        // 静默重连：原源原网重建（候选 4 不动——留给后续真耗尽）
-        Assert.Contains(pool.Routes, r => r.Source.SourceId == 2);
-        Assert.DoesNotContain(pool.Routes, r => r.Source.SourceId == 4);
-
-        // 超封顶：静默重连名额（2 次）耗尽后才走补位晋升——候选 4 顶上，b 除账
-        fetcher.DeadPrefixes.Add("http://b.example/");
+        // 冷却口径：b 不立即回池，候选 4 晋升补槽
         await WaitUntilAsync(() => pool.Routes.Any(r => r.Source.SourceId == 4 && r.IsReady), 8000);
         Assert.DoesNotContain(pool.Routes, r => r.Source.SourceId == 2);
     }

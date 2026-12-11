@@ -223,6 +223,7 @@ internal sealed class FakeGate : IResourceGate, ProbeScheduler.IProbeNetworkRepo
     private sealed class L : IDisposable { public void Dispose() { } }
     public void Report(bool success, int latencyMs) { }
     public void SetPlaybackActive(bool active) => PlaybackActive = active;
+    public bool IsPlaybackActive => PlaybackActive;
     public void SetPlaybackWaterMs(long bufferedMs, long targetMs) => WaterMs = bufferedMs;
     public bool PlaybackHealthy => !PlaybackActive || WaterMs >= 1;
 }
