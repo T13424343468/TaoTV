@@ -21,7 +21,9 @@ export DOTNET_gcServer=0
 cd "$REPO"
 
 # —— 清残留：上次失败/中断的中间产物是脏账，必须全清 ——
-for d in src/*/; do rm -rf "$d/obj" "$d/bin"; done
+# virtiofs 上 rm -rf 偶发 "Directory not empty"（目录项缓存竞态），重试即过；带重试防出包卡死在清理步
+clean_retry() { local i; for i in 1 2 3 4 5; do rm -rf "$1" 2>/dev/null && return 0; sleep 1; done; echo "[清理失败] $1"; return 1; }
+for d in src/*/; do clean_retry "${d}obj"; clean_retry "${d}bin"; done
 
 # —— 编译：唯一正确口径 = -r android-arm64（单数）。
 # 踩坑记录：-p:RuntimeIdentifiers=android-arm64 会让引用项目（Shim/Contracts）
