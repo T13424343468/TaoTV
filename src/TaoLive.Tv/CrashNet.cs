@@ -44,8 +44,8 @@ public static class CrashNet
             var ctx = global::Android.App.Application.Context!;
 #pragma warning disable CA1422, CS0612, CS0619
             var pkg = ctx.PackageManager!.GetPackageInfo(ctx.PackageName!, 0)!;
-#pragma warning restore CA1422, CS0612, CS0619
             return $"v{pkg.VersionName}(vc{pkg.VersionCode})";
+#pragma warning restore CA1422, CS0612, CS0619
         }
         catch { return "v?"; }
     }
