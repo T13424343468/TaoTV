@@ -1036,4 +1036,26 @@ public class TripleStandbySessionTests
         lock (hooks.Net1Tickets) Assert.NotEmpty(hooks.Net1Tickets);    // net1 走第二取票口各取各票
         Assert.StartsWith("http://127.0.0.1:", kernel.LastLoadedUrl);   // 冠军本地水整包喂入
     }
+
+    [Fact]
+    public async Task 零源台_带钩子不建空池_快速收口()
+    {
+        // 空候选守卫（终态复查补）：零源台（目录层 endpoints.Count==0 已 continue，理论上 UI 不可达）
+        // 拆闸后若带钩子建空池会白吃满段竞速超时——直接顺序装载越界 AllSourcesFailed 快速收口
+        var kernel = new Playback.FakeKernel();
+        var sources = new FakeSourceService { Rows = [] };
+        var fetcher = new ScriptedFetcher();
+        var hooks = new FakeHooks();
+        var session = new L3PlaybackSession(1, kernel, sources, new FakeWatchStats(), TimeProvider.System,
+            fetcherFactory: _ => fetcher.Delegate, standbyOptions: FastOptions(), networkHooks: hooks.ToHooks());
+        var reasons = new List<string>();
+        session.StateChanged += (_, e) => reasons.Add(e.Reason);
+
+        await Assert.ThrowsAsync<TaoLiveException>(() => session.StartAsync(CancellationToken.None));
+        await WaitUntilAsync(() => session.State == PlaybackState.Error, 3000);
+
+        Assert.Null(session.Pool);                                      // 未建空池
+        Assert.Contains("all_sources_failed", ReasonOf(session, reasons), StringComparison.Ordinal);
+        Assert.Equal(0, kernel.LoadCount);
+    }
 }

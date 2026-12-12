@@ -245,6 +245,14 @@ public sealed class PlaybackSession : IPlaybackSession
         // 双网接线（令 1/3/6/7）：钩子在位→cap=min(源数×2, 6)；无钩子→既有 IDecoderCapacity 档。
         // 指定源（老板 12-11 令）：池内只放点名源，cap=min(1×2, 6)=2，net0/net1 各一路
         IReadOnlyList<SourceInfo> candidates = pinnedSource is null ? _sources : new[] { pinnedSource };
+        // 空候选守卫（终态复查补）：零源台（目录层 endpoints.Count==0 已 continue，理论上 UI 不可达）
+        // 拆闸后若带钩子建空池，会白吃满段竞速超时才收口——直接走顺序装载，
+        // _sourceIndex 越界即 AllSourcesFailed 快速收口，与既有零源口径一致。
+        if (candidates.Count == 0)
+        {
+            await PlayCurrentSourceAsync(ct).ConfigureAwait(false);
+            return;
+        }
         var hooks = _networkHooks;
         var cap = hooks?.SecondNetFetcherFactory is not null
             ? Math.Min(candidates.Count * 2, TripleStandbyPool.MaxCap)
