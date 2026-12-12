@@ -238,7 +238,7 @@ public sealed class MainPlaybackManager
             {
                 // vc3 真机修 2026-12-02：原静默吞——映射加载失败无任何痕迹，换台全丢查无第一手原因。
                 // 落会话日志（端壳 Sink 接崩溃日志页），失败后按未加载走，换台时挂起待冲账
-                TaoLive.Session.SessionTrace.Emit($"[映射] 频道映射加载失败：{ex.Message}");
+                TaoLive.Session.SessionTrace.Emit($"[映射] 频道映射加载失败：{ex.Message}", detail: true);
             }
         }
 

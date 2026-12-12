@@ -231,7 +231,7 @@ public static class AppHost
                 await Services.GetRequiredService<IPreheatService>().WarmupAsync(ids, ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException) { }
-            catch (Exception preheatEx) { SessionTrace.Emit($"[预热] 常看预热失败不挡启动：{preheatEx.Message}"); } // 全量审核 2026-12-08：空吞补 trace
+            catch (Exception preheatEx) { SessionTrace.Emit($"[预热] 常看预热失败不挡启动：{preheatEx.Message}", detail: true); } // 全量审核 2026-12-08：空吞补 trace
         }, ct);
     }
 

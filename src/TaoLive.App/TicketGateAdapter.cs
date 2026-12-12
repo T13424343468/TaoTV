@@ -49,7 +49,7 @@ public sealed class TicketGateAdapter : ITicketGate
         }
         catch (Exception lookupEx)
         {
-            SessionTrace.Emit($"[票闸] 台名查库失败先缓存兜底值：{lookupEx.Message}");
+            SessionTrace.Emit($"[票闸] 台名查库失败先缓存兜底值：{lookupEx.Message}", detail: true);
             name = channelId.ToString();
         }
         lock (_nameLock) _nameCache[channelId] = name;

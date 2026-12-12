@@ -139,7 +139,7 @@ public sealed class WifiAssist : IAsyncDisposable
                 _routeSource = source;
                 CrashNet.Record($"[WiFi辅路] 双通道出手（水位不足，网线主路口径）：{source.Url}");
             }
-            catch (Exception ex) { CrashNet.Record($"[WiFi辅路] 辅助路起失败不致命：{ex.Message}"); }
+            catch (Exception ex) { CrashNet.Record($"[WiFi辅路] 辅助路起失败不致命：{ex.Message}", detail: true); }
         }
         await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
     }
@@ -160,7 +160,7 @@ public sealed class WifiAssist : IAsyncDisposable
         _ = Task.Run(async () =>
         {
             try { await route.DisposeAsync().ConfigureAwait(false); }
-            catch (Exception ex) { CrashNet.Record($"[WiFi辅路] 辅助路退下异常不致命：{ex.Message}"); }
+            catch (Exception ex) { CrashNet.Record($"[WiFi辅路] 辅助路退下异常不致命：{ex.Message}", detail: true); }
             try { http?.Dispose(); } catch { /* 客户端回收异常不致命（修红自查 2026-12-04：换源重建不再泄漏，对齐 Win NetAssist 口径） */ }
         });
     }

@@ -175,7 +175,7 @@ public sealed class CellularAssist : IAsyncDisposable
                 _routeSource = source;
                 CrashNet.Record($"[蜂窝] 辅助出手（水位不足，WiFi 优先口径）：{source.Url}");
             }
-            catch (Exception ex) { CrashNet.Record($"[蜂窝] 辅助路起失败不致命：{ex.Message}"); }
+            catch (Exception ex) { CrashNet.Record($"[蜂窝] 辅助路起失败不致命：{ex.Message}", detail: true); }
         }
         await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
     }
@@ -194,7 +194,7 @@ public sealed class CellularAssist : IAsyncDisposable
         _ = Task.Run(async () =>
         {
             try { await route.DisposeAsync().ConfigureAwait(false); }
-            catch (Exception ex) { CrashNet.Record($"[蜂窝] 辅助路退下异常不致命：{ex.Message}"); }
+            catch (Exception ex) { CrashNet.Record($"[蜂窝] 辅助路退下异常不致命：{ex.Message}", detail: true); }
         });
     }
 
