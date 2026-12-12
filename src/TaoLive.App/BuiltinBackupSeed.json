@@ -295,6 +295,19 @@
           "label": "F24官方"
         }
       ]
+    },
+    {
+      "name": "KTV韩国国会台",
+      "category": "海外",
+      "logo": null,
+      "sortOrder": 0,
+      "sources": [
+        {
+          "url": "https://hlive.ktv.go.kr/live/klive_h.stream/playlist.m3u8",
+          "type": "hls",
+          "label": "KTV官方"
+        }
+      ]
     }
   ]
 }
