@@ -342,6 +342,10 @@ public partial class MainActivity
     {
         bool landscape = Resources!.Configuration!.Orientation == Android.Content.Res.Orientation.Landscape;
         _controlBar = new LinearLayout(this) { Orientation = Android.Widget.Orientation.Vertical };
+        // 云测 P05 实红修（run 49006787725 静态核实）：栏体此前不消费空白处触摸，栏内点击穿透
+        // 播放页手势层=单击收栏（透传）。对齐 HUD 面板 vc116③「消费触摸，不透给切台手势」同源口径；
+        // 按钮子视图先行分发不受影响，清单口径「栏内空白处点击不透传（栏不消失、不切台）」落地。
+        _controlBar.Clickable = true;
         // vc119 老板令（2026-11-28「避开圆角不是整体上移，要丝滑过渡」）：控制条贴回屏幕底，
         // 底边距回归与左右一致的正常口径；圆角过渡改由背景自身长出底部圆角（半径=系统圆角），
         // 弧线贴合屏幕角落，不再整条硬抬一大截留空白带。
