@@ -3,16 +3,15 @@
 // 行为逻辑一律转调新 L4，不在适配层实现业务。
 namespace TaoLive.Model;
 
-/// <summary>频道分类：六大来源组，顺序即列表分组顺序（收藏组动态置顶，不在此列）。</summary>
+/// <summary>频道分类：四大真实分类+自有源，顺序即列表分组顺序（收藏组动态置顶，不在此列）。
+/// 老板 2026-12-12 令：页签=全部/收藏/央视/卫视/海外/地方——卫视只放真上星台，CGTN/教育台归央视，其余归地方。</summary>
 public enum ChannelCategory
 {
-    Cctv = 0,      // 央视系 1~24
-    Cgtn = 1,      // CGTN 25~30
-    Special = 2,   // 专项（CETV/中国天气）31~36
-    Provincial = 3,// 省台 37 起
-    City = 4,      // 城市台
-    UserSource = 5, // 自有源（接在最后顺次编号）
-    Overseas = 6   // 海外（并源批 2026-12-03 老板令：分类只允许加一个海外地区，港澳台/外语台归它）
+    Cctv = 0,      // 央视（CCTV/CGTN/中国教育电视台）
+    Satellite = 1, // 卫视（真上星频道）
+    Overseas = 2,  // 海外
+    Local = 3,     // 地方（省市级非上星频道）
+    UserSource = 4 // 自有源（接在最后顺次编号）
 }
 
 public enum SourceKind
@@ -79,11 +78,9 @@ public class Channel
     public string CategoryName => Category switch
     {
         ChannelCategory.Cctv => "央视",
-        ChannelCategory.Cgtn => "CGTN",
-        ChannelCategory.Special => "专项",
-        ChannelCategory.Provincial => "省台",
-        ChannelCategory.City => "城市台",
+        ChannelCategory.Satellite => "卫视",
         ChannelCategory.Overseas => "海外",
+        ChannelCategory.Local => "地方",
         _ => "自有源",
     };
 
@@ -95,12 +92,15 @@ public class Channel
         Category = category switch
         {
             "央视" => ChannelCategory.Cctv,
-            "CGTN" => ChannelCategory.Cgtn,
-            "专项" => ChannelCategory.Special,
-            "省台" => ChannelCategory.Provincial,
-            "城市台" => ChannelCategory.City,
+            "卫视" => ChannelCategory.Satellite,
             "海外" => ChannelCategory.Overseas,
+            "地方" => ChannelCategory.Local,
             "自有源" => ChannelCategory.UserSource,
+            // 旧库/旧种子兼容：老分类名按真实归属落位
+            "CGTN" => ChannelCategory.Cctv,
+            "专项" => ChannelCategory.Cctv,
+            "省台" => ChannelCategory.Satellite,
+            "城市台" => ChannelCategory.Local,
             _ => ChannelCategory.UserSource,
         };
         SourceEndpoints = new System.Collections.Generic.List<SourceEndpoint>(sources);

@@ -10,9 +10,6 @@
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.0" />
   </ItemGroup>
   <ItemGroup>
-    <EmbeddedResource Include="BuiltinBackupSeed.json" />
-    <EmbeddedResource Include="BuiltinAuditSeed1203.json" />
-    <EmbeddedResource Include="BuiltinAuditSeed1203b.json" />
     <EmbeddedResource Include="Resources/prebuilt_taolive.db" Condition="Exists('Resources/prebuilt_taolive.db')" />
   </ItemGroup>
   <ItemGroup>

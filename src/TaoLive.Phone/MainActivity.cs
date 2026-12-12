@@ -5282,13 +5282,11 @@ public partial class MainActivity : Activity
 
             IEnumerable<Channel> baseList = tab switch
             {
-                // vc53 v22 第 7 项（老板拍板）：CGTN 并回「央视」；专项随拍板并入央视口径；
-                // 「地方台」只放真城市台（City/自有源），不再兜杂烩
-                ListTabs.Tab.Cctv => channels.Where(c => c.Category is ChannelCategory.Cctv or ChannelCategory.Cgtn),
-                // 老板 2026-12-03 20:1x 令：海外可以加，专项也放进海外——「海外」页签=海外台+专项台
-                ListTabs.Tab.Overseas => channels.Where(c => c.Category is ChannelCategory.Overseas or ChannelCategory.Special),
-                ListTabs.Tab.Satellite => channels.Where(c => c.Category == ChannelCategory.Provincial),
-                ListTabs.Tab.Local => channels.Where(c => c.Category is ChannelCategory.City or ChannelCategory.UserSource),
+                // 老板 2026-12-12 令：真实分类四类一一对应——央视/卫视/海外各归各，地方收编城市台与自有源。
+                ListTabs.Tab.Cctv => channels.Where(c => c.Category == ChannelCategory.Cctv),
+                ListTabs.Tab.Overseas => channels.Where(c => c.Category == ChannelCategory.Overseas),
+                ListTabs.Tab.Satellite => channels.Where(c => c.Category == ChannelCategory.Satellite),
+                ListTabs.Tab.Local => channels.Where(c => c.Category is ChannelCategory.Local or ChannelCategory.UserSource),
                 _ => channels,
             };
             IEnumerable<Channel> filtered = baseList.Where(c => !c.Unavailable);

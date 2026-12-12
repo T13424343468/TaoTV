@@ -14,7 +14,7 @@ using TaoLive.Model;
 /// </summary>
 public static class ChannelTable
 {
-    public static readonly string[] CategoryOrder = { "央视", "CGTN", "专项", "省台", "城市台", "海外" }; // 并源批 2026-12-03：海外为唯一新增分类（老板令）
+    public static readonly string[] CategoryOrder = { "央视", "卫视", "海外", "地方" }; // 老板 2026-12-12 令：真实分类四类，页签序=全部/收藏/央视/卫视/海外/地方
 
     public sealed record YsChannel(string Id, string Name, string Cnlid, string Livepid, string Defn, string Cat);
 
@@ -42,48 +42,48 @@ public static class ChannelTable
         new("c_cctv17", "CCTV17农业农村", "2027249401", "600001810", "fhd", "央视"),
         new("c_cctv4k", "CCTV4K超高清", "2029810301", "600002264", "fhd", "央视"),
         new("c_cctv8k", "CCTV8K超高清", "2026774101", "600156816", "fhd", "央视"),
-        new("c_cgtn", "CGTN", "2024181701", "600014550", "fhd", "CGTN"),
-        new("c_cgtnfy", "CGTN法语", "2024181801", "600084704", "fhd", "CGTN"),
-        new("c_cgtney", "CGTN俄语", "2024181901", "600084758", "fhd", "CGTN"),
-        new("c_cgtnalby", "CGTN阿拉伯语", "2024182001", "600084782", "fhd", "CGTN"),
-        new("c_cgtnxby", "CGTN西班牙语", "2024182101", "600084744", "fhd", "CGTN"),
-        new("c_cgtnwyjl", "CGTN纪录", "2024182301", "600084781", "fhd", "CGTN"),
+        new("c_cgtn", "CGTN", "2024181701", "600014550", "fhd", "央视"),
+        new("c_cgtnfy", "CGTN法语", "2024181801", "600084704", "fhd", "央视"),
+        new("c_cgtney", "CGTN俄语", "2024181901", "600084758", "fhd", "央视"),
+        new("c_cgtnalby", "CGTN阿拉伯语", "2024182001", "600084782", "fhd", "央视"),
+        new("c_cgtnxby", "CGTN西班牙语", "2024182101", "600084744", "fhd", "央视"),
+        new("c_cgtnwyjl", "CGTN纪录", "2024182301", "600084781", "fhd", "央视"),
         new("c_cctvfyjc", "CCTV风云剧场", "2025637103", "600099658", "shd", "央视"),
         new("c_cctvdyjc", "CCTV第一剧场", "2026874203", "600099655", "shd", "央视"),
         new("c_cctvhjjc", "CCTV怀旧剧场", "2026874303", "600099620", "shd", "央视"),
-        new("c_bjws", "北京卫视", "2024052703", "600002309", "fhd", "省台"),
-        new("c_jsws", "江苏卫视", "2024171103", "600002521", "fhd", "省台"),
-        new("c_dfws", "东方卫视", "2024054503", "600002483", "fhd", "省台"),
-        new("c_zjws", "浙江卫视", "2024054703", "600002520", "fhd", "省台"),
-        new("c_hnws", "湖南卫视", "2024054803", "600002475", "fhd", "省台"),
-        new("c_hbws", "湖北卫视", "2024171203", "600002508", "fhd", "省台"),
-        new("c_gdws", "广东卫视", "2024060903", "600002485", "fhd", "省台"),
-        new("c_gxws", "广西卫视", "2024060703", "600002509", "fhd", "省台"),
-        new("c_hljws", "黑龙江卫视", "2029797003", "600002498", "fhd", "省台"),
-        new("c_hnws2", "海南卫视", "2024055603", "600002506", "fhd", "省台"),
-        new("c_cqws", "重庆卫视", "2024061103", "600002531", "fhd", "省台"),
-        new("c_szws", "深圳卫视", "2024061303", "600002481", "fhd", "省台"),
-        new("c_scws", "四川卫视", "2024061403", "600002516", "fhd", "省台"),
-        new("c_henanws", "河南卫视", "2029797303", "600002525", "fhd", "省台"),
-        new("c_fjdnhz", "东南卫视", "2024061503", "600002484", "fhd", "省台"),
-        new("c_gzhws", "贵州卫视", "2024061603", "600002490", "fhd", "省台"),
-        new("c_jxws", "江西卫视", "2024061703", "600002503", "fhd", "省台"),
-        new("c_lnws", "辽宁卫视", "2024171303", "600002505", "fhd", "省台"),
-        new("c_ahws", "安徽卫视", "2024171403", "600002532", "fhd", "省台"),
-        new("c_hbws2", "河北卫视", "2024171503", "600002493", "fhd", "省台"),
-        new("c_sdws", "山东卫视", "2029787903", "600002513", "fhd", "省台"),
-        new("c_tjws", "天津卫视", "2019927003", "600152137", "fhd", "省台"),
-        new("c_jlws", "吉林卫视", "2025561503", "600190405", "fhd", "省台"),
-        new("c_shanxiws", "陕西卫视", "2029795103", "600190400", "fhd", "省台"),
-        new("c_nxws", "宁夏卫视", "2025608503", "600190737", "fhd", "省台"),
-        new("c_nmgws", "内蒙古卫视", "2025561203", "600190401", "fhd", "省台"),
-        new("c_ynws", "云南卫视", "2025561303", "600190402", "fhd", "省台"),
-        new("c_shanxiws2", "山西卫视", "2025560803", "600190407", "fhd", "省台"),
-        new("c_qhws", "青海卫视", "2025559103", "600190406", "fhd", "省台"),
-        new("c_xzws", "西藏卫视", "2025558003", "600190403", "fhd", "省台"),
-        new("c_cetv1", "CETV1", "2022823801", "600171827", "fhd", "专项"),
-        new("c_gxpd", "国学频道", "2029360403", "600213139", "fhd", "专项"),
-        new("c_xjws", "新疆卫视", "2019927403", "600152138", "fhd", "省台"),
+        new("c_bjws", "北京卫视", "2024052703", "600002309", "fhd", "卫视"),
+        new("c_jsws", "江苏卫视", "2024171103", "600002521", "fhd", "卫视"),
+        new("c_dfws", "东方卫视", "2024054503", "600002483", "fhd", "卫视"),
+        new("c_zjws", "浙江卫视", "2024054703", "600002520", "fhd", "卫视"),
+        new("c_hnws", "湖南卫视", "2024054803", "600002475", "fhd", "卫视"),
+        new("c_hbws", "湖北卫视", "2024171203", "600002508", "fhd", "卫视"),
+        new("c_gdws", "广东卫视", "2024060903", "600002485", "fhd", "卫视"),
+        new("c_gxws", "广西卫视", "2024060703", "600002509", "fhd", "卫视"),
+        new("c_hljws", "黑龙江卫视", "2029797003", "600002498", "fhd", "卫视"),
+        new("c_hnws2", "海南卫视", "2024055603", "600002506", "fhd", "卫视"),
+        new("c_cqws", "重庆卫视", "2024061103", "600002531", "fhd", "卫视"),
+        new("c_szws", "深圳卫视", "2024061303", "600002481", "fhd", "卫视"),
+        new("c_scws", "四川卫视", "2024061403", "600002516", "fhd", "卫视"),
+        new("c_henanws", "河南卫视", "2029797303", "600002525", "fhd", "卫视"),
+        new("c_fjdnhz", "东南卫视", "2024061503", "600002484", "fhd", "卫视"),
+        new("c_gzhws", "贵州卫视", "2024061603", "600002490", "fhd", "卫视"),
+        new("c_jxws", "江西卫视", "2024061703", "600002503", "fhd", "卫视"),
+        new("c_lnws", "辽宁卫视", "2024171303", "600002505", "fhd", "卫视"),
+        new("c_ahws", "安徽卫视", "2024171403", "600002532", "fhd", "卫视"),
+        new("c_hbws2", "河北卫视", "2024171503", "600002493", "fhd", "卫视"),
+        new("c_sdws", "山东卫视", "2029787903", "600002513", "fhd", "卫视"),
+        new("c_tjws", "天津卫视", "2019927003", "600152137", "fhd", "卫视"),
+        new("c_jlws", "吉林卫视", "2025561503", "600190405", "fhd", "卫视"),
+        new("c_shanxiws", "陕西卫视", "2029795103", "600190400", "fhd", "卫视"),
+        new("c_nxws", "宁夏卫视", "2025608503", "600190737", "fhd", "卫视"),
+        new("c_nmgws", "内蒙古卫视", "2025561203", "600190401", "fhd", "卫视"),
+        new("c_ynws", "云南卫视", "2025561303", "600190402", "fhd", "卫视"),
+        new("c_shanxiws2", "山西卫视", "2025560803", "600190407", "fhd", "卫视"),
+        new("c_qhws", "青海卫视", "2025559103", "600190406", "fhd", "卫视"),
+        new("c_xzws", "西藏卫视", "2025558003", "600190403", "fhd", "卫视"),
+        new("c_cetv1", "CETV1", "2022823801", "600171827", "fhd", "央视"),
+        new("c_gxpd", "国学频道", "2029360403", "600213139", "fhd", "央视"),
+        new("c_xjws", "新疆卫视", "2019927403", "600152138", "fhd", "卫视"),
     };
 
     public static readonly (string Code, string Name)[] Cztv =
@@ -125,26 +125,32 @@ public static class ChannelTable
     // 12-03 死源清退：gxtv 源 CABAC 花屏，仅 CETV-4 实测存活保留，其余 8 台全剔。
     public static readonly (string Name, string Cat)[] Gxtv =
     {
-        ("中国教育电视台CETV-4频道", "专项"),
+        ("中国教育电视台CETV-4频道", "央视"),
     };
 
     public static readonly (string Name, string Url, string Cat)[] CityDirect =
     {
-        ("七台河新闻综合", "http://live.qthnews.org.cn:1935/live/live1/800k/tzwj_video.m3u8", "城市台"),
-        ("万荣综合", "http://60.222.246.220:19433/hls1.m3u8", "城市台"),
-        ("上虞新闻综合", "http://l.cztvcloud.com/channels/lantian/SXshangyu1/720p.m3u8?zzhed", "城市台"),
-        ("东莞新闻综合", "https://stream.sun0769.com/dgrtv1/mp4tv1_800/index.m3u8", "城市台"),
-        ("乐至综合", "http://175.155.106.72:89/live1/live1.m3u8?zsicd", "城市台"),
-        ("清河经济综艺", "https://jwcdnqx.hebyun.com.cn/live/qinghe1/1500k/tzwj_video.m3u8", "城市台"),
-        ("烟台经济科技", "http://live.yantaitv.cn/live/27f84144e95a4652ae9e5c211b2a6b55/405f3e33ba384aa0a16014d0becd1261-1.m3u8", "城市台"),
-        ("苏州社会经济", "https://live-auth.51kandianshi.com/szgd/csztv2.m3u8", "城市台"),
-        ("东阳影视生活", "https://l.cztvcloud.com/channels/lantian/SXdongyang1/720p.m3u8", "城市台"),
-        ("南宁影视娱乐", "http://hls.nntv.cn/nnlive/YSYL_244.m3u8", "城市台"),
-        ("哈尔滨影视", "http://stream.hrbtv.net/yspd/sd/live.m3u8?zheild", "城市台"),
+        ("七台河新闻综合", "http://live.qthnews.org.cn:1935/live/live1/800k/tzwj_video.m3u8", "地方"),
+        ("万荣综合", "http://60.222.246.220:19433/hls1.m3u8", "地方"),
+        ("上虞新闻综合", "http://l.cztvcloud.com/channels/lantian/SXshangyu1/720p.m3u8?zzhed", "地方"),
+        ("东莞新闻综合", "https://stream.sun0769.com/dgrtv1/mp4tv1_800/index.m3u8", "地方"),
+        ("乐至综合", "http://175.155.106.72:89/live1/live1.m3u8?zsicd", "地方"),
+        ("清河经济综艺", "https://jwcdnqx.hebyun.com.cn/live/qinghe1/1500k/tzwj_video.m3u8", "地方"),
+        ("烟台经济科技", "http://live.yantaitv.cn/live/27f84144e95a4652ae9e5c211b2a6b55/405f3e33ba384aa0a16014d0becd1261-1.m3u8", "地方"),
+        ("苏州社会经济", "https://live-auth.51kandianshi.com/szgd/csztv2.m3u8", "地方"),
+        ("东阳影视生活", "https://l.cztvcloud.com/channels/lantian/SXdongyang1/720p.m3u8", "地方"),
+        ("南宁影视娱乐", "http://hls.nntv.cn/nnlive/YSYL_244.m3u8", "地方"),
+        ("哈尔滨影视", "http://stream.hrbtv.net/yspd/sd/live.m3u8?zheild", "地方"),
     };
 
     public const string NmtvApi = "https://api-bt.nmtv.cn/broadcast/list?type=1";
     public const string GxtvApi = "https://api2019.gxtv.cn/memberApi/channel/channelList";
+
+    /// <summary>真实分类（老板 2026-12-12 令）：卫视=真上星台；央视=CCTV/CGTN/教育台；其余=地方。</summary>
+    public static string RealCat(string name)
+        => name.EndsWith("卫视") || name is "河北4K" or "西藏藏语" ? "卫视"
+         : name.StartsWith("CCTV") || name.StartsWith("CGTN") || name is "CETV1" or "中国教育电视台CETV-4频道" or "国学频道" ? "央视"
+         : "地方";
 
     public static List<Channel> Build()
     {
@@ -156,34 +162,34 @@ public static class ChannelTable
                     SourceKind.Web, 1, SourceTicketKind.YspCkey),
             }));
         foreach (var (code, name) in Cztv)
-            list.Add(new Channel($"cztv{code}", name, "省台", new[]
+            list.Add(new Channel($"cztv{code}", name, RealCat(name), new[]
             {
                 new SourceEndpoint($"https://zlive-das.cztv.com/zapp/live/tv/channel/playInfo?channelId={code}&platform=WEB",
                     SourceKind.Web, 1, SourceTicketKind.CztvPage),
             }));
         foreach (var (id, name) in Gzstv)
-            list.Add(new Channel($"gz{id}", name, "省台", new[]
+            list.Add(new Channel($"gz{id}", name, RealCat(name), new[]
             {
                 new SourceEndpoint($"https://api.gzstv.com/v1/tv/{id}", SourceKind.Web, 1, SourceTicketKind.GzstvReferer),
             }));
         foreach (var (id, name) in Kankan)
-            list.Add(new Channel($"kn{id}", name, "省台", new[]
+            list.Add(new Channel($"kn{id}", name, RealCat(name), new[]
             {
                 new SourceEndpoint($"https://kapi.kankanews.com/content/pc/tv/channel/detail?channel_id={id}",
                     SourceKind.Web, 1, SourceTicketKind.KankanSign),
             }));
         foreach (var (title, sid) in Nmtv)
         {
-            var cat = title.Contains("呼和浩特") || title.Contains("包头") ? "城市台" : "省台";
+            var cat = RealCat(title);
             list.Add(new Channel($"nmtv{sid}", title, cat, new[] { new SourceEndpoint(NmtvApi, SourceKind.Web, 1, SourceTicketKind.NmtvTable) }));
         }
         foreach (var (chan, name) in Jstv)
-            list.Add(new Channel($"js_{chan}", name, "省台", new[]
+            list.Add(new Channel($"js_{chan}", name, RealCat(name), new[]
             {
                 new SourceEndpoint($"https://lived.jstv.com/{chan}pro.m3u8", SourceKind.Cdn, 1, SourceTicketKind.JstvSign),
             }));
         foreach (var (sid, name) in Xatv)
-            list.Add(new Channel($"xa{sid}", name, "城市台", new[]
+            list.Add(new Channel($"xa{sid}", name, RealCat(name), new[]
             {
                 new SourceEndpoint($"https://stream.xiancity.cn/live/{sid}/index.m3u8", SourceKind.Cdn, 1),
             }));
