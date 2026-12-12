@@ -34,6 +34,7 @@ public static class ChannelLogoMap
         ["CCTV怀旧剧场"] = "logo_huaijiu_juchang",
         ["北京卫视"] = "logo_beijing_ws", ["江苏卫视"] = "logo_jiangsu_ws", ["东方卫视"] = "logo_dongfang_ws",
         ["浙江卫视"] = "logo_zhejiang_ws", ["湖南卫视"] = "logo_hunan_ws", ["湖北卫视"] = "logo_hubei_ws",
+        ["TVBS-Asia"] = "logo_tvbs_asia", ["France 24 英文台"] = "logo_france24_en",
         ["广东卫视"] = "logo_guangdong_ws", ["广西卫视"] = "logo_guangxi_ws", ["黑龙江卫视"] = "logo_heilongjiang_ws",
         ["海南卫视"] = "logo_hainan_ws", ["重庆卫视"] = "logo_chongqing_ws", ["深圳卫视"] = "logo_shenzhen_ws",
         ["四川卫视"] = "logo_sichuan_ws", ["河南卫视"] = "logo_henan_ws", ["东南卫视"] = "logo_dongnan_ws",

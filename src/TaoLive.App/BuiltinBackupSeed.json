@@ -180,7 +180,13 @@
       "name": "东方卫视",
       "category": "",
       "logo": null,
-      "sources": []
+      "sources": [
+        {
+          "url": "http://bp-resource-dfl.bestv.cn/155/3/video.m3u8",
+          "type": "hls",
+          "label": "百视通"
+        }
+      ]
     },
     {
       "name": "山西卫视",
@@ -192,7 +198,13 @@
       "name": "新疆卫视",
       "category": "",
       "logo": null,
-      "sources": []
+      "sources": [
+        {
+          "url": "http://218.84.12.186:8001/hls/main/playlist.m3u8?zxinjd;http://218.84.12.186:800",
+          "type": "hls",
+          "label": "新疆电信"
+        }
+      ]
     },
     {
       "name": "浙江卫视",
@@ -237,6 +249,50 @@
           "url": "http://218.84.12.186:8001/hls/main/playlist.m3u8?zxinjd",
           "type": "hls",
           "label": "218.84.12.186"
+        }
+      ]
+    },
+    {
+      "name": "CCTV5+体育赛事",
+      "category": "",
+      "logo": null,
+      "sortOrder": 0,
+      "sources": [
+        {
+          "url": "http://120.76.248.139/live/bfgd/4200000246.m3u8",
+          "type": "hls",
+          "label": "公网中转"
+        },
+        {
+          "url": "http://223.78.65.165:9901/tsfile/live/0006_1.m3u8?key=txiptv&playlive=1&authid=0",
+          "type": "hls",
+          "label": "移动组播"
+        }
+      ]
+    },
+    {
+      "name": "TVBS-Asia",
+      "category": "海外",
+      "logo": null,
+      "sortOrder": 0,
+      "sources": [
+        {
+          "url": "http://38.64.72.148/hls/modn/list/4005/playlist.m3u8",
+          "type": "hls",
+          "label": "TVBS官方"
+        }
+      ]
+    },
+    {
+      "name": "France 24 英文台",
+      "category": "海外",
+      "logo": null,
+      "sortOrder": 0,
+      "sources": [
+        {
+          "url": "https://live.france24.com/hls/live/2037218-b/F24_EN_HI_HLS/master_5000.m3u8",
+          "type": "hls",
+          "label": "F24官方"
         }
       ]
     }
