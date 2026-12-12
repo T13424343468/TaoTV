@@ -67,11 +67,6 @@
           "url": "http://english-livetx.cgtn.com/hls/yypdyyctzb_hd.m3u8",
           "type": "hls",
           "label": "CGTN官方"
-        },
-        {
-          "url": "https://0472.org/hls/cgtn.m3u8",
-          "type": "hls",
-          "label": "包头中转"
         }
       ]
     },
@@ -84,35 +79,6 @@
           "url": "https://english-livetx.cgtn.com/hls/yypdjlctzb_hd.m3u8",
           "type": "hls",
           "label": "CGTN官方"
-        },
-        {
-          "url": "https://0472.org/hls/cgtnd.m3u8",
-          "type": "hls",
-          "label": "包头中转"
-        }
-      ]
-    },
-    {
-      "name": "CGTN俄语",
-      "category": "",
-      "logo": null,
-      "sources": [
-        {
-          "url": "https://0472.org/hls/cgtne.m3u8",
-          "type": "hls",
-          "label": "包头中转"
-        }
-      ]
-    },
-    {
-      "name": "CGTN法语",
-      "category": "",
-      "logo": null,
-      "sources": [
-        {
-          "url": "https://0472.org/hls/cgtnf.m3u8",
-          "type": "hls",
-          "label": "包头中转"
         }
       ]
     },
@@ -141,18 +107,6 @@
       ]
     },
     {
-      "name": "河北卫视",
-      "category": "",
-      "logo": null,
-      "sources": [
-        {
-          "url": "http://event.pull.hebtv.com/jishi/weishi_tingyun.m3u8",
-          "type": "hls",
-          "label": "河北广电"
-        }
-      ]
-    },
-    {
       "name": "黑龙江卫视",
       "category": "",
       "logo": null,
@@ -165,18 +119,6 @@
       ]
     },
     {
-      "name": "CCTV1综合",
-      "category": "",
-      "logo": null,
-      "sources": []
-    },
-    {
-      "name": "东南卫视",
-      "category": "",
-      "logo": null,
-      "sources": []
-    },
-    {
       "name": "东方卫视",
       "category": "",
       "logo": null,
@@ -187,12 +129,6 @@
           "label": "百视通"
         }
       ]
-    },
-    {
-      "name": "山西卫视",
-      "category": "",
-      "logo": null,
-      "sources": []
     },
     {
       "name": "新疆卫视",

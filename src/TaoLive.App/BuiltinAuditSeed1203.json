@@ -1,1641 +1,1498 @@
-﻿{
- "channels": [
-  {
-   "name": "福州生活",
-   "category": "城市台",
-   "sources": [
+{
+  "channels": [
     {
-     "url": "http://live.zohi.tv/video/s10001-fztv-3/index.m3u8",
-     "type": "hls",
-     "label": "东南卫视"
+      "name": "福州生活",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "http://live.zohi.tv/video/s10001-fztv-3/index.m3u8",
+          "type": "hls",
+          "label": "东南卫视"
+        },
+        {
+          "url": "http://live.zohi.tv:80/video/s10001-fztv-3/index.m3u8",
+          "type": "hls",
+          "label": "福州生活"
+        }
+      ]
     },
     {
-     "url": "http://live.zohi.tv:80/video/s10001-fztv-3/index.m3u8",
-     "type": "hls",
-     "label": "福州生活"
-    }
-   ]
-  },
-  {
-   "name": "新昌新闻综合",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "https://l.cztvcloud.com/channels/lantian/SXxinchang1/720p.m3u8",
-     "type": "hls",
-     "label": "新昌新闻综合"
-    }
-   ]
-  },
-  {
-   "name": "邯郸新闻",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "https://jwcdnqx.hebyun.com.cn/live/hdxwzh/1500k/tzwj_video.m3u8",
-     "type": "hls",
-     "label": "邯郸新闻"
-    }
-   ]
-  },
-  {
-   "name": "汶川新闻综合",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "http://live.iwcmt.cn:90/live/zhxw.m3u8?zsicd",
-     "type": "hls",
-     "label": "汶川新闻综合"
-    }
-   ]
-  },
-  {
-   "name": "平湖新闻综合",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "http://l.cztvcloud.com/channels/lantian/SXpinghu1/720p.m3u8?zzhed",
-     "type": "hls",
-     "label": "平湖新闻综合"
-    }
-   ]
-  },
-  {
-   "name": "浙江休闲台",
-   "category": "省台",
-   "sources": [
-    {
-     "url": "http://ali-m-l.cztv.com/channels/lantian/channel006/720p.m3u8",
-     "type": "hls",
-     "label": "浙江休闲台"
-    }
-   ]
-  },
-  {
-   "name": "兵团五师双河新闻综合",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "http://liveout.btzx.com.cn/62ds9e/4nxdih.m3u8?fbl=",
-     "type": "hls",
-     "label": "兵团五师双河新闻"
-    }
-   ]
-  },
-  {
-   "name": "荆门新闻综合",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "http://stream.jmtv.com.cn/xwzh/sd/live.m3u8",
-     "type": "hls",
-     "label": "荆门新闻综合"
-    }
-   ]
-  },
-  {
-   "name": "缙云新闻综合",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "http://l.cztvcloud.com/channels/lantian/SXjinyun1/720p.m3u8",
-     "type": "hls",
-     "label": "缙云新闻综合"
+      "name": "新昌新闻综合",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "https://l.cztvcloud.com/channels/lantian/SXxinchang1/720p.m3u8",
+          "type": "hls",
+          "label": "新昌新闻综合"
+        }
+      ]
     },
     {
-     "url": "http://l.cztvcloud.com/channels/lantian/SXjinyun1/720p.m3u8?zzhed",
-     "type": "hls",
-     "label": "缙云综合"
-    }
-   ]
-  },
-  {
-   "name": "浙江民生",
-   "category": "省台",
-   "sources": [
-    {
-     "url": "https://ali-m-l.cztv.com/channels/lantian/channel006/1080p.m3u8?",
-     "type": "hls",
-     "label": "浙江民生"
+      "name": "邯郸新闻",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "https://jwcdnqx.hebyun.com.cn/live/hdxwzh/1500k/tzwj_video.m3u8",
+          "type": "hls",
+          "label": "邯郸新闻"
+        }
+      ]
     },
     {
-     "url": "https://ali-m-l.cztv.com/channels/lantian/channel006/1080p.m3u8",
-     "type": "hls",
-     "label": "浙江民生休闲"
-    }
-   ]
-  },
-  {
-   "name": "萧山生活",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "http://l.cztvcloud.com/channels/lantian/SXxiaoshan2/720p.m3u8?zzhed",
-     "type": "hls",
-     "label": "萧山生活"
-    }
-   ]
-  },
-  {
-   "name": "浙江教科影视",
-   "category": "省台",
-   "sources": [
-    {
-     "url": "https://ali-m-l.cztv.com/channels/lantian/channel004/1080p.m3u8",
-     "type": "hls",
-     "label": "浙江教科影视"
+      "name": "汶川新闻综合",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "http://live.iwcmt.cn:90/live/zhxw.m3u8?zsicd",
+          "type": "hls",
+          "label": "汶川新闻综合"
+        }
+      ]
     },
     {
-     "url": "http://ali-m-l.cztv.com/channels/lantian/channel004/1080p.m3u8",
-     "type": "hls",
-     "label": "浙江教科"
+      "name": "平湖新闻综合",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "http://l.cztvcloud.com/channels/lantian/SXpinghu1/720p.m3u8?zzhed",
+          "type": "hls",
+          "label": "平湖新闻综合"
+        }
+      ]
     },
     {
-     "url": "http://ali-m-l.cztv.com/channels/lantian/channel04/720p.m3u8",
-     "type": "hls",
-     "label": "浙江教育"
-    }
-   ]
-  },
-  {
-   "name": "兴隆综合",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "https://jwcdnqx.hebyun.com.cn/live/xlzh/1500k/tzwj_video.m3u8",
-     "type": "hls",
-     "label": "兴隆综合"
-    }
-   ]
-  },
-  {
-   "name": "广州综合",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "https://tencentplay.gztv.com/live/zonghes.m3u8?txSecret=f0147ae6453a80f5989f382368b72aad&txTime=18d00acf487",
-     "type": "hls",
-     "label": "广州综合"
+      "name": "浙江休闲台",
+      "category": "省台",
+      "sources": [
+        {
+          "url": "http://ali-m-l.cztv.com/channels/lantian/channel006/720p.m3u8",
+          "type": "hls",
+          "label": "浙江休闲台"
+        }
+      ]
     },
     {
-     "url": "http://tencentplay.gztv.com/live/zonghes.m3u8?txSecret=c8dbe86d6f86eb1a21999ab479fd5667&txTime=18d3c4690e8",
-     "type": "hls",
-     "label": "广州综合"
-    }
-   ]
-  },
-  {
-   "name": "余姚新闻综合",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "http://l.cztvcloud.com/channels/lantian/SXyuyao1/720p.m3u8",
-     "type": "hls",
-     "label": "余姚新闻综合"
+      "name": "兵团五师双河新闻综合",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "http://liveout.btzx.com.cn/62ds9e/4nxdih.m3u8?fbl=",
+          "type": "hls",
+          "label": "兵团五师双河新闻"
+        }
+      ]
     },
     {
-     "url": "https://l.cztvcloud.com/channels/lantian/SXyuyao1/720p.m3u8",
-     "type": "hls",
-     "label": "余姚综合"
-    }
-   ]
-  },
-  {
-   "name": "开化国家公园",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "http://l.cztvcloud.com/channels/lantian/SXkaihua2/720p.m3u8",
-     "type": "hls",
-     "label": "开化国家公园"
-    }
-   ]
-  },
-  {
-   "name": "凤凰香港",
-   "category": "海外",
-   "sources": [
-    {
-     "url": "http://43.152.224.209/qctv.fengshows.cn/live/0701phk72.flv",
-     "type": "hls",
-     "label": "凤凰香港"
-    }
-   ]
-  },
-  {
-   "name": "兰溪新闻综合",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "http://l.cztvcloud.com/channels/lantian/SXlanxi1/720p.m3u8",
-     "type": "hls",
-     "label": "兰溪新闻综合"
-    }
-   ]
-  },
-  {
-   "name": "凤凰资讯",
-   "category": "海外",
-   "sources": [
-    {
-     "url": "http://43.152.224.209/qctv.fengshows.cn/live/0701pin72.flv",
-     "type": "hls",
-     "label": "凤凰资讯"
-    }
-   ]
-  },
-  {
-   "name": "雅安新闻综合",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "https://play.yunxya.com/channellive/xinwen.m3u8",
-     "type": "hls",
-     "label": "雅安新闻综合"
-    }
-   ]
-  },
-  {
-   "name": "固镇新闻",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "http://www.guzhenm.com:7001/hls/hd-live.m3u8",
-     "type": "hls",
-     "label": "固镇新闻"
-    }
-   ]
-  },
-  {
-   "name": "邢台综合",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "https://jwplay.hebyun.com.cn:443/live/xtsrmtzs/1500k/tzwj_video.m3u8",
-     "type": "hls",
-     "label": "邢台综合"
+      "name": "荆门新闻综合",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "http://stream.jmtv.com.cn/xwzh/sd/live.m3u8",
+          "type": "hls",
+          "label": "荆门新闻综合"
+        }
+      ]
     },
     {
-     "url": "http://jwplay.hebyun.com.cn/live/xtsrmtzs/1500k/tzwj_video.m3u8",
-     "type": "hls",
-     "label": "邢台综合"
-    }
-   ]
-  },
-  {
-   "name": "广安公共",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "http://live1.gatv.com.cn:85/live/GGPD.m3u8",
-     "type": "hls",
-     "label": "广安公共"
+      "name": "浙江民生",
+      "category": "省台",
+      "sources": [
+        {
+          "url": "https://ali-m-l.cztv.com/channels/lantian/channel006/1080p.m3u8?",
+          "type": "hls",
+          "label": "浙江民生"
+        },
+        {
+          "url": "https://ali-m-l.cztv.com/channels/lantian/channel006/1080p.m3u8",
+          "type": "hls",
+          "label": "浙江民生休闲"
+        }
+      ]
     },
     {
-     "url": "http://live1.gatv.com.cn:85/live/GGPD_ggpdzm.m3u8?zsicd",
-     "type": "hls",
-     "label": "广安公共"
-    }
-   ]
-  },
-  {
-   "name": "辽宁影视剧",
-   "category": "省台",
-   "sources": [
-    {
-     "url": "http://120.76.248.139/live/bfgd/4200000070.m3u8",
-     "type": "hls",
-     "label": "辽宁影视剧"
-    }
-   ]
-  },
-  {
-   "name": "广德生活",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "https://live.gdtv.ah.cn/live/newsTV.m3u8",
-     "type": "hls",
-     "label": "广德生活"
-    }
-   ]
-  },
-  {
-   "name": "荥阳综合",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "http://tvpull.dxhmt.cn:9081/tv/10182-1.m3u8",
-     "type": "hls",
-     "label": "荥阳综合"
-    }
-   ]
-  },
-  {
-   "name": "永嘉新闻综合",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "http://l.cztvcloud.com/channels/lantian/SXyongjia1/720p.m3u8",
-     "type": "hls",
-     "label": "永嘉新闻综合"
-    }
-   ]
-  },
-  {
-   "name": "镇江二套社会民生",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "http://zjtv-wshls.homecdn.com/live/2aa16.m3u8",
-     "type": "hls",
-     "label": "镇江二套社会民生"
-    }
-   ]
-  },
-  {
-   "name": "朝天综合",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "https://m3u8.channel.dzsm.com/nmip-media/channellive/channel104601/playlist.m3u8",
-     "type": "hls",
-     "label": "朝天综合"
-    }
-   ]
-  },
-  {
-   "name": "云南都市",
-   "category": "省台",
-   "sources": [
-    {
-     "url": "https://hwapi.yntv.net/62hdvf/rjwt14.m3u8",
-     "type": "hls",
-     "label": "云南都市"
-    }
-   ]
-  },
-  {
-   "name": "余杭综合",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "http://l.cztvcloud.com/channels/lantian/SXyuhang1/720p.m3u8?zzhed",
-     "type": "hls",
-     "label": "余杭综合"
-    }
-   ]
-  },
-  {
-   "name": "浙江国际",
-   "category": "省台",
-   "sources": [
-    {
-     "url": "http://ali-m-l.cztv.com/channels/lantian/channel010/720p.m3u8",
-     "type": "hls",
-     "label": "浙江国际"
+      "name": "萧山生活",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "http://l.cztvcloud.com/channels/lantian/SXxiaoshan2/720p.m3u8?zzhed",
+          "type": "hls",
+          "label": "萧山生活"
+        }
+      ]
     },
     {
-     "url": "https://ali-m-l.cztv.com/channels/lantian/channel010/1080p.m3u8",
-     "type": "hls",
-     "label": "浙江国际"
-    }
-   ]
-  },
-  {
-   "name": "南京教科",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "http://nklive.nbs.cn/hls/75b3c462-b831-4de7-a34b-5d3221db2069/index.m3u8",
-     "type": "hls",
-     "label": "南京教科"
-    }
-   ]
-  },
-  {
-   "name": "诸暨新闻综合",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "http://l.cztvcloud.com/channels/lantian/SXzhuji3/720p.m3u8?zzhed",
-     "type": "hls",
-     "label": "诸暨新闻综合"
-    }
-   ]
-  },
-  {
-   "name": "金川新闻综合",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "http://139.203.180.9:90/live/zhxw.m3u8",
-     "type": "hls",
-     "label": "金川新闻综合"
+      "name": "浙江教科影视",
+      "category": "省台",
+      "sources": [
+        {
+          "url": "https://ali-m-l.cztv.com/channels/lantian/channel004/1080p.m3u8",
+          "type": "hls",
+          "label": "浙江教科影视"
+        },
+        {
+          "url": "http://ali-m-l.cztv.com/channels/lantian/channel004/1080p.m3u8",
+          "type": "hls",
+          "label": "浙江教科"
+        }
+      ]
     },
     {
-     "url": "http://live.jinchuanrmt.com:90/live/zhxw.m3u8?zsicd",
-     "type": "hls",
-     "label": "金川新闻综合"
-    }
-   ]
-  },
-  {
-   "name": "镇江新闻综合",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "http://cm-wshls.homecdn.com/live/2aa50.m3u8",
-     "type": "hls",
-     "label": "镇江新闻综合"
-    }
-   ]
-  },
-  {
-   "name": "苏州新闻综合",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "https://live-auth.51kandianshi.com/szgd/csztv1.m3u8",
-     "type": "hls",
-     "label": "苏州新闻综合"
-    }
-   ]
-  },
-  {
-   "name": "井研综合",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "http://tvfile.jyrmt.cn/nmip-media/channellive/channel104452/playlist.m3u8",
-     "type": "hls",
-     "label": "井研综合"
-    }
-   ]
-  },
-  {
-   "name": "浙江少儿",
-   "category": "省台",
-   "sources": [
-    {
-     "url": "https://ali-m-l.cztv.com/channels/lantian/channel008/1080p.m3u8",
-     "type": "hls",
-     "label": "浙江少儿"
+      "name": "兴隆综合",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "https://jwcdnqx.hebyun.com.cn/live/xlzh/1500k/tzwj_video.m3u8",
+          "type": "hls",
+          "label": "兴隆综合"
+        }
+      ]
     },
     {
-     "url": "https://ali-m-l.cztv.com/channels/lantian/channel008/1080p.m3u8?",
-     "type": "hls",
-     "label": "浙江少儿"
-    }
-   ]
-  },
-  {
-   "name": "怀仁综合",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "https://1yp7hc5p.live.sxmty.com/live/hls/bff8529922344209985b6e49baa9555a/efa2543628fc4a7ea93d3d6c975f77dc-1.m3u8",
-     "type": "hls",
-     "label": "怀仁综合"
-    }
-   ]
-  },
-  {
-   "name": "新野综合",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "http://tvpull.dxhmt.cn:9081/tv/11329-1.m3u8",
-     "type": "hls",
-     "label": "新野综合"
-    }
-   ]
-  },
-  {
-   "name": "湖州新闻综合",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "http://hzcm-live.media.hugd.com/3f5fa7d64c7c46a38c6bd8ad35e836cc/65128273761b4731ae53729ea6dcf932.m3u8?auth_key=2277598215-9d21c15111244bea8d298c361d31a72e-0-d031198f58d44b0e91ba2e3f3b188865",
-     "type": "hls",
-     "label": "湖州新闻综合"
-    }
-   ]
-  },
-  {
-   "name": "庆元新闻综合",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "http://l.cztvcloud.com/channels/lantian/SXqingyuan1/720p.m3u8?fbl=",
-     "type": "hls",
-     "label": "庆元新闻综合"
+      "name": "余姚新闻综合",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "http://l.cztvcloud.com/channels/lantian/SXyuyao1/720p.m3u8",
+          "type": "hls",
+          "label": "余姚新闻综合"
+        },
+        {
+          "url": "https://l.cztvcloud.com/channels/lantian/SXyuyao1/720p.m3u8",
+          "type": "hls",
+          "label": "余姚综合"
+        }
+      ]
     },
     {
-     "url": "http://l.cztvcloud.com/channels/lantian/SXqingyuan1/720p.m3u8",
-     "type": "hls",
-     "label": "庆元综合"
-    }
-   ]
-  },
-  {
-   "name": "南京新闻综合",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "http://nklive.nbs.cn/hls/d511bc9d-a694-4453-b3a2-4fc842cc97a1/index.m3u8",
-     "type": "hls",
-     "label": "南京新闻综合"
-    }
-   ]
-  },
-  {
-   "name": "泸县新闻综合",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "http://lxfile.lxxcb.cn/nmip-media/channellive/channel103799/playlist.m3u8",
-     "type": "hls",
-     "label": "泸县新闻综合"
-    }
-   ]
-  },
-  {
-   "name": "哈尔滨生活",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "http://stream.hrbtv.net/shpd/sd/live.m3u8?zheild",
-     "type": "hls",
-     "label": "哈尔滨生活"
-    }
-   ]
-  },
-  {
-   "name": "之江纪录",
-   "category": "省台",
-   "sources": [
-    {
-     "url": "http://ali-m-l.cztv.com/channels/lantian/channel12/720p.m3u8",
-     "type": "hls",
-     "label": "浙江数码时代"
+      "name": "开化国家公园",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "http://l.cztvcloud.com/channels/lantian/SXkaihua2/720p.m3u8",
+          "type": "hls",
+          "label": "开化国家公园"
+        }
+      ]
     },
     {
-     "url": "https://ali-m-l.cztv.com/channels/lantian/channel012/1080p.m3u8",
-     "type": "hls",
-     "label": "之江纪录"
-    }
-   ]
-  },
-  {
-   "name": "余杭未来E",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "http://l.cztvcloud.com/channels/lantian/SXyuhang3/720p.m3u8?zzhed",
-     "type": "hls",
-     "label": "余杭未来E"
-    }
-   ]
-  },
-  {
-   "name": "荥经综合",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "https://m3u8channel-yj.yunxya.com/nmip-media/channellive/channel101140/playlist.m3u8",
-     "type": "hls",
-     "label": "荥经综合"
-    }
-   ]
-  },
-  {
-   "name": "文成综合",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "http://l.cztvcloud.com/channels/lantian/SXwencheng1/720p.m3u8?zzhed",
-     "type": "hls",
-     "label": "文成综合"
+      "name": "凤凰香港",
+      "category": "海外",
+      "sources": [
+        {
+          "url": "http://43.152.224.209/qctv.fengshows.cn/live/0701phk72.flv",
+          "type": "hls",
+          "label": "凤凰香港"
+        }
+      ]
     },
     {
-     "url": "http://l.cztvcloud.com/channels/lantian/SXwencheng1/720p.m3u8",
-     "type": "hls",
-     "label": "文成新闻综合"
-    }
-   ]
-  },
-  {
-   "name": "南国都市",
-   "category": "省台",
-   "sources": [
-    {
-     "url": "https://tencentplay.gztv.com/live/nanguodushi.m3u8?txSecret=550af55c0ea34ce492748481415b6dfa&txTime=1903e7b17de",
-     "type": "hls",
-     "label": "南国都市"
+      "name": "兰溪新闻综合",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "http://l.cztvcloud.com/channels/lantian/SXlanxi1/720p.m3u8",
+          "type": "hls",
+          "label": "兰溪新闻综合"
+        }
+      ]
     },
     {
-     "url": "http://tencentplay.gztv.com/live/nanguodushi.m3u8?txSecret=140110ae3d6c936a77f94c4f4d85b0d3&txTime=18d57929bd4",
-     "type": "hls",
-     "label": "南国都市"
-    }
-   ]
-  },
-  {
-   "name": "哈尔滨新闻综合",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "http://stream.hrbtv.net/xwzh/sd/live.m3u8?zheild",
-     "type": "hls",
-     "label": "哈尔滨新闻综合"
-    }
-   ]
-  },
-  {
-   "name": "萧山综合",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "http://l.cztvcloud.com/channels/lantian/SXxiaoshan1/720p.m3u8",
-     "type": "hls",
-     "label": "萧山综合"
+      "name": "凤凰资讯",
+      "category": "海外",
+      "sources": [
+        {
+          "url": "http://43.152.224.209/qctv.fengshows.cn/live/0701pin72.flv",
+          "type": "hls",
+          "label": "凤凰资讯"
+        }
+      ]
     },
     {
-     "url": "https://l.cztvcloud.com/channels/lantian/SXxiaoshan1/720p.m3u8",
-     "type": "hls",
-     "label": "萧山新闻综合"
-    }
-   ]
-  },
-  {
-   "name": "松阳综合",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "http://l.cztvcloud.com/channels/lantian/SXsongyang1/720p.m3u8",
-     "type": "hls",
-     "label": "松阳综合"
-    }
-   ]
-  },
-  {
-   "name": "任丘综合",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "https://jwcdnqx.hebyun.com.cn/live/rqtv1/1500k/tzwj_video.m3u8",
-     "type": "hls",
-     "label": "任丘综合"
-    }
-   ]
-  },
-  {
-   "name": "玛纳斯综合",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "http://218.84.127.245:1026/hls/main1/playlist.m3u8?zxinjd,",
-     "type": "hls",
-     "label": "玛纳斯综合"
+      "name": "雅安新闻综合",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "https://play.yunxya.com/channellive/xinwen.m3u8",
+          "type": "hls",
+          "label": "雅安新闻综合"
+        }
+      ]
     },
     {
-     "url": "http://218.84.127.245:1026/hls/main1/playlist.m3u8?zxinjd",
-     "type": "hls",
-     "label": "玛纳斯"
-    }
-   ]
-  },
-  {
-   "name": "凤凰中文",
-   "category": "海外",
-   "sources": [
-    {
-     "url": "http://43.152.224.209/qctv.fengshows.cn/live/0701pcc72.flv",
-     "type": "hls",
-     "label": "凤凰中文"
-    }
-   ]
-  },
-  {
-   "name": "海宁新闻综合",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "https://p2hs.vzan.com/slowlive/317913155078575177/live.m3u8",
-     "type": "hls",
-     "label": "海宁新闻综合"
-    }
-   ]
-  },
-  {
-   "name": "梨园",
-   "category": "专项",
-   "sources": [
-    {
-     "url": "https://dxtx.hntv.tv/live/lypd.m3u8?txSecret=10c771842a0be59e8b575d765173ec96&txTime=7B923E0A&wsSecret=41543190cdf375f1c73207222bb96542&wsTime=1769313549",
-     "type": "hls",
-     "label": "梨园"
-    }
-   ]
-  },
-  {
-   "name": "上虞新商都",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "http://l.cztvcloud.com/channels/lantian/SXshangyu3/720p.m3u8",
-     "type": "hls",
-     "label": "上虞新商都"
-    }
-   ]
-  },
-  {
-   "name": "湖州文化娱乐",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "http://hzcm-live.media.hugd.com/613c47f0ab0d4eaa98b21378d0db6ded/0051d31c9dd543a7825eea4e49675b2a.m3u8?auth_key=2277598059-0a5ebfa1c0dc4671b42a60810fc37039-0-fa625b7d1feab612062453c12e3c8887",
-     "type": "hls",
-     "label": "湖州文化娱乐"
-    }
-   ]
-  },
-  {
-   "name": "邯郸科技教育",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "https://jwcdnqx.hebyun.com.cn/live/hdkj/1500k/tzwj_video.m3u8",
-     "type": "hls",
-     "label": "邯郸科技教育"
-    }
-   ]
-  },
-  {
-   "name": "云和新闻综合",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "http://l.cztvcloud.com/channels/lantian/SXyunhe1/720p.m3u8",
-     "type": "hls",
-     "label": "云和新闻综合"
-    }
-   ]
-  },
-  {
-   "name": "广元综合",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "https://m3u8.channel.dzsm.com/nmip-media/channellive/channel100999/playlist.m3u8",
-     "type": "hls",
-     "label": "广元综合"
-    }
-   ]
-  },
-  {
-   "name": "苏州4K",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "https://live-auth.51kandianshi.com/szgd/csztv4k_hd.m3u8",
-     "type": "hls",
-     "label": "苏州4K"
+      "name": "固镇新闻",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "http://www.guzhenm.com:7001/hls/hd-live.m3u8",
+          "type": "hls",
+          "label": "固镇新闻"
+        }
+      ]
     },
     {
-     "url": "https://tylive.kan0512.com/norecord/csztv4k_4k.m3u8",
-     "type": "hls",
-     "label": "苏州4K"
-    }
-   ]
-  },
-  {
-   "name": "青川综合",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "http://qcfile.qcrmt.com/nmip-media/channellive/channel100933/playlist.m3u8",
-     "type": "hls",
-     "label": "青川综合"
-    }
-   ]
-  },
-  {
-   "name": "象山新闻综合",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "http://l.cztvcloud.com/channels/lantian/SXxiangshan1/720p.m3u8",
-     "type": "hls",
-     "label": "象山新闻综合"
+      "name": "广安公共",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "http://live1.gatv.com.cn:85/live/GGPD.m3u8",
+          "type": "hls",
+          "label": "广安公共"
+        },
+        {
+          "url": "http://live1.gatv.com.cn:85/live/GGPD_ggpdzm.m3u8?zsicd",
+          "type": "hls",
+          "label": "广安公共"
+        }
+      ]
     },
     {
-     "url": "http://play-sh13.quklive.com/live/1702360350551252.m3u8?auth_key=2037107484-800189c57a5a44d3b823b60cf84f6756-0-a6f6828a62d5c167cff5e68735fa0d39",
-     "type": "hls",
-     "label": "象山综合"
-    }
-   ]
-  },
-  {
-   "name": "河北4K",
-   "category": "省台",
-   "sources": [
-    {
-     "url": "https://event.pull.hebtv.com:443/live/live101.m3u8",
-     "type": "hls",
-     "label": "河北4K"
-    }
-   ]
-  },
-  {
-   "name": "邢台生活",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "https://jwcdnqx.hebyun.com.cn/live/xtcsshpd/1500k/tzwj_video.m3u8",
-     "type": "hls",
-     "label": "邢台生活"
-    }
-   ]
-  },
-  {
-   "name": "湖州公共民生",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "http://hzcm-live.media.hugd.com/1e6b554b9ab74513958c0e1ffe664d22/9acaa7634309494cb29a85eb12136607.m3u8?auth_key=2272900830-9a2389b8bf4e49d580d4ad807423d326-0-ea78a5c7a678c436263582d368f5009e",
-     "type": "hls",
-     "label": "湖州公共民生"
-    }
-   ]
-  },
-  {
-   "name": "普陀电视台",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "https://l.cztvcloud.com/channels/lantian/SXputuo1/720p.m3u8",
-     "type": "hls",
-     "label": "普陀电视台"
-    }
-   ]
-  },
-  {
-   "name": "衢江新闻综合",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "http://l.cztvcloud.com/channels/lantian/SXqujiang1/720p.m3u8?zzhed",
-     "type": "hls",
-     "label": "衢江新闻综合"
-    }
-   ]
-  },
-  {
-   "name": "番禺综合",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "http://video.epaper.pybtv.cn:8080/live/rtmp_live_demo.flv",
-     "type": "hls",
-     "label": "番禺综合"
-    }
-   ]
-  },
-  {
-   "name": "名山综合",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "https://m3u8channel-bx.yunxya.com/nmip-media/channellive/channel104666/playlist.m3u8",
-     "type": "hls",
-     "label": "名山综合"
-    }
-   ]
-  },
-  {
-   "name": "平泉综合",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "https://jwcdnqx.hebyun.com.cn/live/pqzh/1500k/tzwj_video.m3u8",
-     "type": "hls",
-     "label": "平泉综合"
-    }
-   ]
-  },
-  {
-   "name": "哈尔滨都市咨询",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "http://stream.hrbtv.net/zxpd/sd/live.m3u8?zheild",
-     "type": "hls",
-     "label": "哈尔滨都市咨询"
-    }
-   ]
-  },
-  {
-   "name": "江夏新闻综合",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "http://59.175.226.142:280/gb28181/xwzh.m3u8?zhubd",
-     "type": "hls",
-     "label": "江夏新闻综合"
-    }
-   ]
-  },
-  {
-   "name": "武义新闻综合",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "http://l.cztvcloud.com/channels/lantian/SXwuyi1/720p.m3u8?zzhed",
-     "type": "hls",
-     "label": "武义新闻综合"
-    }
-   ]
-  },
-  {
-   "name": "永城综合",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "http://tvpull.dxhmt.cn:9081/tv/11481-1.m3u8",
-     "type": "hls",
-     "label": "永城综合"
-    }
-   ]
-  },
-  {
-   "name": "苏州生活资讯",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "https://live-auth.51kandianshi.com/szgd/csztv5.m3u8",
-     "type": "hls",
-     "label": "苏州生活资讯"
-    }
-   ]
-  },
-  {
-   "name": "开化新闻综合",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "http://l.cztvcloud.com/channels/lantian/SXkaihua1/720p.m3u8?zzhed",
-     "type": "hls",
-     "label": "开化新闻综合"
-    }
-   ]
-  },
-  {
-   "name": "甘孜综合",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "http://tv.drs.ganzitv.com:8100/channellive/gztv.flv",
-     "type": "hls",
-     "label": "甘孜综合"
-    }
-   ]
-  },
-  {
-   "name": "洞头综合",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "http://l.cztvcloud.com/channels/lantian/SXdongtou1/720p.m3u8",
-     "type": "hls",
-     "label": "洞头综合"
-    }
-   ]
-  },
-  {
-   "name": "浙江公共新闻",
-   "category": "省台",
-   "sources": [
-    {
-     "url": "https://ali-m-l.cztv.com/channels/lantian/channel007/1080p.m3u8",
-     "type": "hls",
-     "label": "浙江公共新闻"
+      "name": "辽宁影视剧",
+      "category": "省台",
+      "sources": [
+        {
+          "url": "http://120.76.248.139/live/bfgd/4200000070.m3u8",
+          "type": "hls",
+          "label": "辽宁影视剧"
+        }
+      ]
     },
     {
-     "url": "https://ali-m-l.cztv.com/channels/lantian/channel007/1080p.m3u8?",
-     "type": "hls",
-     "label": "浙江新闻"
-    }
-   ]
-  },
-  {
-   "name": "金川乡村",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "http://live.jinchuanrmt.com:90/live/jcxc.m3u8?zsicd",
-     "type": "hls",
-     "label": "金川乡村"
-    }
-   ]
-  },
-  {
-   "name": "嘉兴新闻综合",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "http://tvfile.jyrmt.cn:80/nmip-media/channellive/channel104452/playlist.m3u8",
-     "type": "hls",
-     "label": "嘉兴新闻综合"
-    }
-   ]
-  },
-  {
-   "name": "上虞文化影院",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "http://l.cztvcloud.com/channels/lantian/SXshangyu2/720p.m3u8",
-     "type": "hls",
-     "label": "上虞文化影院"
-    }
-   ]
-  },
-  {
-   "name": "滦平新闻",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "http://jwplay.hebyun.com.cn/live/LPTV001/1500k/tzwj_video.m3u8",
-     "type": "hls",
-     "label": "滦平新闻"
-    }
-   ]
-  },
-  {
-   "name": "余姚姚江文化",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "https://l.cztvcloud.com/channels/lantian/SXyuyao3/720p.m3u8",
-     "type": "hls",
-     "label": "余姚姚江文化"
-    }
-   ]
-  },
-  {
-   "name": "铜梁综合",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "http://183.64.174.171:40123/ch1.m3u8?zzhongqd",
-     "type": "hls",
-     "label": "铜梁综合"
-    }
-   ]
-  },
-  {
-   "name": "新闻综合",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "https://m3u8channel.yunxya.com/nmip-media/channellive/channel100028/playlist.m3u8",
-     "type": "hls",
-     "label": "新闻综合"
-    }
-   ]
-  },
-  {
-   "name": "龙泉新闻综合",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "http://l.cztvcloud.com/channels/lantian/SXlongquan1/720p.m3u8",
-     "type": "hls",
-     "label": "龙泉新闻综合"
-    }
-   ]
-  },
-  {
-   "name": "夹江新闻综合",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "http://tvfile.jjrm.org.cn/nmip-media/channellive/channel106282/playlist.m3u8?zsicd",
-     "type": "hls",
-     "label": "夹江新闻综合"
-    }
-   ]
-  },
-  {
-   "name": "常熟民生",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "http://3gvod.zjgonline.com.cn:1935/live/_definst_/shehuishenghuo_app/chunklist.m3u8",
-     "type": "hls",
-     "label": "常熟民生"
-    }
-   ]
-  },
-  {
-   "name": "平遥新闻综合",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "https://tntgjhjb.live.sxmty.com/live/hls/3a4585ac11ec4e1bb07b419101b370c3/baf63e2b313440c2a25d7859f9b73b05-1.m3u8?zshanxd",
-     "type": "hls",
-     "label": "平遥新闻综合"
-    }
-   ]
-  },
-  {
-   "name": "青田电视台",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "http://l.cztvcloud.com/channels/lantian/SXqingtian1/720p.m3u8",
-     "type": "hls",
-     "label": "青田电视台"
-    }
-   ]
-  },
-  {
-   "name": "剑阁综合",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "https://m3u8.channel.dzsm.com/nmip-media/channellive/channel105549/playlist.m3u8",
-     "type": "hls",
-     "label": "剑阁综合"
-    }
-   ]
-  },
-  {
-   "name": "苏州文化生活",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "https://live-auth.51kandianshi.com/szgd/csztv3.m3u8",
-     "type": "hls",
-     "label": "苏州文化生活"
-    }
-   ]
-  },
-  {
-   "name": "龙游新闻综合",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "https://l.cztvcloud.com/channels/lantian/SXlongyou1/720p.m3u8",
-     "type": "hls",
-     "label": "龙游新闻综合"
-    }
-   ]
-  },
-  {
-   "name": "长子综合",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "https://www.wxhcgbds.com:8081/channelTv/WXTV_1.m3u8?zshanxd",
-     "type": "hls",
-     "label": "长子综合"
-    }
-   ]
-  },
-  {
-   "name": "昌黎综合",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "https://jwcdnqx.hebyun.com.cn/live/clzhpd/1500k/tzwj_video.m3u8",
-     "type": "hls",
-     "label": "昌黎综合"
-    }
-   ]
-  },
-  {
-   "name": "广州新闻",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "http://tencentplay.gztv.com/live/xinwen.m3u8?txSecret=d2c2db0b598c02ec1b5623728434d367&txTime=18d57929bd3",
-     "type": "hls",
-     "label": "广州新闻"
-    }
-   ]
-  },
-  {
-   "name": "南宁文旅生活",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "http://615bbf179ba53515dccad7b1da5d1ad9.livehwc3.cn/hls.nntv.cn/nnlive/WLSH_24.m3u8?sub_m3u8=true&edge_slice=true&user_session_id=2598844eaee8a4265e706fc14b3fc11d",
-     "type": "hls",
-     "label": "南宁都市生活"
-    }
-   ]
-  },
-  {
-   "name": "旺苍新闻综合",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "http://channel.wcrmt.cn:80/nmip-media/channellive/channel105268/playlist.m3u8",
-     "type": "hls",
-     "label": "旺苍新闻综合"
-    }
-   ]
-  },
-  {
-   "name": "云霄综合",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "https://live.zzyxxw.com:2443/live/xwzh.m3u8",
-     "type": "hls",
-     "label": "云霄综合"
-    }
-   ]
-  },
-  {
-   "name": "邯郸公共频道",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "https://jwcdnqx.hebyun.com.cn/live/hdgg/1500k/tzwj_video.m3u8",
-     "type": "hls",
-     "label": "邯郸公共频道"
-    }
-   ]
-  },
-  {
-   "name": "太谷新闻综合",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "https://p2.vzan.com/slowlive/596867413819827251/live.m3u8?zbid=1725814272&tpid=1516989100&type=0",
-     "type": "hls",
-     "label": "太谷新闻综合"
-    }
-   ]
-  },
-  {
-   "name": "新昌生活",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "http://l.cztvcloud.com/channels/lantian/SXxinchang2/720p.m3u8",
-     "type": "hls",
-     "label": "新昌生活"
-    }
-   ]
-  },
-  {
-   "name": "东阳影视生活",
-   "category": "城市台",
-   "sources": [
-    {
-     "url": "http://l.cztvcloud.com/channels/lantian/SXdongyang1/720p.m3u8",
-     "type": "hls",
-     "label": "东阳影视生活"
-    }
-   ]
-  },
-  {
-   "name": "湖南卫视",
-   "category": "省台",
-   "sources": [
-    {
-     "url": "http://hlsal-ldvt.qing.mgtv.com/nn_live/nn_x64/Y2RuZXhfaWQ9YWxfaGxzX2xkdnQmZT02OTE0NjA0JnY9MSZpZD1ITldTWkdTVCZzPTcwN2RiYTc2YzJjNmJmMTQ4MmUyZGYzOWU2NWM3YWFi/HNWSZGST.m3u8",
-     "type": "hls",
-     "label": "湖南卫视"
-    }
-   ]
-  },
-  {
-   "name": "浙江卫视",
-   "category": "省台",
-   "sources": [
-    {
-     "url": "http://ali-m-l.cztv.com/channels/lantian/channel001/1080p.m3u8",
-     "type": "hls",
-     "label": "浙江卫视"
-    }
-   ]
-  },
-  {
-   "name": "内蒙古卫视",
-   "category": "省台",
-   "sources": [
-    {
-     "url": "http://120.76.248.139/live/bfgd/4200000110.m3u8",
-     "type": "hls",
-     "label": "内蒙古卫视"
-    }
-   ]
-  },
-  {
-   "name": "江西卫视",
-   "category": "省台",
-   "sources": [
-    {
-     "url": "http://112.27.5.218:9901/tsfile/live/faacts/0138_1.m3u8?key=txiptv&playlive=1&authid=0",
-     "type": "hls",
-     "label": "江西卫视"
-    }
-   ]
-  },
-  {
-   "name": "延边卫视",
-   "category": "省台",
-   "sources": [
-    {
-     "url": "https://srs.iyb983.cn/video/CYS/index.m3u8",
-     "type": "hls",
-     "label": "延边卫视"
-    }
-   ]
-  },
-  {
-   "name": "经济生活",
-   "category": "省台",
-   "sources": [
-    {
-     "url": "http://ali-m-l.cztv.com/channels/lantian/channel003/720p.m3u8",
-     "type": "hls",
-     "label": "浙江经视"
+      "name": "广德生活",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "https://live.gdtv.ah.cn/live/newsTV.m3u8",
+          "type": "hls",
+          "label": "广德生活"
+        }
+      ]
     },
     {
-     "url": "https://ali-m-l.cztv.com/channels/lantian/channel003/1080p.m3u8",
-     "type": "hls",
-     "label": "浙江经济"
+      "name": "荥阳综合",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "http://tvpull.dxhmt.cn:9081/tv/10182-1.m3u8",
+          "type": "hls",
+          "label": "荥阳综合"
+        }
+      ]
     },
     {
-     "url": "https://ali-m-l.cztv.com/channels/lantian/channel003/1080p.m3u8?",
-     "type": "hls",
-     "label": "浙江经济"
+      "name": "永嘉新闻综合",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "http://l.cztvcloud.com/channels/lantian/SXyongjia1/720p.m3u8",
+          "type": "hls",
+          "label": "永嘉新闻综合"
+        }
+      ]
     },
     {
-     "url": "http://ali-m-l.cztv.com/channels/lantian/channel03/1080p.m3u8",
-     "type": "hls",
-     "label": "浙江经济生活"
-    }
-   ]
-  },
-  {
-   "name": "钱江都市",
-   "category": "省台",
-   "sources": [
-    {
-     "url": "https://ali-m-l.cztv.com/channels/lantian/channel002/1080p.m3u8?",
-     "type": "hls",
-     "label": "浙江钱江"
+      "name": "镇江二套社会民生",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "http://zjtv-wshls.homecdn.com/live/2aa16.m3u8",
+          "type": "hls",
+          "label": "镇江二套社会民生"
+        }
+      ]
     },
     {
-     "url": "http://ali-m-l.cztv.com/channels/lantian/channel02/1080p.m3u8",
-     "type": "hls",
-     "label": "浙江钱江频道"
+      "name": "朝天综合",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "https://m3u8.channel.dzsm.com/nmip-media/channellive/channel104601/playlist.m3u8",
+          "type": "hls",
+          "label": "朝天综合"
+        }
+      ]
     },
     {
-     "url": "https://ali-m-l.cztv.com/channels/lantian/channel002/1080p.m3u8",
-     "type": "hls",
-     "label": "浙江钱江都市"
-    }
-   ]
-  },
-  {
-   "name": "BBC One",
-   "category": "海外",
-   "sources": [
+      "name": "云南都市",
+      "category": "省台",
+      "sources": [
+        {
+          "url": "https://hwapi.yntv.net/62hdvf/rjwt14.m3u8",
+          "type": "hls",
+          "label": "云南都市"
+        }
+      ]
+    },
     {
-     "url": "https://r.eu.cdn-redge.media/livehls/oeu/mt/live/bbc_one/live.livx/playlist.m3u8",
-     "type": "hls",
-     "label": "BBC One"
-    }
-   ]
-  },
-  {
-   "name": "BBC News",
-   "category": "海外",
-   "sources": [
+      "name": "余杭综合",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "http://l.cztvcloud.com/channels/lantian/SXyuhang1/720p.m3u8?zzhed",
+          "type": "hls",
+          "label": "余杭综合"
+        }
+      ]
+    },
     {
-     "url": "https://n-5-1.eu.cdn-redge.media/livehls/oeu/mt/live/bbc_news/live.livx/playlist.m3u8",
-     "type": "hls",
-     "label": "BBC News"
-    }
-   ]
-  },
-  {
-   "name": "ITV",
-   "category": "海外",
-   "sources": [
+      "name": "浙江国际",
+      "category": "省台",
+      "sources": [
+        {
+          "url": "https://ali-m-l.cztv.com/channels/lantian/channel010/1080p.m3u8",
+          "type": "hls",
+          "label": "浙江国际"
+        }
+      ]
+    },
     {
-     "url": "https://amg00654-itv-amg00654c35-rakuten-gb-7598.playouts.now.amagi.tv/playlist.m3u8",
-     "type": "hls",
-     "label": "ITV"
-    }
-   ]
-  },
-  {
-   "name": "Bloomberg TV",
-   "category": "海外",
-   "sources": [
+      "name": "南京教科",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "http://nklive.nbs.cn/hls/75b3c462-b831-4de7-a34b-5d3221db2069/index.m3u8",
+          "type": "hls",
+          "label": "南京教科"
+        }
+      ]
+    },
     {
-     "url": "https://www.bloomberg.com/media-manifest/streams/qt.m3u8",
-     "type": "hls",
-     "label": "彭博"
-    }
-   ]
-  },
-  {
-   "name": "KBS World",
-   "category": "海外",
-   "sources": [
+      "name": "诸暨新闻综合",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "http://l.cztvcloud.com/channels/lantian/SXzhuji3/720p.m3u8?zzhed",
+          "type": "hls",
+          "label": "诸暨新闻综合"
+        }
+      ]
+    },
     {
-     "url": "http://31.148.48.15/KBS_World/index.m3u8",
-     "type": "hls",
-     "label": "KBS World"
-    }
-   ]
-  },
-  {
-   "name": "釜山MBC",
-   "category": "海外",
-   "sources": [
+      "name": "金川新闻综合",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "http://139.203.180.9:90/live/zhxw.m3u8",
+          "type": "hls",
+          "label": "金川新闻综合"
+        },
+        {
+          "url": "http://live.jinchuanrmt.com:90/live/zhxw.m3u8?zsicd",
+          "type": "hls",
+          "label": "金川新闻综合"
+        }
+      ]
+    },
     {
-     "url": "https://stream.bsmbc.com/livetv/BusanMBC_TV_onairstream/playlist.m3u8",
-     "type": "hls",
-     "label": "釜山MBC"
-    }
-   ]
-  },
-  {
-   "name": "NHK World",
-   "category": "海外",
-   "sources": [
+      "name": "镇江新闻综合",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "http://cm-wshls.homecdn.com/live/2aa50.m3u8",
+          "type": "hls",
+          "label": "镇江新闻综合"
+        }
+      ]
+    },
     {
-     "url": "https://masterpl.hls.nhkworld.jp/hls/w/live/smarttv.m3u8",
-     "type": "hls",
-     "label": "NHK World"
-    }
-   ]
-  },
-  {
-   "name": "CCTV4K公网",
-   "category": "央视",
-   "sources": [
+      "name": "苏州新闻综合",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "https://live-auth.51kandianshi.com/szgd/csztv1.m3u8",
+          "type": "hls",
+          "label": "苏州新闻综合"
+        }
+      ]
+    },
     {
-     "url": "http://38.75.136.137:98/gslb/dsdqpub/cctv4k.m3u8?auth=testpub",
-     "type": "hls",
-     "label": "CCTV4K公网"
-    }
-   ]
-  },
-  {
-   "name": "福建移动综合0138",
-   "category": "城市台",
-   "sources": [
+      "name": "井研综合",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "http://tvfile.jyrmt.cn/nmip-media/channellive/channel104452/playlist.m3u8",
+          "type": "hls",
+          "label": "井研综合"
+        }
+      ]
+    },
     {
-     "url": "http://112.27.5.218:9901/tsfile/live/faacts/0138_1.m3u8?key=txiptv&playlive=1&authid=0",
-     "type": "hls",
-     "label": "闽移0138"
-    }
-   ]
-  },
-  {
-   "name": "福建移动1014",
-   "category": "城市台",
-   "sources": [
+      "name": "浙江少儿",
+      "category": "省台",
+      "sources": [
+        {
+          "url": "https://ali-m-l.cztv.com/channels/lantian/channel008/1080p.m3u8",
+          "type": "hls",
+          "label": "浙江少儿"
+        },
+        {
+          "url": "https://ali-m-l.cztv.com/channels/lantian/channel008/1080p.m3u8?",
+          "type": "hls",
+          "label": "浙江少儿"
+        }
+      ]
+    },
     {
-     "url": "http://221.7.175.154:8445/tsfile/live/1014_1.m3u8?key=txiptv&playlive=1&authid=0",
-     "type": "hls",
-     "label": "闽移1014"
-    }
-   ]
-  },
-  {
-   "name": "百视通155",
-   "category": "专项",
-   "sources": [
+      "name": "怀仁综合",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "https://1yp7hc5p.live.sxmty.com/live/hls/bff8529922344209985b6e49baa9555a/efa2543628fc4a7ea93d3d6c975f77dc-1.m3u8",
+          "type": "hls",
+          "label": "怀仁综合"
+        }
+      ]
+    },
     {
-     "url": "http://bp-resource-dfl.bestv.cn/155/3/video.m3u8",
-     "type": "hls",
-     "label": "百视通155"
-    }
-   ]
-  },
-  {
-   "name": "百视通148",
-   "category": "专项",
-   "sources": [
+      "name": "新野综合",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "http://tvpull.dxhmt.cn:9081/tv/11329-1.m3u8",
+          "type": "hls",
+          "label": "新野综合"
+        }
+      ]
+    },
     {
-     "url": "https://bp-resource-dfl.bestv.cn/148/3/video.m3u8",
-     "type": "hls",
-     "label": "百视通148"
-    }
-   ]
-  },
-  {
-   "name": "BBC Two",
-   "category": "海外",
-   "sources": [
+      "name": "湖州新闻综合",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "http://hzcm-live.media.hugd.com/3f5fa7d64c7c46a38c6bd8ad35e836cc/65128273761b4731ae53729ea6dcf932.m3u8?auth_key=2277598215-9d21c15111244bea8d298c361d31a72e-0-d031198f58d44b0e91ba2e3f3b188865",
+          "type": "hls",
+          "label": "湖州新闻综合"
+        }
+      ]
+    },
     {
-     "url": "https://n-5-1.eu.cdn-redge.media/livehls/oeu/mt/live/bbc_two/live.livx/playlist.m3u8",
-     "type": "hls",
-     "label": "BBC Two"
-    }
-   ]
-  },
-  {
-   "name": "GB News",
-   "category": "海外",
-   "sources": [
+      "name": "庆元新闻综合",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "http://l.cztvcloud.com/channels/lantian/SXqingyuan1/720p.m3u8?fbl=",
+          "type": "hls",
+          "label": "庆元新闻综合"
+        },
+        {
+          "url": "http://l.cztvcloud.com/channels/lantian/SXqingyuan1/720p.m3u8",
+          "type": "hls",
+          "label": "庆元综合"
+        }
+      ]
+    },
     {
-     "url": "https://hlspackager.akamaized.net/live/DB/GB_NEWS/HLS/GB_NEWS.m3u8",
-     "type": "hls",
-     "label": "GB News"
-    }
-   ]
-  },
-  {
-   "name": "Arirang TV",
-   "category": "海外",
-   "sources": [
+      "name": "南京新闻综合",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "http://nklive.nbs.cn/hls/d511bc9d-a694-4453-b3a2-4fc842cc97a1/index.m3u8",
+          "type": "hls",
+          "label": "南京新闻综合"
+        }
+      ]
+    },
     {
-     "url": "http://amdlive.ctnd.com.edgesuite.net/arirang_1ch/smil:arirang_1ch.smil/playlist.m3u8",
-     "type": "hls",
-     "label": "Arirang TV"
-    }
-   ]
-  },
-  {
-   "name": "NHK World Premium",
-   "category": "海外",
-   "sources": [
+      "name": "泸县新闻综合",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "http://lxfile.lxxcb.cn/nmip-media/channellive/channel103799/playlist.m3u8",
+          "type": "hls",
+          "label": "泸县新闻综合"
+        }
+      ]
+    },
     {
-     "url": "https://media-tyo.hls.nhkworld.jp/hls/wp/live/master.m3u8",
-     "type": "hls",
-     "label": "NHK World Premium"
-    }
-   ]
-  },
-  {
-   "name": "RTHK TV 31",
-   "category": "海外",
-   "sources": [
+      "name": "哈尔滨生活",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "http://stream.hrbtv.net/shpd/sd/live.m3u8?zheild",
+          "type": "hls",
+          "label": "哈尔滨生活"
+        }
+      ]
+    },
     {
-     "url": "https://rthktv31-live.akamaized.net/hls/live/2036818/RTHKTV31/master.m3u8",
-     "type": "hls",
-     "label": "RTHK TV 31"
-    }
-   ]
-  },
-  {
-   "name": "原住民电视台",
-   "category": "海外",
-   "sources": [
+      "name": "之江纪录",
+      "category": "省台",
+      "sources": [
+        {
+          "url": "https://ali-m-l.cztv.com/channels/lantian/channel012/1080p.m3u8",
+          "type": "hls",
+          "label": "之江纪录"
+        }
+      ]
+    },
     {
-     "url": "https://streamipcfapp.akamaized.net/live/_definst_/live_720/key_b1500.m3u8",
-     "type": "hls",
-     "label": "TiTV"
-    }
-   ]
-  },
-  {
-   "name": "NBC News NOW",
-   "category": "海外",
-   "sources": [
+      "name": "余杭未来E",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "http://l.cztvcloud.com/channels/lantian/SXyuhang3/720p.m3u8?zzhed",
+          "type": "hls",
+          "label": "余杭未来E"
+        }
+      ]
+    },
     {
-     "url": "https://d1bl6tskrpq9ze.cloudfront.net/hls/master.m3u8?ads.xumo_channelId=99984003",
-     "type": "hls",
-     "label": "NBC News NOW"
-    }
-   ]
-  },
-  {
-   "name": "CNN International",
-   "category": "海外",
-   "sources": [
+      "name": "荥经综合",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "https://m3u8channel-yj.yunxya.com/nmip-media/channellive/channel101140/playlist.m3u8",
+          "type": "hls",
+          "label": "荥经综合"
+        }
+      ]
+    },
     {
-     "url": "https://d2sybdl23b9psq.cloudfront.net/v1/master/3722c60a815c199d9c0ef36c5b73da68a62b09d1/cc-bocx3i7bjz0dg/CNNFAST_GB.m3u8",
-     "type": "hls",
-     "label": "CNN Intl"
-    }
-   ]
-  },
-  {
-   "name": "PBS Kids",
-   "category": "海外",
-   "sources": [
+      "name": "南国都市",
+      "category": "省台",
+      "sources": [
+        {
+          "url": "https://tencentplay.gztv.com/live/nanguodushi.m3u8?txSecret=550af55c0ea34ce492748481415b6dfa&txTime=1903e7b17de",
+          "type": "hls",
+          "label": "南国都市"
+        },
+        {
+          "url": "http://tencentplay.gztv.com/live/nanguodushi.m3u8?txSecret=140110ae3d6c936a77f94c4f4d85b0d3&txTime=18d57929bd4",
+          "type": "hls",
+          "label": "南国都市"
+        }
+      ]
+    },
     {
-     "url": "https://livestream.pbskids.org/out/v1/14507d931bbe48a69287e4850e53443c/est.m3u8",
-     "type": "hls",
-     "label": "PBS Kids"
+      "name": "松阳综合",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "http://l.cztvcloud.com/channels/lantian/SXsongyang1/720p.m3u8",
+          "type": "hls",
+          "label": "松阳综合"
+        }
+      ]
+    },
+    {
+      "name": "任丘综合",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "https://jwcdnqx.hebyun.com.cn/live/rqtv1/1500k/tzwj_video.m3u8",
+          "type": "hls",
+          "label": "任丘综合"
+        }
+      ]
+    },
+    {
+      "name": "玛纳斯综合",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "http://218.84.127.245:1026/hls/main1/playlist.m3u8?zxinjd,",
+          "type": "hls",
+          "label": "玛纳斯综合"
+        },
+        {
+          "url": "http://218.84.127.245:1026/hls/main1/playlist.m3u8?zxinjd",
+          "type": "hls",
+          "label": "玛纳斯"
+        }
+      ]
+    },
+    {
+      "name": "凤凰中文",
+      "category": "海外",
+      "sources": [
+        {
+          "url": "http://43.152.224.209/qctv.fengshows.cn/live/0701pcc72.flv",
+          "type": "hls",
+          "label": "凤凰中文"
+        }
+      ]
+    },
+    {
+      "name": "海宁新闻综合",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "https://p2hs.vzan.com/slowlive/317913155078575177/live.m3u8",
+          "type": "hls",
+          "label": "海宁新闻综合"
+        }
+      ]
+    },
+    {
+      "name": "梨园",
+      "category": "专项",
+      "sources": [
+        {
+          "url": "https://dxtx.hntv.tv/live/lypd.m3u8?txSecret=10c771842a0be59e8b575d765173ec96&txTime=7B923E0A&wsSecret=41543190cdf375f1c73207222bb96542&wsTime=1769313549",
+          "type": "hls",
+          "label": "梨园"
+        }
+      ]
+    },
+    {
+      "name": "上虞新商都",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "http://l.cztvcloud.com/channels/lantian/SXshangyu3/720p.m3u8",
+          "type": "hls",
+          "label": "上虞新商都"
+        }
+      ]
+    },
+    {
+      "name": "湖州文化娱乐",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "http://hzcm-live.media.hugd.com/613c47f0ab0d4eaa98b21378d0db6ded/0051d31c9dd543a7825eea4e49675b2a.m3u8?auth_key=2277598059-0a5ebfa1c0dc4671b42a60810fc37039-0-fa625b7d1feab612062453c12e3c8887",
+          "type": "hls",
+          "label": "湖州文化娱乐"
+        }
+      ]
+    },
+    {
+      "name": "邯郸科技教育",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "https://jwcdnqx.hebyun.com.cn/live/hdkj/1500k/tzwj_video.m3u8",
+          "type": "hls",
+          "label": "邯郸科技教育"
+        }
+      ]
+    },
+    {
+      "name": "云和新闻综合",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "http://l.cztvcloud.com/channels/lantian/SXyunhe1/720p.m3u8",
+          "type": "hls",
+          "label": "云和新闻综合"
+        }
+      ]
+    },
+    {
+      "name": "广元综合",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "https://m3u8.channel.dzsm.com/nmip-media/channellive/channel100999/playlist.m3u8",
+          "type": "hls",
+          "label": "广元综合"
+        }
+      ]
+    },
+    {
+      "name": "苏州4K",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "https://tylive.kan0512.com/norecord/csztv4k_4k.m3u8",
+          "type": "hls",
+          "label": "苏州4K"
+        }
+      ]
+    },
+    {
+      "name": "青川综合",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "http://qcfile.qcrmt.com/nmip-media/channellive/channel100933/playlist.m3u8",
+          "type": "hls",
+          "label": "青川综合"
+        }
+      ]
+    },
+    {
+      "name": "象山新闻综合",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "http://play-sh13.quklive.com/live/1702360350551252.m3u8?auth_key=2037107484-800189c57a5a44d3b823b60cf84f6756-0-a6f6828a62d5c167cff5e68735fa0d39",
+          "type": "hls",
+          "label": "象山综合"
+        }
+      ]
+    },
+    {
+      "name": "河北4K",
+      "category": "省台",
+      "sources": [
+        {
+          "url": "https://event.pull.hebtv.com:443/live/live101.m3u8",
+          "type": "hls",
+          "label": "河北4K"
+        }
+      ]
+    },
+    {
+      "name": "邢台生活",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "https://jwcdnqx.hebyun.com.cn/live/xtcsshpd/1500k/tzwj_video.m3u8",
+          "type": "hls",
+          "label": "邢台生活"
+        }
+      ]
+    },
+    {
+      "name": "湖州公共民生",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "http://hzcm-live.media.hugd.com/1e6b554b9ab74513958c0e1ffe664d22/9acaa7634309494cb29a85eb12136607.m3u8?auth_key=2272900830-9a2389b8bf4e49d580d4ad807423d326-0-ea78a5c7a678c436263582d368f5009e",
+          "type": "hls",
+          "label": "湖州公共民生"
+        }
+      ]
+    },
+    {
+      "name": "普陀电视台",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "https://l.cztvcloud.com/channels/lantian/SXputuo1/720p.m3u8",
+          "type": "hls",
+          "label": "普陀电视台"
+        }
+      ]
+    },
+    {
+      "name": "衢江新闻综合",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "http://l.cztvcloud.com/channels/lantian/SXqujiang1/720p.m3u8?zzhed",
+          "type": "hls",
+          "label": "衢江新闻综合"
+        }
+      ]
+    },
+    {
+      "name": "番禺综合",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "http://video.epaper.pybtv.cn:8080/live/rtmp_live_demo.flv",
+          "type": "hls",
+          "label": "番禺综合"
+        }
+      ]
+    },
+    {
+      "name": "名山综合",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "https://m3u8channel-bx.yunxya.com/nmip-media/channellive/channel104666/playlist.m3u8",
+          "type": "hls",
+          "label": "名山综合"
+        }
+      ]
+    },
+    {
+      "name": "平泉综合",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "https://jwcdnqx.hebyun.com.cn/live/pqzh/1500k/tzwj_video.m3u8",
+          "type": "hls",
+          "label": "平泉综合"
+        }
+      ]
+    },
+    {
+      "name": "哈尔滨都市咨询",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "http://stream.hrbtv.net/zxpd/sd/live.m3u8?zheild",
+          "type": "hls",
+          "label": "哈尔滨都市咨询"
+        }
+      ]
+    },
+    {
+      "name": "江夏新闻综合",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "http://59.175.226.142:280/gb28181/xwzh.m3u8?zhubd",
+          "type": "hls",
+          "label": "江夏新闻综合"
+        }
+      ]
+    },
+    {
+      "name": "武义新闻综合",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "http://l.cztvcloud.com/channels/lantian/SXwuyi1/720p.m3u8?zzhed",
+          "type": "hls",
+          "label": "武义新闻综合"
+        }
+      ]
+    },
+    {
+      "name": "永城综合",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "http://tvpull.dxhmt.cn:9081/tv/11481-1.m3u8",
+          "type": "hls",
+          "label": "永城综合"
+        }
+      ]
+    },
+    {
+      "name": "苏州生活资讯",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "https://live-auth.51kandianshi.com/szgd/csztv5.m3u8",
+          "type": "hls",
+          "label": "苏州生活资讯"
+        }
+      ]
+    },
+    {
+      "name": "开化新闻综合",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "http://l.cztvcloud.com/channels/lantian/SXkaihua1/720p.m3u8?zzhed",
+          "type": "hls",
+          "label": "开化新闻综合"
+        }
+      ]
+    },
+    {
+      "name": "甘孜综合",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "http://tv.drs.ganzitv.com:8100/channellive/gztv.flv",
+          "type": "hls",
+          "label": "甘孜综合"
+        }
+      ]
+    },
+    {
+      "name": "洞头综合",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "http://l.cztvcloud.com/channels/lantian/SXdongtou1/720p.m3u8",
+          "type": "hls",
+          "label": "洞头综合"
+        }
+      ]
+    },
+    {
+      "name": "浙江公共新闻",
+      "category": "省台",
+      "sources": [
+        {
+          "url": "https://ali-m-l.cztv.com/channels/lantian/channel007/1080p.m3u8",
+          "type": "hls",
+          "label": "浙江公共新闻"
+        },
+        {
+          "url": "https://ali-m-l.cztv.com/channels/lantian/channel007/1080p.m3u8?",
+          "type": "hls",
+          "label": "浙江新闻"
+        }
+      ]
+    },
+    {
+      "name": "金川乡村",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "http://live.jinchuanrmt.com:90/live/jcxc.m3u8?zsicd",
+          "type": "hls",
+          "label": "金川乡村"
+        }
+      ]
+    },
+    {
+      "name": "嘉兴新闻综合",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "http://tvfile.jyrmt.cn:80/nmip-media/channellive/channel104452/playlist.m3u8",
+          "type": "hls",
+          "label": "嘉兴新闻综合"
+        }
+      ]
+    },
+    {
+      "name": "上虞文化影院",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "http://l.cztvcloud.com/channels/lantian/SXshangyu2/720p.m3u8",
+          "type": "hls",
+          "label": "上虞文化影院"
+        }
+      ]
+    },
+    {
+      "name": "滦平新闻",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "http://jwplay.hebyun.com.cn/live/LPTV001/1500k/tzwj_video.m3u8",
+          "type": "hls",
+          "label": "滦平新闻"
+        }
+      ]
+    },
+    {
+      "name": "余姚姚江文化",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "https://l.cztvcloud.com/channels/lantian/SXyuyao3/720p.m3u8",
+          "type": "hls",
+          "label": "余姚姚江文化"
+        }
+      ]
+    },
+    {
+      "name": "铜梁综合",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "http://183.64.174.171:40123/ch1.m3u8?zzhongqd",
+          "type": "hls",
+          "label": "铜梁综合"
+        }
+      ]
+    },
+    {
+      "name": "新闻综合",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "https://m3u8channel.yunxya.com/nmip-media/channellive/channel100028/playlist.m3u8",
+          "type": "hls",
+          "label": "新闻综合"
+        }
+      ]
+    },
+    {
+      "name": "龙泉新闻综合",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "http://l.cztvcloud.com/channels/lantian/SXlongquan1/720p.m3u8",
+          "type": "hls",
+          "label": "龙泉新闻综合"
+        }
+      ]
+    },
+    {
+      "name": "夹江新闻综合",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "http://tvfile.jjrm.org.cn/nmip-media/channellive/channel106282/playlist.m3u8?zsicd",
+          "type": "hls",
+          "label": "夹江新闻综合"
+        }
+      ]
+    },
+    {
+      "name": "常熟民生",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "http://3gvod.zjgonline.com.cn:1935/live/_definst_/shehuishenghuo_app/chunklist.m3u8",
+          "type": "hls",
+          "label": "常熟民生"
+        }
+      ]
+    },
+    {
+      "name": "平遥新闻综合",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "https://tntgjhjb.live.sxmty.com/live/hls/3a4585ac11ec4e1bb07b419101b370c3/baf63e2b313440c2a25d7859f9b73b05-1.m3u8?zshanxd",
+          "type": "hls",
+          "label": "平遥新闻综合"
+        }
+      ]
+    },
+    {
+      "name": "青田电视台",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "http://l.cztvcloud.com/channels/lantian/SXqingtian1/720p.m3u8",
+          "type": "hls",
+          "label": "青田电视台"
+        }
+      ]
+    },
+    {
+      "name": "剑阁综合",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "https://m3u8.channel.dzsm.com/nmip-media/channellive/channel105549/playlist.m3u8",
+          "type": "hls",
+          "label": "剑阁综合"
+        }
+      ]
+    },
+    {
+      "name": "苏州文化生活",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "https://live-auth.51kandianshi.com/szgd/csztv3.m3u8",
+          "type": "hls",
+          "label": "苏州文化生活"
+        }
+      ]
+    },
+    {
+      "name": "龙游新闻综合",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "https://l.cztvcloud.com/channels/lantian/SXlongyou1/720p.m3u8",
+          "type": "hls",
+          "label": "龙游新闻综合"
+        }
+      ]
+    },
+    {
+      "name": "长子综合",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "https://www.wxhcgbds.com:8081/channelTv/WXTV_1.m3u8?zshanxd",
+          "type": "hls",
+          "label": "长子综合"
+        }
+      ]
+    },
+    {
+      "name": "昌黎综合",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "https://jwcdnqx.hebyun.com.cn/live/clzhpd/1500k/tzwj_video.m3u8",
+          "type": "hls",
+          "label": "昌黎综合"
+        }
+      ]
+    },
+    {
+      "name": "广州新闻",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "http://tencentplay.gztv.com/live/xinwen.m3u8?txSecret=d2c2db0b598c02ec1b5623728434d367&txTime=18d57929bd3",
+          "type": "hls",
+          "label": "广州新闻"
+        }
+      ]
+    },
+    {
+      "name": "南宁文旅生活",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "http://615bbf179ba53515dccad7b1da5d1ad9.livehwc3.cn/hls.nntv.cn/nnlive/WLSH_24.m3u8?sub_m3u8=true&edge_slice=true&user_session_id=2598844eaee8a4265e706fc14b3fc11d",
+          "type": "hls",
+          "label": "南宁都市生活"
+        }
+      ]
+    },
+    {
+      "name": "旺苍新闻综合",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "http://channel.wcrmt.cn:80/nmip-media/channellive/channel105268/playlist.m3u8",
+          "type": "hls",
+          "label": "旺苍新闻综合"
+        }
+      ]
+    },
+    {
+      "name": "云霄综合",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "https://live.zzyxxw.com:2443/live/xwzh.m3u8",
+          "type": "hls",
+          "label": "云霄综合"
+        }
+      ]
+    },
+    {
+      "name": "邯郸公共频道",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "https://jwcdnqx.hebyun.com.cn/live/hdgg/1500k/tzwj_video.m3u8",
+          "type": "hls",
+          "label": "邯郸公共频道"
+        }
+      ]
+    },
+    {
+      "name": "太谷新闻综合",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "https://p2.vzan.com/slowlive/596867413819827251/live.m3u8?zbid=1725814272&tpid=1516989100&type=0",
+          "type": "hls",
+          "label": "太谷新闻综合"
+        }
+      ]
+    },
+    {
+      "name": "新昌生活",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "http://l.cztvcloud.com/channels/lantian/SXxinchang2/720p.m3u8",
+          "type": "hls",
+          "label": "新昌生活"
+        }
+      ]
+    },
+    {
+      "name": "湖南卫视",
+      "category": "省台",
+      "sources": [
+        {
+          "url": "http://hlsal-ldvt.qing.mgtv.com/nn_live/nn_x64/Y2RuZXhfaWQ9YWxfaGxzX2xkdnQmZT02OTE0NjA0JnY9MSZpZD1ITldTWkdTVCZzPTcwN2RiYTc2YzJjNmJmMTQ4MmUyZGYzOWU2NWM3YWFi/HNWSZGST.m3u8",
+          "type": "hls",
+          "label": "湖南卫视"
+        }
+      ]
+    },
+    {
+      "name": "浙江卫视",
+      "category": "省台",
+      "sources": [
+        {
+          "url": "http://ali-m-l.cztv.com/channels/lantian/channel001/1080p.m3u8",
+          "type": "hls",
+          "label": "浙江卫视"
+        }
+      ]
+    },
+    {
+      "name": "江西卫视",
+      "category": "省台",
+      "sources": [
+        {
+          "url": "http://112.27.5.218:9901/tsfile/live/faacts/0138_1.m3u8?key=txiptv&playlive=1&authid=0",
+          "type": "hls",
+          "label": "江西卫视"
+        }
+      ]
+    },
+    {
+      "name": "延边卫视",
+      "category": "省台",
+      "sources": [
+        {
+          "url": "https://srs.iyb983.cn/video/CYS/index.m3u8",
+          "type": "hls",
+          "label": "延边卫视"
+        }
+      ]
+    },
+    {
+      "name": "经济生活",
+      "category": "省台",
+      "sources": [
+        {
+          "url": "https://ali-m-l.cztv.com/channels/lantian/channel003/1080p.m3u8",
+          "type": "hls",
+          "label": "浙江经济"
+        },
+        {
+          "url": "https://ali-m-l.cztv.com/channels/lantian/channel003/1080p.m3u8?",
+          "type": "hls",
+          "label": "浙江经济"
+        },
+        {
+          "url": "http://ali-m-l.cztv.com/channels/lantian/channel03/1080p.m3u8",
+          "type": "hls",
+          "label": "浙江经济生活"
+        }
+      ]
+    },
+    {
+      "name": "钱江都市",
+      "category": "省台",
+      "sources": [
+        {
+          "url": "https://ali-m-l.cztv.com/channels/lantian/channel002/1080p.m3u8?",
+          "type": "hls",
+          "label": "浙江钱江"
+        },
+        {
+          "url": "http://ali-m-l.cztv.com/channels/lantian/channel02/1080p.m3u8",
+          "type": "hls",
+          "label": "浙江钱江频道"
+        },
+        {
+          "url": "https://ali-m-l.cztv.com/channels/lantian/channel002/1080p.m3u8",
+          "type": "hls",
+          "label": "浙江钱江都市"
+        }
+      ]
+    },
+    {
+      "name": "BBC One",
+      "category": "海外",
+      "sources": [
+        {
+          "url": "https://r.eu.cdn-redge.media/livehls/oeu/mt/live/bbc_one/live.livx/playlist.m3u8",
+          "type": "hls",
+          "label": "BBC One"
+        }
+      ]
+    },
+    {
+      "name": "BBC News",
+      "category": "海外",
+      "sources": [
+        {
+          "url": "https://n-5-1.eu.cdn-redge.media/livehls/oeu/mt/live/bbc_news/live.livx/playlist.m3u8",
+          "type": "hls",
+          "label": "BBC News"
+        }
+      ]
+    },
+    {
+      "name": "ITV",
+      "category": "海外",
+      "sources": [
+        {
+          "url": "https://amg00654-itv-amg00654c35-rakuten-gb-7598.playouts.now.amagi.tv/playlist.m3u8",
+          "type": "hls",
+          "label": "ITV"
+        }
+      ]
+    },
+    {
+      "name": "Bloomberg TV",
+      "category": "海外",
+      "sources": [
+        {
+          "url": "https://www.bloomberg.com/media-manifest/streams/qt.m3u8",
+          "type": "hls",
+          "label": "彭博"
+        }
+      ]
+    },
+    {
+      "name": "KBS World",
+      "category": "海外",
+      "sources": [
+        {
+          "url": "http://31.148.48.15/KBS_World/index.m3u8",
+          "type": "hls",
+          "label": "KBS World"
+        }
+      ]
+    },
+    {
+      "name": "釜山MBC",
+      "category": "海外",
+      "sources": [
+        {
+          "url": "https://stream.bsmbc.com/livetv/BusanMBC_TV_onairstream/playlist.m3u8",
+          "type": "hls",
+          "label": "釜山MBC"
+        }
+      ]
+    },
+    {
+      "name": "NHK World",
+      "category": "海外",
+      "sources": [
+        {
+          "url": "https://masterpl.hls.nhkworld.jp/hls/w/live/smarttv.m3u8",
+          "type": "hls",
+          "label": "NHK World"
+        }
+      ]
+    },
+    {
+      "name": "CCTV4K公网",
+      "category": "央视",
+      "sources": [
+        {
+          "url": "http://38.75.136.137:98/gslb/dsdqpub/cctv4k.m3u8?auth=testpub",
+          "type": "hls",
+          "label": "CCTV4K公网"
+        }
+      ]
+    },
+    {
+      "name": "福建移动综合0138",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "http://112.27.5.218:9901/tsfile/live/faacts/0138_1.m3u8?key=txiptv&playlive=1&authid=0",
+          "type": "hls",
+          "label": "闽移0138"
+        }
+      ]
+    },
+    {
+      "name": "福建移动1014",
+      "category": "城市台",
+      "sources": [
+        {
+          "url": "http://221.7.175.154:8445/tsfile/live/1014_1.m3u8?key=txiptv&playlive=1&authid=0",
+          "type": "hls",
+          "label": "闽移1014"
+        }
+      ]
+    },
+    {
+      "name": "百视通155",
+      "category": "专项",
+      "sources": [
+        {
+          "url": "http://bp-resource-dfl.bestv.cn/155/3/video.m3u8",
+          "type": "hls",
+          "label": "百视通155"
+        }
+      ]
+    },
+    {
+      "name": "百视通148",
+      "category": "专项",
+      "sources": [
+        {
+          "url": "https://bp-resource-dfl.bestv.cn/148/3/video.m3u8",
+          "type": "hls",
+          "label": "百视通148"
+        }
+      ]
+    },
+    {
+      "name": "BBC Two",
+      "category": "海外",
+      "sources": [
+        {
+          "url": "https://n-5-1.eu.cdn-redge.media/livehls/oeu/mt/live/bbc_two/live.livx/playlist.m3u8",
+          "type": "hls",
+          "label": "BBC Two"
+        }
+      ]
+    },
+    {
+      "name": "GB News",
+      "category": "海外",
+      "sources": [
+        {
+          "url": "https://hlspackager.akamaized.net/live/DB/GB_NEWS/HLS/GB_NEWS.m3u8",
+          "type": "hls",
+          "label": "GB News"
+        }
+      ]
+    },
+    {
+      "name": "Arirang TV",
+      "category": "海外",
+      "sources": [
+        {
+          "url": "http://amdlive.ctnd.com.edgesuite.net/arirang_1ch/smil:arirang_1ch.smil/playlist.m3u8",
+          "type": "hls",
+          "label": "Arirang TV"
+        }
+      ]
+    },
+    {
+      "name": "NHK World Premium",
+      "category": "海外",
+      "sources": [
+        {
+          "url": "https://media-tyo.hls.nhkworld.jp/hls/wp/live/master.m3u8",
+          "type": "hls",
+          "label": "NHK World Premium"
+        }
+      ]
+    },
+    {
+      "name": "RTHK TV 31",
+      "category": "海外",
+      "sources": [
+        {
+          "url": "https://rthktv31-live.akamaized.net/hls/live/2036818/RTHKTV31/master.m3u8",
+          "type": "hls",
+          "label": "RTHK TV 31"
+        }
+      ]
+    },
+    {
+      "name": "原住民电视台",
+      "category": "海外",
+      "sources": [
+        {
+          "url": "https://streamipcfapp.akamaized.net/live/_definst_/live_720/key_b1500.m3u8",
+          "type": "hls",
+          "label": "TiTV"
+        }
+      ]
+    },
+    {
+      "name": "NBC News NOW",
+      "category": "海外",
+      "sources": [
+        {
+          "url": "https://d1bl6tskrpq9ze.cloudfront.net/hls/master.m3u8?ads.xumo_channelId=99984003",
+          "type": "hls",
+          "label": "NBC News NOW"
+        }
+      ]
+    },
+    {
+      "name": "CNN International",
+      "category": "海外",
+      "sources": [
+        {
+          "url": "https://d2sybdl23b9psq.cloudfront.net/v1/master/3722c60a815c199d9c0ef36c5b73da68a62b09d1/cc-bocx3i7bjz0dg/CNNFAST_GB.m3u8",
+          "type": "hls",
+          "label": "CNN Intl"
+        }
+      ]
+    },
+    {
+      "name": "PBS Kids",
+      "category": "海外",
+      "sources": [
+        {
+          "url": "https://livestream.pbskids.org/out/v1/14507d931bbe48a69287e4850e53443c/est.m3u8",
+          "type": "hls",
+          "label": "PBS Kids"
+        }
+      ]
     }
-   ]
-  }
- ]
+  ]
 }
