@@ -260,8 +260,9 @@ public static class AppHost
 
     /// <summary>灌种/清退逻辑口径版本：改灌种或清退逻辑（非种子数据）时递增，触发全量重灌。
     /// 2（2026-12-02 养源接线批）：内置源插队前排（公开聚合降级为补充）+ 测速样本列旧库补列。
-    /// 3（2026-12-08 分类归位批）：种子合并随种子归位内置台分类（CCTV系归央视，老板令）。</summary>
-    private const int SeedLogicVersion = 3;
+    /// 3（2026-12-08 分类归位批）：种子合并随种子归位内置台分类（CCTV系归央视，老板令）。
+    /// 4（2026-12-13 台号重排批）：种子带定稿台号，升级装机旧库内置台 sort_order 随种子归位。</summary>
+    private const int SeedLogicVersion = 4;
     /// <summary>内置订阅合集（老板 11-26 拍板「只做内置订阅」）：旧线沿用地址登记成内置 feed。</summary>
     private static readonly (string Name, string Url)[] BuiltinFeedList =
     [
@@ -319,6 +320,12 @@ public static class AppHost
             {
                 name = c.Name,
                 category = c.CategoryName,
+                // 台号随种子落库（老板 12-13 令「台号就是台号」）：Build() 已按定稿清单序赋 Number 1..269，
+                // 落 channel_no 独立字段（不占 sort_order——sort_order 只管列表序）；升级装机靠它把旧库台号归位。
+                channelNo = c.Number,
+                // 种子稳定键（整改 2026-12-13 令）：静态表锚 Id（c_cctv1 形态）随种子落库，
+                // 内置台身份挂它——台名改名不再丢身份、灌种不再重号。
+                seedKey = c.Id,
                 sources = c.SourceEndpoints.Select(e => new
                 {
                     url = e.Url,

@@ -203,38 +203,41 @@ public class SourceHealthStore
     internal IEnumerable<KeyValuePair<string, SourceHealthEntry>> All => _entries;
 }
 
-/// <summary>收藏顺序账（vc53 排序模式口径；写通 L4 收藏服务）。</summary>
+/// <summary>收藏顺序账（vc53 排序模式口径；写通 L4 收藏服务）。
+/// 整改（老板 2026-12-13 令「保设置和收藏是主键去做 而不是台号」）：顺序账改挂频道 Id 主键，
+/// 台号只是显示数据——旧数字顺序账解析不出即重置，成员账（favorites 表/ids 集合）不受影响。</summary>
 public class FavoriteStore
 {
-    private readonly List<int> _numbers = new();
-    public IReadOnlyList<int> Numbers => _numbers;
-    public bool IsFavorite(int channelNumber) => _numbers.Contains(channelNumber);
-    public void Toggle(int channelNumber)
+    private readonly List<string> _ids = new();
+    public IReadOnlyList<string> Ids => _ids;
+    public bool IsFavorite(string channelId) => _ids.Contains(channelId);
+    public void Toggle(string channelId)
     {
-        if (!IsFavorite(channelNumber)) _numbers.Add(channelNumber);
-        else _numbers.Remove(channelNumber);
+        if (string.IsNullOrEmpty(channelId)) return;
+        if (!IsFavorite(channelId)) _ids.Add(channelId);
+        else _ids.Remove(channelId);
     }
-    public void MoveUp(int channelNumber) => MoveBy(channelNumber, -1);
-    public void MoveDown(int channelNumber) => MoveBy(channelNumber, 1);
-    public void MoveBy(int channelNumber, int steps)
+    public void MoveUp(string channelId) => MoveBy(channelId, -1);
+    public void MoveDown(string channelId) => MoveBy(channelId, 1);
+    public void MoveBy(string channelId, int steps)
     {
-        int i = _numbers.IndexOf(channelNumber);
+        int i = _ids.IndexOf(channelId);
         if (i < 0) return;
-        int j = Math.Clamp(i + steps, 0, _numbers.Count - 1);
+        int j = Math.Clamp(i + steps, 0, _ids.Count - 1);
         if (i == j) return;
-        (_numbers[i], _numbers[j]) = (_numbers[j], _numbers[i]);
+        (_ids[i], _ids[j]) = (_ids[j], _ids[i]);
     }
-    public void MoveToTop(int channelNumber)
+    public void MoveToTop(string channelId)
     {
-        if (!_numbers.Remove(channelNumber)) return;
-        _numbers.Insert(0, channelNumber);
+        if (!_ids.Remove(channelId)) return;
+        _ids.Insert(0, channelId);
     }
-    public string Serialize() => string.Join(",", _numbers);
+    public string Serialize() => string.Join(",", _ids);
     public void Restore(string? state)
     {
-        _numbers.Clear();
+        _ids.Clear();
         if (string.IsNullOrWhiteSpace(state)) return;
-        foreach (var p in state.Split(',')) if (int.TryParse(p, out var n)) _numbers.Add(n);
+        foreach (var p in state.Split(',')) if (!string.IsNullOrWhiteSpace(p)) _ids.Add(p.Trim());
     }
 }
 
@@ -370,8 +373,8 @@ public static class ListTabs
     public static IReadOnlyList<Channel> Filter(Tab tab, IReadOnlyList<Channel> channels, Func<Channel, bool> isFavorite)
         => Filter(tab, channels, isFavorite, null);
 
-    /// <summary>带收藏顺序的过滤：收藏页签按 favoriteOrder（收藏先后）顺次铺开，未入册的按频道表序。</summary>
-    public static IReadOnlyList<Channel> Filter(Tab tab, IReadOnlyList<Channel> channels, Func<Channel, bool> isFavorite, IReadOnlyList<int>? favoriteOrder)
+    /// <summary>带收藏顺序的过滤：收藏页签按 favoriteOrder（收藏先后，挂频道 Id 主键）顺次铺开，未入册的按频道表序。</summary>
+    public static IReadOnlyList<Channel> Filter(Tab tab, IReadOnlyList<Channel> channels, Func<Channel, bool> isFavorite, IReadOnlyList<string>? favoriteOrder)
     {
         IEnumerable<Channel> q = tab switch
         {
@@ -386,21 +389,21 @@ public static class ListTabs
         return q.ToList();
     }
 
-    /// <summary>收藏顺序铺开：order 在前的在前；order 外的按频道表序缀后。</summary>
-    private static List<Channel> OrderFavorites(IReadOnlyList<Channel> channels, Func<Channel, bool> isFavorite, IReadOnlyList<int>? favoriteOrder)
+    /// <summary>收藏顺序铺开：order 在前的在前；order 外的按频道表序缀后（整改：按频道 Id 主键对号，不按台号）。</summary>
+    private static List<Channel> OrderFavorites(IReadOnlyList<Channel> channels, Func<Channel, bool> isFavorite, IReadOnlyList<string>? favoriteOrder)
     {
         var result = new List<Channel>();
-        var used = new HashSet<int>();
+        var used = new HashSet<string>();
         if (favoriteOrder != null)
         {
-            foreach (var n in favoriteOrder)
+            foreach (var id in favoriteOrder)
             {
-                var ch = channels.FirstOrDefault(c => c.Number == n);
-                if (ch != null && isFavorite(ch) && used.Add(ch.Number)) result.Add(ch);
+                var ch = channels.FirstOrDefault(c => c.Id == id);
+                if (ch != null && isFavorite(ch) && used.Add(ch.Id)) result.Add(ch);
             }
         }
         foreach (var ch in channels)
-            if (isFavorite(ch) && used.Add(ch.Number)) result.Add(ch);
+            if (isFavorite(ch) && used.Add(ch.Id)) result.Add(ch);
         return result;
     }
 }

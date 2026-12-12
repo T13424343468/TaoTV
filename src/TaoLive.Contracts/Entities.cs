@@ -12,6 +12,12 @@ public sealed class ChannelEntity
     public string? LogoPath { get; set; }
     public string Origin { get; set; } = ChannelOrigin.Builtin;
     public int SortOrder { get; set; }
+    /// <summary>台号（老板 2026-12-13 令「台号就是台号」）：定稿清单号，独立数据字段；
+    /// 0=无定稿台号（订阅/手工台）。收藏/设置一律挂 ChannelId 主键，不挂台号。</summary>
+    public int ChannelNo { get; set; }
+    /// <summary>种子稳定键（整改 2026-12-13 令）：内置台身份挂它（静态表锚 c_cctv1 形态），
+    /// 台名是业务数据——改名不丢身份、灌种不重号；订阅/手工台为空。</summary>
+    public string? SeedKey { get; set; }
     public bool Enabled { get; set; } = true;
     public string CreatedAt { get; set; } = "";
     public string UpdatedAt { get; set; } = "";

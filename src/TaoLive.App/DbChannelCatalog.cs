@@ -21,20 +21,15 @@ public static class DbChannelCatalog
 
     private static string Key(string name) => ChannelKey.Of(name); // 全量审核 2026-12-08：三现归一口径合并提 ChannelKey
 
-    /// <summary>从库重建壳层频道表（启动/订阅同步/探活批量落账后调用）：台号按静态表铁序锚定，
-    /// 库内新增台缀表尾，编号顺延。</summary>
+    /// <summary>从库重建壳层频道表（启动/订阅同步/探活批量落账后调用）：台号读库内 channel_no 定稿台号
+    /// （老板 2026-12-13 令「台号就是台号」——独立数据字段，不按位次现算）；无定稿台号（订阅/手工台）按
+    /// 现有最大台号顺延缀尾。列表序=库序（sort_order）。</summary>
     public static async Task ReloadAsync(DataHub hub, CancellationToken ct)
     {
         // 静态表 ID 锚：台名归一 → 原字符串 ID（收藏/断点/节目单键全按它连续）
-        // 静态表位次锚：台名归一 → 静态表序（老板令 12-04：台号按静态表铁序，库序不得挤号）
         var staticIds = new Dictionary<string, string>(StringComparer.Ordinal);
-        var staticPos = new Dictionary<string, int>(StringComparer.Ordinal);
-        int staticSeq = 0;
         foreach (var c in ChannelTable.Build())
-        {
             staticIds[Key(c.Name)] = c.Id;
-            staticPos[Key(c.Name)] = staticSeq++;
-        }
 
         var list = new List<Channel>(128);
         int offset = 0;
@@ -75,21 +70,17 @@ public static class DbChannelCatalog
                 }
                 if (endpoints.Count == 0) continue;
                 var id = staticIds.TryGetValue(Key(e.Name), out var sid) ? sid : $"db_{e.ChannelId}";
-                list.Add(new Channel(id, e.Name, e.Category, endpoints) { EpgKey = id });
+                list.Add(new Channel(id, e.Name, e.Category, endpoints) { EpgKey = id, DbId = e.ChannelId, Number = e.ChannelNo });
             }
             offset += page.Count;
             if (page.Count < 500) break;
         }
-        // 台序锚（老板令 12-04：台号按静态表铁序）：库内台按台名归一对号入座静态表位次；
-        // 库内新增台（订阅/并源收录，静态表无此台）按库序缀表尾，再统一编号，杜绝库序挤号。
-        var ordered = list
-            .Select((ch, dbIdx) => (ch, dbIdx))
-            .OrderBy(t => staticPos.TryGetValue(Key(t.ch.Name), out var pos) ? pos : int.MaxValue)
-            .ThenBy(t => t.dbIdx)
-            .Select(t => t.ch)
-            .ToList();
-        for (int i = 0; i < ordered.Count; i++) ordered[i].Number = i + 1;
-        _snapshot = ordered.ToArray();
+        // 台号收口（老板 2026-12-13 令）：库序即列表序；无定稿台号（channel_no=0，订阅/手工台）按
+        // 现有最大台号顺延缀尾，不挤占定稿号、不按位次重排。
+        int maxNo = list.Count > 0 ? list.Max(c => c.Number) : 0;
+        foreach (var ch in list)
+            if (ch.Number <= 0) ch.Number = ++maxNo;
+        _snapshot = list.ToArray();
     }
 
     /// <summary>取票方式字符串 → 壳层枚举（口径同 TicketGateAdapter.ParseTicketKind）：

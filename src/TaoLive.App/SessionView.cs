@@ -74,12 +74,14 @@ public sealed class MainPlaybackManager
             _pendingPinUrl = pinUrl;
             return;
         }
-        var id = ChannelIdMap.ResolveId(channel.Name);
+        // 整改（老板 2026-12-13 令「业务字段不当主键」）：换台投递优先挂库频道主键（DbId），
+        // 台名映射只作静态兜底表频道（DbId=0，库未灌入）的过渡通道。
+        var id = channel.DbId > 0 ? channel.DbId : ChannelIdMap.ResolveId(channel.Name);
         if (id is null)
         {
             // vc3 真机修 2026-12-02：映射未加载（启动早期/InitAsync 未完成）不静默丢——挂起待 Ready 冲账；
             // 映射已加载仍查无此台（订阅未同步完）：维持原口径不误投旧台
-            if (!ChannelIdMap.Loaded) { _pendingSwitch = channel; _pendingPinUrl = pinUrl; }
+            if (channel.DbId <= 0 && !ChannelIdMap.Loaded) { _pendingSwitch = channel; _pendingPinUrl = pinUrl; }
             else onRejected?.Invoke(channel, channel.Name); // 静默丢弃补信号（老板令 12-04）：端壳对账回写，不让高亮说谎
             return;
         }

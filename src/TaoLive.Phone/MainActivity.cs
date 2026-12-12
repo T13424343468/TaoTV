@@ -129,7 +129,7 @@ public partial class MainActivity : Activity
     private readonly FavoriteStore _favStore = new(); // 收藏顺序（vc53 排序模式口径）
     private bool _sortMode;      // 收藏排序状态机（v1.0.8 第14项）：列表内长按确认进入，退出恢复默认键位
     private Channel? _sortChannel;
-    private readonly List<int> _sortBackup = new();
+    private readonly List<string> _sortBackup = new(); // 整改：排序备份随顺序账挂 Id 主键
     // vc146 收藏拖动排序（老板 2026-11-28 令「像安卓原生拖软件图标那种感觉」）：长按浮起、跟手、
     // 压到哪行把哪行挤下去（丝滑过渡）、边缘自滚、松手落位保存
     private Channel? _dragChannel;      // 被拖的台（null=未在拖）
@@ -1115,7 +1115,7 @@ public partial class MainActivity : Activity
                 _prefs.Edit()!.PutString("last_channel", playingChannel.Id)!.Apply();
                 // 播放实测回写（真机反馈批#4 修 2026-11-15）：首帧真出画=强证据直接点亮圆点——
                 // 写穿端上健康板（仅内存读数；库账归 L3 探活调度器统一落，不留双写链）
-                _healthBoard.ReportPlayback(playingChannel.Name, true);
+                _healthBoard.ReportPlayback(playingChannel.DbId, true); // 整改：健康账挂库主键，不挂台名
             }
             ReconcileCurrentIndex(); // 「正在看」对账（老板令 12-04）：Playing 沿以实播台回写索引，防高亮说谎
             // 首帧撤遮罩由 HideSwitchVeil 承担（真机反馈批#2 修），载体不再显隐切换
@@ -1673,7 +1673,7 @@ public partial class MainActivity : Activity
         _list.SetClipToPadding(false);
         // 全局透明化（v1.0.8 第15项）：焦点效果=低透明度细边框+极淡底色，不复用实色高亮
         _list.Selector = InkTranslucency.FocusDrawable();
-        _list.Adapter = new ChannelListAdapter(this, _channels, _favorites, ch => _healthBoard.MarkOf(ch.Name), () => _channels[_currentIndex].Id, favoriteOrder: _favStore.Numbers, currentUrlOf: () => _manager.Current?.CurrentEndpoint?.Url, playSource: PlayPinned, drawnUrlOf: () => _drawnSourceUrl);
+        _list.Adapter = new ChannelListAdapter(this, _channels, _favorites, ch => _healthBoard.MarkOf(ch.DbId), () => _channels[_currentIndex].Id, favoriteOrder: _favStore.Ids, currentUrlOf: () => _manager.Current?.CurrentEndpoint?.Url, playSource: PlayPinned, drawnUrlOf: () => _drawnSourceUrl);
         _list.ItemClick += (_, e) =>
         {
             var row = ((ChannelListAdapter)_list.Adapter!).RowAt(e.Position);
@@ -1691,7 +1691,7 @@ public partial class MainActivity : Activity
             if (((ChannelListAdapter)_list.Adapter!).IsExpanded(channel.Id))
             {
                 CancelPendingListTap();
-                if (_healthBoard.MarkOf(channel.Name) == ChannelHealth.Dead) return;
+                if (_healthBoard.MarkOf(channel.DbId) == ChannelHealth.Dead) return;
                 PlayUserAt(_channels.ToList().FindIndex(c => c.Id == channel.Id));
                 return;
             }
@@ -1700,7 +1700,7 @@ public partial class MainActivity : Activity
             if (channel.Sources.Count <= 1)
             {
                 CancelPendingListTap();
-                if (_healthBoard.MarkOf(channel.Name) == ChannelHealth.Dead) return; // 死台不发播（v1.0.8 口径不变）
+                if (_healthBoard.MarkOf(channel.DbId) == ChannelHealth.Dead) return; // 死台不发播（v1.0.8 口径不变）
                 PlayUserAt(_channels.ToList().FindIndex(c => c.Id == channel.Id));
                 return;
             }
@@ -1709,7 +1709,7 @@ public partial class MainActivity : Activity
             if (_pendingListTap is { } p && p.chId == channel.Id && now - p.atMs <= 400)
             {
                 CancelPendingListTap(); // 双击第二击：取消单击展开，选台
-                if (_healthBoard.MarkOf(channel.Name) == ChannelHealth.Dead) return; // 死台不发播（v1.0.8 口径不变）
+                if (_healthBoard.MarkOf(channel.DbId) == ChannelHealth.Dead) return; // 死台不发播（v1.0.8 口径不变）
                 PlayUserAt(_channels.ToList().FindIndex(c => c.Id == channel.Id));
                 return;
             }
@@ -1932,7 +1932,7 @@ public partial class MainActivity : Activity
                 if (string.Equals(s.Url, endpoint.Url, StringComparison.Ordinal)) { hasUrl = true; break; }
             }
             if (!hasUrl) continue;
-            var entry = _healthBoard.HealthOf(ch.Name); // vc8 旧预检链退役：读端上健康板（库账聚合+播放写穿）
+            var entry = _healthBoard.HealthOf(ch.DbId); // vc8 旧预检链退役：读端上健康板（库账聚合+播放写穿，整改挂库主键）
             if (entry is null) continue;
             if (entry.Value.CheckedAtMs > bestAt) { bestAt = entry.Value.CheckedAtMs; best = entry.Value.State; }
         }
@@ -3863,7 +3863,7 @@ public partial class MainActivity : Activity
             nowFav = false;
         }
         else nowFav = true;
-        if (_favStore.IsFavorite(ch.Number) != nowFav) _favStore.Toggle(ch.Number);
+        if (_favStore.IsFavorite(ch.Id) != nowFav) _favStore.Toggle(ch.Id); // 整改：顺序账挂 Id 主键，不挂台号
     }
 
     private static int IndexOfChannel(Channel target, IReadOnlyList<Channel> list)
@@ -3885,7 +3885,7 @@ public partial class MainActivity : Activity
         if (idx < 0) return;
         _currentIndex = idx;
         if (_list?.Adapter is ChannelListAdapter adapter)
-            _main.Post(() => adapter.Refresh(_favorites, _tab, _favStore.Numbers));
+            _main.Post(() => adapter.Refresh(_favorites, _tab, _favStore.Ids));
     }
 
     /// <summary>列表内收藏/取消当前选中台（vc146 收藏全套，老板 2026-11-28 令「收藏的全套操作都落」）：
@@ -3903,7 +3903,7 @@ public partial class MainActivity : Activity
         SyncFavorite(channel); // 两账同步（11-15 通读修，同 ToggleFavoriteOnCurrent 口径）
         PersistFavorites();
         // 老板 2026-11-28 令：列表里星标即时可见（能看到效果就不弹），画面收藏无星标才需要胶囊
-        adapter.Refresh(_favorites, _tab, _favStore.Numbers);
+        adapter.Refresh(_favorites, _tab, _favStore.Ids);
     }
 
     /// <summary>收藏状态与顺序一并持久化（StringSet 管「是否收藏」；order 串管顺序，vc53 口径）。</summary>
@@ -3924,7 +3924,7 @@ public partial class MainActivity : Activity
         _sortMode = true;
         _sortChannel = row;
         _sortBackup.Clear();
-        _sortBackup.AddRange(_favStore.Numbers);
+        _sortBackup.AddRange(_favStore.Ids);
         if (!silent) ShowToast("排序中：上下移动，确认放下");
         RefreshSortList();
     }
@@ -3948,17 +3948,17 @@ public partial class MainActivity : Activity
     private void HandleSortKey(Keycode keyCode)
     {
         if (_sortChannel is null) { _sortMode = false; return; }
-        int num = _sortChannel.Number;
+        string sortId = _sortChannel.Id; // 整改：排序账挂 Id 主键
         switch (keyCode)
         {
-            case Keycode.DpadUp: _favStore.MoveUp(num); RefreshSortList(); break;
-            case Keycode.DpadDown: _favStore.MoveDown(num); RefreshSortList(); break;
+            case Keycode.DpadUp: _favStore.MoveUp(sortId); RefreshSortList(); break;
+            case Keycode.DpadDown: _favStore.MoveDown(sortId); RefreshSortList(); break;
             case Keycode.DpadLeft:
             case Keycode.DpadRight:
             {
                 int page = Math.Max(1, _list.LastVisiblePosition - _list.FirstVisiblePosition + 1);
                 int dir = keyCode == Keycode.DpadLeft ? +page : -page; // 左=向下按屏挪，右=向上（vc53 原文）
-                _favStore.MoveBy(num, dir);
+                _favStore.MoveBy(sortId, dir);
                 RefreshSortList();
                 break;
             }
@@ -3978,7 +3978,7 @@ public partial class MainActivity : Activity
                 RefreshSortList();
                 break;
             case Keycode.Info: // 一键置顶
-                _favStore.MoveToTop(num);
+                _favStore.MoveToTop(sortId);
                 RefreshSortList();
                 break;
         }
@@ -4000,7 +4000,7 @@ public partial class MainActivity : Activity
             var id = adapter.ChannelAt(pos)?.Id;
             if (id != null) oldTops[id] = c.Top;
         }
-        adapter.Refresh(_favorites, _tab, _favStore.Numbers);
+        adapter.Refresh(_favorites, _tab, _favStore.Ids);
         _list.Post(() =>
         {
             for (int i = 0; i < _list.ChildCount; i++)
@@ -4097,11 +4097,11 @@ public partial class MainActivity : Activity
         return lloc[1] - rloc[1];
     }
 
-    /// <summary>收藏顺序账查位（Numbers 为 IReadOnlyList，无 IndexOf 扩展）。</summary>
-    private static int OrderIndexOf(IReadOnlyList<int> order, int number)
+    /// <summary>收藏顺序账查位（Ids 为 IReadOnlyList，无 IndexOf 扩展；整改挂 Id 主键）。</summary>
+    private static int OrderIndexOf(IReadOnlyList<string> order, string channelId)
     {
         for (int i = 0; i < order.Count; i++)
-            if (order[i] == number) return i;
+            if (order[i] == channelId) return i;
         return -1;
     }
 
@@ -4154,11 +4154,11 @@ public partial class MainActivity : Activity
                 var over = adapter.ChannelAt(pos);
                 if (over is not null && over.Id != _dragChannel.Id)
                 {
-                    int targetIdx = OrderIndexOf(_favStore.Numbers, over.Number);
-                    int cur = OrderIndexOf(_favStore.Numbers, _dragChannel.Number);
+                    int targetIdx = OrderIndexOf(_favStore.Ids, over.Id);
+                    int cur = OrderIndexOf(_favStore.Ids, _dragChannel.Id);
                     if (targetIdx >= 0 && targetIdx != cur)
                     {
-                        _favStore.MoveBy(_dragChannel.Number, targetIdx - cur); // 压位换位：那行被挤下去
+                        _favStore.MoveBy(_dragChannel.Id, targetIdx - cur); // 压位换位：那行被挤下去（整改挂 Id 主键）
                         RefreshSortList(focusFollow: false); // 让位丝滑动画在刷新器内做
                     }
                 }
@@ -4217,7 +4217,7 @@ public partial class MainActivity : Activity
         if (_list.Adapter is ChannelListAdapter ad)
         {
             ad.DragChannel = null;
-            ad.Refresh(_favorites, _tab, _favStore.Numbers);
+            ad.Refresh(_favorites, _tab, _favStore.Ids);
         }
         PersistFavorites();
         // 老板 2026-11-28 令：不弹胶囊，浮块落位即效果
@@ -5294,7 +5294,7 @@ public partial class MainActivity : Activity
         private ListTabs.Tab _tab;
         private string _filter = ""; // 筛选令（老板 2026-11-27 20:2x 拍板）：数字=频道号前缀、文字=台名包含
         private List<Row> _rows = new(); // 构造器经 RebuildRows 装配（编译器不跨方法追踪，先给非空初值）
-        private IReadOnlyList<int> _favOrder; // 收藏顺序（vc53 排序口径：收藏页签按此顺序铺开）
+        private IReadOnlyList<string> _favOrder = Array.Empty<string>(); // 收藏顺序（vc53 排序口径；整改挂 Id 主键）
         private Channel? _dragChannel; // vc146 拖动排序：被拖台的原行淡显留缺口，其余行让位
         private readonly HashSet<string> _expanded = new(); // 展开台（老板令 12-02 19:2x 展开选源）：默认全隐藏
         private readonly Action<Channel, SourceEndpoint>? _playSource; // 源格点击=选该源出画（老板令 12-02 两列网格）
@@ -5320,7 +5320,7 @@ public partial class MainActivity : Activity
 
         public ChannelListAdapter(Context ctx, IReadOnlyList<Channel> channels, HashSet<string> favorites,
             Func<Channel, ChannelHealth> markOf, Func<string?> currentId, ListTabs.Tab tab = ListTabs.Tab.All,
-            IReadOnlyList<int>? favoriteOrder = null, Func<string?>? currentUrlOf = null,
+            IReadOnlyList<string>? favoriteOrder = null, Func<string?>? currentUrlOf = null,
             Action<Channel, SourceEndpoint>? playSource = null, Func<string?>? drawnUrlOf = null)
         {
             _ctx = ctx;
@@ -5332,7 +5332,7 @@ public partial class MainActivity : Activity
             _drawnUrlOf = drawnUrlOf ?? (() => null);
             _playSource = playSource;
             _tab = tab;
-            _favOrder = favoriteOrder ?? Array.Empty<int>();
+            _favOrder = favoriteOrder ?? Array.Empty<string>();
             RebuildRows();
         }
 
@@ -5387,14 +5387,14 @@ public partial class MainActivity : Activity
         /// 装配完无任何频道行补空态行（不白屏）。
         /// 筛选令（老板 2026-11-27 20:2x 拍板）：纯数字=频道号前缀；含非数字=台名包含（不区分大小写）；空=不过滤。</summary>
         private static List<Row> BuildRows(IReadOnlyList<Channel> channels, HashSet<string> favorites,
-            ListTabs.Tab tab, Func<Channel, ChannelHealth> markOf, IReadOnlyList<int> favOrder, string filter = "")
+            ListTabs.Tab tab, Func<Channel, ChannelHealth> markOf, IReadOnlyList<string> favOrder, string filter = "")
         {
             var rows = new List<Row>();
             // 收藏顺序铺开（vc53 排序口径）：order 在前的在前，未入 order 的收藏台按频道表序缀后
             var favOrdered = new List<Channel>();
-            foreach (var n in favOrder)
+            foreach (var cid in favOrder)
             {
-                var c = channels.FirstOrDefault(x => x.Number == n);
+                var c = channels.FirstOrDefault(x => x.Id == cid); // 整改：顺序账挂 Id 主键对号
                 if (c != null && favorites.Contains(c.Id) && favOrdered.All(x => x.Id != c.Id)) favOrdered.Add(c);
             }
             foreach (var c in channels)
@@ -5482,7 +5482,7 @@ public partial class MainActivity : Activity
         }
 
         /// <summary>收藏/标签/健康账变化后重建行（保持选中位置不跳）；favoriteOrder 传排序后的收藏顺序。</summary>
-        public void Refresh(HashSet<string> favorites, ListTabs.Tab? tab = null, IReadOnlyList<int>? favoriteOrder = null)
+        public void Refresh(HashSet<string> favorites, ListTabs.Tab? tab = null, IReadOnlyList<string>? favoriteOrder = null)
         {
             _favorites = favorites;
             _tab = tab ?? _tab;
