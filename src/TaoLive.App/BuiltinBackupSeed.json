@@ -13,6 +13,78 @@
       ]
     },
     {
+      "name": "CCTV14少儿",
+      "category": "央视",
+      "logo": null,
+      "sources": [
+        {
+          "url": "http://cdn5.163189.xyz/163189/cctv14",
+          "type": "hls",
+          "label": "CCSH聚合"
+        }
+      ]
+    },
+    {
+      "name": "CCTV12社会与法",
+      "category": "央视",
+      "logo": null,
+      "sources": [
+        {
+          "url": "http://cdn5.163189.xyz/163189/cctv12",
+          "type": "hls",
+          "label": "CCSH聚合"
+        }
+      ]
+    },
+    {
+      "name": "CCTV9纪录",
+      "category": "央视",
+      "logo": null,
+      "sources": [
+        {
+          "url": "http://cdn5.163189.xyz/163189/cctv9",
+          "type": "hls",
+          "label": "CCSH聚合"
+        }
+      ]
+    },
+    {
+      "name": "CCTV4中文国际",
+      "category": "央视",
+      "logo": null,
+      "sources": [
+        {
+          "url": "http://cdn5.163189.xyz/163189/cctv4",
+          "type": "hls",
+          "label": "CCSH聚合"
+        }
+      ]
+    },
+    {
+      "name": "CCTV3综艺",
+      "category": "央视",
+      "logo": null,
+      "sources": [
+        {
+          "url": "http://cdn5.163189.xyz/163189/cctv3",
+          "type": "hls",
+          "label": "CCSH聚合"
+        }
+      ]
+    },
+    {
+      "name": "CCTV2财经",
+      "category": "央视",
+      "logo": null,
+      "sources": [
+        {
+          "url": "http://cdn5.163189.xyz/163189/cctv2",
+          "type": "hls",
+          "label": "CCSH聚合"
+        }
+      ]
+    },
+    {
       "name": "延边卫视",
       "category": "省台",
       "logo": null,
