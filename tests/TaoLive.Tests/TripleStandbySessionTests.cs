@@ -78,6 +78,21 @@ public class TripleStandbySessionTests
     private static SourceInfo Src(long id, string host) =>
         new(id, $"http://{host}/live.m3u8", SourceType.Hls, null, SourceStatus.Ok, 50, 0);
 
+    /// <summary>票种源构造（老板 12-12 终态令测试夹具）：web 型源带票种，取票后落 HLS 清单。</summary>
+    private static SourceInfo SrcTicket(long id, string host) =>
+        new(id, $"http://{host}/tv/api", SourceType.Other, null, SourceStatus.Ok, 50, 0, "ysp_ckey");
+
+    /// <summary>假取票口（会话级注入）：按源可编程返回票址；net1 走钩子第二取票口不经此。</summary>
+    private sealed class FakeTicketGate : ITicketGate
+    {
+        public Func<SourceInfo, string?>? Resolver { get; set; }
+        public string FallbackUserAgent => "test-ua";
+        public Task<string?> ResolveAsync(SourceInfo source, long channelId, CancellationToken ct)
+            => Task.FromResult(Resolver?.Invoke(source));
+        public Task<string?> ReissueAsync(string failingUrl, CancellationToken ct)
+            => Task.FromResult<string?>(null);
+    }
+
     private static L3StandbyWaterOptions FastOptions(TimeSpan? raceTimeout = null) => new()
     {
         PollIntervalMs = 50,
@@ -798,11 +813,18 @@ public class TripleStandbySessionTests
         public bool Allowed = true;
         public Func<long?, bool> SecondNetAllowed { get; set; } = _ => true;
         public List<int> Net1Fetches = [];
+        public List<int> Net1Tickets = [];
 
         public L3Session.Standby.StandbyNetworkHooks ToHooks() => new()
         {
             SecondNetFetcherFactory = _ => { lock (Net1Fetches) Net1Fetches.Add(1); return FetcherOf("net1"); },
             SecondNetAllowed = water => Allowed && SecondNetAllowed(water),
+            // 令 7 第二取票口（票种源 net1 各取各票）：返回可拉清单的票址，测试断言经此计数
+            SecondNetTicketResolver = (_, net, ct) =>
+            {
+                lock (Net1Tickets) Net1Tickets.Add(net);
+                return Task.FromResult<string?>("http://ticket-net1.example/live.m3u8");
+            },
         };
     }
 
@@ -934,5 +956,84 @@ public class TripleStandbySessionTests
             L3Session.Standby.SharedSegmentLibrary.MasterEnabled = old;
             L3Session.Standby.SharedSegmentLibrary.ClearAllPools();
         }
+    }
+
+    // ============ 24. 票种源进池竞速（老板 12-12 终态令「双网跟源走，只要 是源就可以双网，取决于用户开关」） ============
+
+    [Fact]
+    public async Task 票种源进池_取票即拉流就绪参竞()
+    {
+        // 池侧终态：票种源=水路，起跑先取票，取到的清单与 HLS 同口径攒水，就绪即参竞
+        var fetcher = new ScriptedFetcher();
+        var options = FastOptions();
+        options.RouteTicketResolver = (_, _, _) => Task.FromResult<string?>("http://ticket.example/live.m3u8");
+        var pool = new L3TripleStandbyPool([SrcTicket(1, "api.example")], [], 2,
+            _ => fetcher.Delegate, options: options);
+
+        await pool.StartAsync(CancellationToken.None);
+        await WaitUntilAsync(() => pool.Routes.Any(r => r.IsReady));
+
+        var route = pool.Routes.Single();
+        Assert.True(route.IsReady);
+        Assert.True(route.WaterMs >= 1_200);                            // 取票后真攒水，非探活假就绪
+        Assert.StartsWith("http://127.0.0.1:", route.ProxyUrl!);        // 本地水服务在位（换屏喂水口）
+    }
+
+    [Fact]
+    public async Task 票种源取票失败_判死交补位不空转()
+    {
+        // 取不到票=取票失败口径（令 7）：快速判死除账，不拿 API 地址当清单空转三败
+        var fetcher = new ScriptedFetcher();
+        var options = FastOptions();
+        options.RouteTicketResolver = (_, _, _) => Task.FromResult<string?>(null);
+        var pool = new L3TripleStandbyPool([SrcTicket(1, "api.example")], [], 2,
+            _ => fetcher.Delegate, options: options);
+        var died = new TaskCompletionSource();
+        pool.RouteDied += (_, r) => died.TrySetResult();
+
+        await pool.StartAsync(CancellationToken.None);
+        await died.Task.WaitAsync(TimeSpan.FromSeconds(8));
+        await WaitUntilAsync(() => pool.Routes.Count == 0, 8000);       // 死沿除账异步收尾
+        Assert.Empty(pool.Routes);                                      // 死路除账（无候选可晋升→耗尽上抛）
+    }
+
+    [Fact]
+    public async Task 多票种源台_单网池_取票竞速上屏()
+    {
+        // 单网口径（无钩子）票种源也进池：net0 走主取票口，不再被闸在池外空转
+        var kernel = new Playback.FakeKernel();
+        var sources = new FakeSourceService { Rows = [SrcTicket(1, "api1.example"), SrcTicket(2, "api2.example")] };
+        var fetcher = new ScriptedFetcher();
+        var tickets = new FakeTicketGate { Resolver = s => $"http://ticket{s.SourceId}.example/live.m3u8" };
+        var session = new L3PlaybackSession(1, kernel, sources, new FakeWatchStats(), TimeProvider.System,
+            tickets: tickets, fetcherFactory: _ => fetcher.Delegate, standbyOptions: FastOptions());
+
+        await session.StartAsync(CancellationToken.None);
+        await WaitUntilAsync(() => kernel.LoadCount >= 1 && session.State == PlaybackState.Playing);
+
+        Assert.NotNull(session.Pool);                                   // 票种台进池竞速（止血闸已拆）
+        Assert.StartsWith("http://127.0.0.1:", kernel.LastLoadedUrl);   // 冠军本地水整包喂入
+    }
+
+    [Fact]
+    public async Task 单票种源台_双网钩子_两路各取各票()
+    {
+        // 老板 12-12 终态令：单源走双网（令 1「单源=2 路」），票种源 net0/net1 各取各票（令 7）
+        var kernel = new Playback.FakeKernel();
+        var sources = new FakeSourceService { Rows = [SrcTicket(1, "api.example")] };
+        var fetcher = new ScriptedFetcher();
+        var hooks = new FakeHooks();
+        var tickets = new FakeTicketGate { Resolver = _ => "http://ticket-net0.example/live.m3u8" };
+        var session = new L3PlaybackSession(1, kernel, sources, new FakeWatchStats(), TimeProvider.System,
+            tickets: tickets, fetcherFactory: _ => fetcher.Delegate, standbyOptions: FastOptions(), networkHooks: hooks.ToHooks());
+        await session.StartAsync(CancellationToken.None);
+        await WaitUntilAsync(() => kernel.LoadCount >= 1 && session.State == PlaybackState.Playing);
+
+        Assert.NotNull(session.Pool);
+        Assert.Equal(2, session.Pool!.Routes.Count);                    // 单源 ×2 网
+        Assert.All(session.Pool.Routes, r => Assert.Equal(1, r.Source.SourceId));
+        Assert.Equal([0, 1], session.Pool.Routes.Select(r => r.NetworkIndex).OrderBy(i => i));
+        lock (hooks.Net1Tickets) Assert.NotEmpty(hooks.Net1Tickets);    // net1 走第二取票口各取各票
+        Assert.StartsWith("http://127.0.0.1:", kernel.LastLoadedUrl);   // 冠军本地水整包喂入
     }
 }

@@ -245,36 +245,26 @@ public sealed class PlaybackSession : IPlaybackSession
         // 双网接线（令 1/3/6/7）：钩子在位→cap=min(源数×2, 6)；无钩子→既有 IDecoderCapacity 档。
         // 指定源（老板 12-11 令）：池内只放点名源，cap=min(1×2, 6)=2，net0/net1 各一路
         IReadOnlyList<SourceInfo> candidates = pinnedSource is null ? _sources : new[] { pinnedSource };
-        // 票种源顺序装载闸（TaoTV 318c5b7 同笔同步，双线修复令；老板 12-12 真机实锤「基本上央视单源的台都连不上」）：
-        // 候选全非水路（无 HLS 源）时建池必空转——StandbyWater 对非 HLS 票种源「不 MarkReady 不 MarkDead
-        // 留池不参竞」（探活不采信令），路由永不就绪永不死、零日志，竞速超时静默重建 3 次封顶后
-        // 界面永挂「正在连接」（预置库 43 个单源非 HLS 台全踩同坑，CCTV5体育/CCTV4/CCTV5+/CCTV6 等）。
-        // 全非水路候选不建池，走顺序装载取票闸（12-11 双网改造前单源台既有口径：取票→装载→出画，
-        // 取票失败换线试尽收口）。
-        if (candidates.All(s => !s.SourceType.Equals(SourceType.Hls, StringComparison.OrdinalIgnoreCase)))
-        {
-            SessionTrace.Emit($"[起播] 候选 {candidates.Count} 路全非水路（票种源），不建池走顺序装载取票闸");
-            await PlayCurrentSourceAsync(ct).ConfigureAwait(false);
-            return;
-        }
         var hooks = _networkHooks;
         var cap = hooks?.SecondNetFetcherFactory is not null
             ? Math.Min(candidates.Count * 2, TripleStandbyPool.MaxCap)
             : _kernel is IDecoderCapacity dc ? dc.DecoderInstanceCap : TripleStandbyPool.MaxCap;
+        // 票种源进池竞速（老板 12-12 终态令「双网跟源走，只要 是源就可以双网，取决于用户开关」）：
+        // 池侧票种源「取票即拉流」已落（StandbyWater 票种源=水路），12-12 止血闸拆除，取票口全口径接线——
+        // net0 走主取票口（单网池也接，票种源不再被闸在池外空转）；net1 有第二口走第二口，
+        // 无第二口 net1 票种源不起路（令 7 防盗链绑 IP 口径不变）。
+        standbyOpts.RouteTicketResolver = (source, networkIndex, token) =>
+        {
+            var task = networkIndex == 0
+                ? _tickets?.ResolveAsync(source, ChannelId, token)
+                : hooks?.SecondNetTicketResolver?.Invoke(source, 1, token);
+            return task ?? Task.FromResult<string?>(null);   // 无取票口=取票失败口径（null 票）
+        };
         if (hooks is not null)
         {
             standbyOpts.SecondNetFetcherFactory = hooks.SecondNetFetcherFactory;
             standbyOpts.SecondNetAllowed = hooks.SecondNetAllowed;
             standbyOpts.SecondNetTicketResolver = hooks.SecondNetTicketResolver;
-            // 令 7「双网各自取票，每路一张票不共用（防盗链绑 IP）」：net0 走主取票口，
-            // net1 走第二取票口（无第二口 net1 票种源不起路，池侧口径）
-            standbyOpts.RouteTicketResolver = (source, networkIndex, token) =>
-            {
-                var task = networkIndex == 0
-                    ? _tickets?.ResolveAsync(source, ChannelId, token)
-                    : hooks.SecondNetTicketResolver?.Invoke(source, 1, token);
-                return task ?? Task.FromResult<string?>(null);   // 无取票口=取票失败口径（null 票）
-            };
         }
         var pool = new TripleStandbyPool(candidates, [], cap, _fetcherFactory, _clock, standbyOpts);
         pool.WinnerReady += OnRaceWinnerReady;

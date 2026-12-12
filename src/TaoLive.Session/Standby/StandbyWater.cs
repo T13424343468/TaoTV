@@ -12,6 +12,8 @@ public delegate Task<byte[]> SegmentFetcher(Uri url, IReadOnlyDictionary<string,
 /// 热备攒水器（三备铁律 3「热备只攒水不解码」）：纯网络活，维持直播窗口缓冲，不占解码器。
 /// - HLS：清单轮询 + 分片下载环形缓冲 + 水位账 + 追直播头 + 死亡判定（连续 3 败）；
 ///   本地水服务（127.0.0.1 缓存反代 + 清单改写），换屏时内核直接装载 ProxyUrl，存水整包喂入（老板令「第一时间灌」）。
+/// - 票种源（老板 12-12 终态令「双网跟源走」）：起跑先经本路取票口取票（令 5/7 各取各票），
+///   取到的 HLS 清单与 HLS 同口径攒水参竞；取不到票判死交补位。
 /// - 非 HLS 直连流：只探活无水（ProxyUrl=null，WaterMs 恒 0）。
 /// - 水位旋钮对齐主路（铁律 7）：就绪线=主路起播水位，不另设独立线（废 vc160 刀③ 7 秒线）。
 /// </summary>
@@ -35,6 +37,7 @@ public sealed class StandbyWater : IAsyncDisposable
     private readonly int _networkIndex;                 // 双网抢水令 6/7：本路网序（0=主网，1=第二网）
     private readonly SharedSegmentLibrary? _library;    // 双网抢水令 3：进水按源分池（ctor 定账，显式注入保持全局池）
     private string _manifestUrl;                        // 双网抢水令 5/7：清单地址（票种源取票后换址；默认源 URL）
+    private Uri? _manifestBase;                         // 清单基准（票种源取票后与源 URL 异主机）：密钥行改写解析基准
     private readonly CancellationTokenSource _cts = new();
     private readonly object _lock = new();
     private readonly Queue<BufferedSegment> _buffer = new();
@@ -130,7 +133,12 @@ public sealed class StandbyWater : IAsyncDisposable
         // 与主画面取水同键）；显式注入 Library 的辅助路（蜂窝/WiFi 辅助）保持全局池口径不变。
         _library = _options.Library ?? SharedSegmentLibrary.ForSource(_source.Url);
         _manifestUrl = _source.Url;
-        IsWaterCarrier = source.SourceType.Equals(SourceType.Hls, StringComparison.OrdinalIgnoreCase);
+        // 票种源进池竞速（老板 12-12 终态令「双网跟源走，只要 是源就可以双网，取决于用户开关」）：
+        // 票种源取票后落的是 HLS 清单，与 HLS 同为水路——取票即拉流攒水、就绪可判，
+        // 不再「留池不参竞」（原口径是 12-12 单源票种台恒建池空转死的根因之一）。
+        IsWaterCarrier = source.SourceType.Equals(SourceType.Hls, StringComparison.OrdinalIgnoreCase)
+            || (!string.IsNullOrWhiteSpace(source.TicketKind)
+                && !source.TicketKind.Equals("direct", StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>启动攒水：HLS 起清单轮询循环与本地水服务；非 HLS 只探活一次（活着即就绪）。</summary>
@@ -139,29 +147,30 @@ public sealed class StandbyWater : IAsyncDisposable
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (!IsWaterCarrier)
         {
-            // 票种源探活不采信（云测 48278880284 实锤）：非 HLS 票种源的「探活」只证明取票 API
-            // 活着（JSON 200 也算探活成功），拿它当就绪=原始 API 地址直喂内核抢走竞速冠军。
-            // 票种源不靠探活上屏：不 MarkReady 不 MarkDead，留池不参竞（直连活源先上，
-            // 票种源走顺序装载取票闸）；直连源探活口径不变。
-            if (string.IsNullOrWhiteSpace(_source.TicketKind)
-                || _source.TicketKind.Equals("direct", StringComparison.OrdinalIgnoreCase))
-            {
-                if (await ProbeAliveAsync(ct).ConfigureAwait(false)) MarkReady();
-                else MarkDead("probe_failed");
-            }
+            // 非 HLS 直连源探活口径不变：活着即就绪（票种源已并入水路，不走探活——
+            // 云测 48278880284 实锤：票种 API 探活只证明 API 活着，拿它当就绪=原始地址直喂内核）。
+            if (await ProbeAliveAsync(ct).ConfigureAwait(false)) MarkReady();
+            else MarkDead("probe_failed");
             return;
         }
         StartProxy();
-        // 双网抢水令 7「双网各自取票，每路一张票不共用（防盗链绑 IP）」：票种源起跑先取本路票
-        // （按本路网序），取不到票按取票失败判死（MarkDead("ticket_failed")），不拿 API 地址硬撞。
-        if (IsTicketSource && _options.RouteTicketResolver is not null)
+        // 票种源起跑先取本路票（双网抢水令 5/7「双网各自取票，每路一张票不共用」）：按本路网序
+        // 经本路取票口取票，取不到票按取票失败判死（MarkDead("ticket_failed")），不拿 API 地址硬撞。
+        if (IsTicketSource)
         {
+            if (_options.RouteTicketResolver is null)
+            {
+                // 无取票口=取票失败口径（令 7）：快速判死交补位，不拿 API 地址当清单空转三败
+                MarkDead("ticket_failed");
+                return;
+            }
             try
             {
                 var resolved = await _options.RouteTicketResolver(_source, _networkIndex, _cts.Token)
                     .ConfigureAwait(false);
                 if (string.IsNullOrEmpty(resolved)) { MarkDead("ticket_failed"); return; }
                 _manifestUrl = resolved;
+                _manifestBase = new Uri(resolved);
             }
             catch (OperationCanceledException) { return; }
             catch { MarkDead("ticket_failed"); return; }
@@ -526,7 +535,7 @@ public sealed class StandbyWater : IAsyncDisposable
         sb.AppendLine("#EXT-X-VERSION:3");
         sb.AppendLine($"#EXT-X-TARGETDURATION:{targetSec}");
         sb.AppendLine($"#EXT-X-MEDIA-SEQUENCE:{sequence}");
-        if (keyLine is not null) sb.AppendLine(RewriteKeyLine(keyLine, new Uri(_source.Url)));
+        if (keyLine is not null) sb.AppendLine(RewriteKeyLine(keyLine, _manifestBase ?? new Uri(_source.Url)));
         foreach (var seg in window)
         {
             sb.AppendLine($"#EXTINF:{seg.DurationMs / 1000.0:0.000},");
@@ -622,6 +631,7 @@ public sealed class StandbyWater : IAsyncDisposable
             if (string.IsNullOrEmpty(resolved)) return false;
             if (string.Equals(resolved, _manifestUrl, StringComparison.Ordinal)) return false;   // 同址：照旧计连击
             _manifestUrl = resolved;
+            _manifestBase = new Uri(resolved);
             return true;
         }
         catch { return false; }
