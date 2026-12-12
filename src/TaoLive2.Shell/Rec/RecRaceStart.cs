@@ -69,10 +69,12 @@ public static class RecRaceStart
     {
         var url = await tickets.ResolveAsync(src, channelId, ct).ConfigureAwait(false);
         if (string.IsNullOrEmpty(url)) { trace($"[竞速] {label} 取票空，出局"); return null; }
-        var media = await HlsRecorder.PinVariantAsync(url, ct, RecTestParams.BitrateBps, trace,
+        // 钉档就绪检查（口径不变：主清单可达且变体可解析才算就绪）；冠军带原始地址——
+        // 录制端按变体阶梯起录（Run#49003662736 实锤：钉档分片 404 时可同源降档，钉档≠唯一档）
+        await HlsRecorder.PinVariantAsync(url, ct, RecTestParams.BitrateBps, trace,
             HlsRecorder.ParseSourceHeaders(src.Headers)).ConfigureAwait(false);
         trace($"[竞速] {label} 就绪，宣布冠军（留片单源锁 {label}）");
-        return new Winner(src, media);
+        return new Winner(src, url);
     }
 
     private static async Task<Winner?> SecondNetRacerAsync(SourceInfo src, string label,
@@ -81,9 +83,9 @@ public static class RecRaceStart
         var resolver = SecondTicketResolver!;
         var url = await resolver(src, 0, ct).ConfigureAwait(false);
         if (string.IsNullOrEmpty(url)) { trace($"[竞速] {label} 第二网取票空，出局"); return null; }
-        var media = await HlsRecorder.PinVariantAsync(url, ct, RecTestParams.BitrateBps, trace,
+        await HlsRecorder.PinVariantAsync(url, ct, RecTestParams.BitrateBps, trace,
             HlsRecorder.ParseSourceHeaders(src.Headers)).ConfigureAwait(false);
         trace($"[竞速] {label} 第二网就绪，宣布冠军（留片单源锁 {label}）");
-        return new Winner(src, media);
+        return new Winner(src, url);
     }
 }

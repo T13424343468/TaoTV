@@ -68,10 +68,10 @@ public sealed class HlsRecorder
         // 先连后录（PRD 4.2）：宁可早连多录——调用方在 st−提前量即进本流程
         // 连流期失败（403/404/超时等）=源级失败交调度器换源（断流不限制次数：全源试尽 10 秒回头再试）——
         // 2026-12-12 真机实锤：连流 403 Forbidden 原口径直接一枪毙任务停录，违背「不管是播放还是录制」令
-        string mediaUrl;
+        List<string> variantLadder;
         try
         {
-            mediaUrl = await PinVariantAsync(playlistUrl, ct, RecTestParams.BitrateBps, _trace, _headers).ConfigureAwait(false);
+            variantLadder = await VariantLadderAsync(playlistUrl, ct, RecTestParams.BitrateBps, _trace, _headers).ConfigureAwait(false);
         }
         catch (OperationCanceledException) { throw; }
         catch (SourceUnavailableException) { throw; }
@@ -118,82 +118,103 @@ public sealed class HlsRecorder
             }
         }
 
-        while (true)
+        // 主循环（单档一轮）：到点停录正常返回；起录阶段分片连败抛 SourceUnavailableException
+        async Task RecordLoopAsync(string mediaUrl)
         {
-            ct.ThrowIfCancellationRequested();
-            var now = DateTimeOffset.Now.ToUnixTimeSeconds();
-            if (now >= endEpoch + RecPrefs.LagSec) break;   // 到点停录（滞后量口径）
+            while (true)
+            {
+                ct.ThrowIfCancellationRequested();
+                var now = DateTimeOffset.Now.ToUnixTimeSeconds();
+                if (now >= endEpoch + RecPrefs.LagSec) return;   // 到点停录（滞后量口径）
 
-            // 录制中空间检测（PRD 4.3：每 30 秒；不足保留已录部分停止任务）
-            if (DateTime.UtcNow - lastSpaceCheck > RecConst.SpaceCheckInterval)
-            {
-                lastSpaceCheck = DateTime.UtcNow;
-                if (_storage.FreeBytes() < 256L * 1024 * 1024)
-                    throw new IOException("空间不足");
-            }
+                // 录制中空间检测（PRD 4.3：每 30 秒；不足保留已录部分停止任务）
+                if (DateTime.UtcNow - lastSpaceCheck > RecConst.SpaceCheckInterval)
+                {
+                    lastSpaceCheck = DateTime.UtcNow;
+                    if (_storage.FreeBytes() < 256L * 1024 * 1024)
+                        throw new IOException("空间不足");
+                }
 
-            List<MediaSeg> playlist;
-            try
-            {
-                var body = await FetchTextAsync(mediaUrl, ct, _headers).ConfigureAwait(false);
-                playlist = ParseMediaPlaylist(body, mediaUrl);
-            }
-            catch (Exception ex)
-            {
-                // 断流不限制次数（老板 2026-12-11 令「不管是播放还是录制」）：清单拉不到一直重试到
-                // 节目结束，不设 60 秒窗上限——主循环自身按 endEpoch 收口，网络恢复即无缝续录
-                _trace($"[录制] 清单拉取失败重试（断流不限制次数）：{ex.Message}");
-                await Task.Delay(TimeSpan.FromSeconds(3), ct).ConfigureAwait(false);
-                continue;
-            }
-
-            foreach (var seg in playlist)
-            {
-                if (nextSeq >= 0 && seg.Seq < nextSeq) continue;   // 旧分片跳过
-                if (segs.Any(s => s.Seq == seg.Seq)) continue;
-                var file = $"{sessionTag}_{seg.Seq:D6}.ts";
+                List<MediaSeg> playlist;
                 try
                 {
-                    using var stream = _storage.CreateWrite(_albumHandle, file);
-                    var bytes = await FetchBytesAsync(seg.Url, stream, ct, _headers).ConfigureAwait(false);
-                    bytesTotal += bytes;
-                    segs.Add(new Seg(seg.Seq, file, seg.DurSec, seg.Pdt, DateTime.Now));
-                    nextSeq = seg.Seq + 1;
-                    segFailStreak = 0;
+                    var body = await FetchTextAsync(mediaUrl, ct, _headers).ConfigureAwait(false);
+                    playlist = ParseMediaPlaylist(body, mediaUrl);
                 }
-                catch (OperationCanceledException) { throw; }
                 catch (Exception ex)
                 {
-                    // 首片失败打一次全量取证（Run#48745273065 实锤：分片全 404 但清单 200，
-                    // 需媒体清单地址与分片地址定位是鉴权、域名还是窗口旋转问题）
-                    if (!_urlDiagDone)
-                    {
-                        _urlDiagDone = true;
-                        _trace($"[录制] 取流诊断：media={mediaUrl}");
-                        _trace($"[录制] 取流诊断：seg[{seg.Seq}]={seg.Url}");
-                    }
-                    // 一帧未录（起录阶段）：快速失败交竞速换下一源，不为死源空耗（口径不变）
-                    if (segs.Count == 0)
-                    {
-                        segFailStreak++;
-                        if (segFailStreak >= 8)
-                            throw new SourceUnavailableException($"分片连续{segFailStreak}片抓取失败，源不可用：{ex.Message}");
-                        _trace($"[录制] 分片 {seg.Seq} 抓取失败跳过（起录阶段）：{ex.Message}");
-                        continue;
-                    }
-                    // 不允许丢（老板 2026-12-11 令）：已录到分片后单片失败不跳过——原地退避重试到拿上为止；
-                    // 分片被直播窗口滑出（404/410）或重试超窗=记缺口继续录（断流不限制次数：不停录，
-                    // 从直播边缘续录新分片，缺口如实留痕）
-                    if (await RetrySegmentAsync(seg, ex, ct).ConfigureAwait(false))
-                        _trace($"[录制] 分片 {seg.Seq} 滑出窗口记缺口（断流不限制次数，从直播边缘续录）：{ex.Message}");
-                    else
-                        segFailStreak = 0;
+                    // 断流不限制次数（老板 2026-12-11 令「不管是播放还是录制」）：清单拉不到一直重试到
+                    // 节目结束，不设 60 秒窗上限——主循环自身按 endEpoch 收口，网络恢复即无缝续录
+                    _trace($"[录制] 清单拉取失败重试（断流不限制次数）：{ex.Message}");
+                    await Task.Delay(TimeSpan.FromSeconds(3), ct).ConfigureAwait(false);
+                    continue;
                 }
-            }
 
-            // 起录节奏：清单 targetduration 量级轮询（秒级直播清单 2–6 秒）
-            var wait = playlist.Count > 0 ? Math.Clamp(playlist.Average(p => p.DurSec), 2, 6) : 4;
-            await Task.Delay(TimeSpan.FromSeconds(wait), ct).ConfigureAwait(false);
+                foreach (var seg in playlist)
+                {
+                    if (nextSeq >= 0 && seg.Seq < nextSeq) continue;   // 旧分片跳过
+                    if (segs.Any(s => s.Seq == seg.Seq)) continue;
+                    var file = $"{sessionTag}_{seg.Seq:D6}.ts";
+                    try
+                    {
+                        using var stream = _storage.CreateWrite(_albumHandle, file);
+                        var bytes = await FetchBytesAsync(seg.Url, stream, ct, _headers).ConfigureAwait(false);
+                        bytesTotal += bytes;
+                        segs.Add(new Seg(seg.Seq, file, seg.DurSec, seg.Pdt, DateTime.Now));
+                        nextSeq = seg.Seq + 1;
+                        segFailStreak = 0;
+                    }
+                    catch (OperationCanceledException) { throw; }
+                    catch (Exception ex)
+                    {
+                        // 首片失败打一次全量取证（Run#48745273065 实锤：分片全 404 但清单 200，
+                        // 需媒体清单地址与分片地址定位是鉴权、域名还是窗口旋转问题）
+                        if (!_urlDiagDone)
+                        {
+                            _urlDiagDone = true;
+                            _trace($"[录制] 取流诊断：media={mediaUrl}");
+                            _trace($"[录制] 取流诊断：seg[{seg.Seq}]={seg.Url}");
+                        }
+                        // 一帧未录（起录阶段）：快速失败交竞速换下一源，不为死源空耗（口径不变）
+                        if (segs.Count == 0)
+                        {
+                            segFailStreak++;
+                            if (segFailStreak >= 8)
+                                throw new SourceUnavailableException($"分片连续{segFailStreak}片抓取失败，源不可用：{ex.Message}");
+                            _trace($"[录制] 分片 {seg.Seq} 抓取失败跳过（起录阶段）：{ex.Message}");
+                            continue;
+                        }
+                        // 不允许丢（老板 2026-12-11 令）：已录到分片后单片失败不跳过——原地退避重试到拿上为止；
+                        // 分片被直播窗口滑出（404/410）或重试超窗=记缺口继续录（断流不限制次数：不停录，
+                        // 从直播边缘续录新分片，缺口如实留痕）
+                        if (await RetrySegmentAsync(seg, ex, ct).ConfigureAwait(false))
+                            _trace($"[录制] 分片 {seg.Seq} 滑出窗口记缺口（断流不限制次数，从直播边缘续录）：{ex.Message}");
+                        else
+                            segFailStreak = 0;
+                    }
+                }
+
+                // 起录节奏：清单 targetduration 量级轮询（秒级直播清单 2–6 秒）
+                var wait = playlist.Count > 0 ? Math.Clamp(playlist.Average(p => p.DurSec), 2, 6) : 4;
+                await Task.Delay(TimeSpan.FromSeconds(wait), ct).ConfigureAwait(false);
+            }
+        }
+
+        // 变体阶梯降档（Run#49003662736 实锤：钉档分片服务端 404 而同源其他档活着）：
+        // 钉档一帧未录判死时降同源下一档重试；已录到分片后的失败不降档（留片单源铁律，保留已录部分原口径）；
+        // 全档试尽仍一帧未录，末档异常原样上抛交调度器换源（口径不变）
+        for (int vi = 0; ; vi++)
+        {
+            try
+            {
+                await RecordLoopAsync(variantLadder[vi]).ConfigureAwait(false);
+                break;
+            }
+            catch (SourceUnavailableException ex) when (segs.Count == 0 && vi < variantLadder.Count - 1)
+            {
+                _urlDiagDone = false;   // 换档重开取证窗，每档各留一次诊断
+                _trace($"[录制] 钉档分片全败（一帧未录），同源降档重试（{vi + 2}/{variantLadder.Count} 档）：{ex.Message}");
+            }
         }
 
         if (segs.Count == 0) throw new IOException("未录到任何分片");
@@ -236,13 +257,23 @@ public sealed class HlsRecorder
     /// <summary>
     /// 主清单 → 钉码率变体：无测试参数钉最高档（PRD 4.2：可达源中钉最高码率）；
     /// 有测试码率（老板令 2026-12-11 云测带宽受限）钉「不超测试码率的最大档」，全超则钉最低档（受限带宽下低档最稳）；
-    /// 单清单原样返回。
+    /// 单清单原样返回。竞速就绪检查用；录制端走 <see cref="VariantLadderAsync"/> 全阶梯。
     /// </summary>
     internal static async Task<string> PinVariantAsync(string url, CancellationToken ct, long? maxBitrate = null, Action<string>? trace = null,
         IReadOnlyDictionary<string, string>? headers = null)
+        => (await VariantLadderAsync(url, ct, maxBitrate, trace, headers).ConfigureAwait(false))[0];
+
+    /// <summary>
+    /// 主清单 → 变体阶梯（Run#49003662736 实锤：测试码率钉中的低档分片在源服务端 404，满档档活着——
+    /// 钉档≠唯一档，钉档分片全败（一帧未录）时按同源下一档降档重试，全档试尽才交竞速换源）。
+    /// 阶梯序：钉档最先，其余按「不超上限降序 → 超上限升序」跟随（受限带宽下低档最稳口径不变）；
+    /// 单清单返回单元素（无档可降，原口径不变）。
+    /// </summary>
+    internal static async Task<List<string>> VariantLadderAsync(string url, CancellationToken ct, long? maxBitrate = null, Action<string>? trace = null,
+        IReadOnlyDictionary<string, string>? headers = null)
     {
         var body = await FetchTextAsync(url, ct, headers).ConfigureAwait(false);
-        if (!body.Contains("#EXT-X-STREAM-INF", StringComparison.Ordinal)) return url;   // 直接是媒体清单
+        if (!body.Contains("#EXT-X-STREAM-INF", StringComparison.Ordinal)) return [url];   // 直接是媒体清单
         var variants = new List<(string Url, long Bandwidth)>();
         var lines = body.Split('\n');
         for (int i = 0; i < lines.Length; i++)
@@ -257,19 +288,20 @@ public sealed class HlsRecorder
                 variants.Add((abs, v));
         }
         if (variants.Count == 0) throw new IOException("主清单无变体");
-        (string Url, long Bandwidth) pick;
+        List<(string Url, long Bandwidth)> ladder;
         if (maxBitrate is long cap)
         {
             var under = variants.Where(v => v.Bandwidth <= cap).OrderByDescending(v => v.Bandwidth).ToList();
-            pick = under.Count > 0 ? under[0] : variants.OrderBy(v => v.Bandwidth).First();
-            trace?.Invoke($"[录制] 测试码率选档：钉 {pick.Bandwidth / 1_000_000.0:F1}Mbps 档（上限 {cap / 1_000_000.0:F1}Mbps）");
+            var over = variants.Where(v => v.Bandwidth > cap).OrderBy(v => v.Bandwidth).ToList();
+            ladder = under.Concat(over).ToList();
+            trace?.Invoke($"[录制] 测试码率选档：钉 {ladder[0].Bandwidth / 1_000_000.0:F1}Mbps 档（上限 {cap / 1_000_000.0:F1}Mbps），共 {ladder.Count} 档可降");
         }
         else
         {
-            pick = variants.OrderByDescending(v => v.Bandwidth).First();
-            trace?.Invoke($"[录制] 钉最高码率变体：{pick.Bandwidth / 1_000_000.0:F1}Mbps");
+            ladder = variants.OrderByDescending(v => v.Bandwidth).ToList();
+            trace?.Invoke($"[录制] 钉最高码率变体：{ladder[0].Bandwidth / 1_000_000.0:F1}Mbps，共 {ladder.Count} 档可降");
         }
-        return pick.Url;
+        return ladder.Select(v => v.Url).ToList();
     }
 
     /// <summary>裁剪：PDT 在账按 PDT 中点落窗；否则按首片落盘墙钟回推起点逐片推算。</summary>
