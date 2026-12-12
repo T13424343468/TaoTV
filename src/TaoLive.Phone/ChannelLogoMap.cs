@@ -34,6 +34,7 @@ public static class ChannelLogoMap
         ["北京卫视"] = "logo_beijing_ws", ["江苏卫视"] = "logo_jiangsu_ws", ["东方卫视"] = "logo_dongfang_ws",
         ["浙江卫视"] = "logo_zhejiang_ws", ["湖南卫视"] = "logo_hunan_ws", ["湖北卫视"] = "logo_hubei_ws",
         ["TVBS-Asia"] = "logo_tvbs_asia", ["France 24 英文台"] = "logo_france24_en", ["KTV韩国国会台"] = "logo_ktv_kr",
+        ["TVB翡翠台"] = "logo_tvb_jade", ["TVBPearl"] = "logo_tvb_pearl", ["TVBPlus"] = "logo_tvb_plus", ["TVB星河"] = "logo_tvb_xinghe", ["龙华电影"] = "logo_longhua_movie", ["龙华经典"] = "logo_longhua_classic", ["龙华偶像"] = "logo_longhua_idol", ["龙华戏剧"] = "logo_longhua_drama", ["龙华洋片"] = "logo_longhua_cartoon", ["五星体育"] = "logo_wuxing_sports", ["广东珠江"] = "logo_gd_zhujiang", ["海峡卫视"] = "logo_haixia_ws",
         ["广东卫视"] = "logo_guangdong_ws", ["广西卫视"] = "logo_guangxi_ws", ["黑龙江卫视"] = "logo_heilongjiang_ws",
         ["海南卫视"] = "logo_hainan_ws", ["重庆卫视"] = "logo_chongqing_ws", ["深圳卫视"] = "logo_shenzhen_ws",
         ["四川卫视"] = "logo_sichuan_ws", ["河南卫视"] = "logo_henan_ws", ["东南卫视"] = "logo_dongnan_ws",

@@ -326,6 +326,174 @@
           "label": "KTV官方"
         }
       ]
+    },
+    {
+      "name": "CCTV16奥林匹克",
+      "category": "央视",
+      "logo": null,
+      "sources": [
+        {
+          "url": "http://cdn5.163189.xyz/163189/cctv16",
+          "type": "hls",
+          "label": "CCSH聚合"
+        }
+      ]
+    },
+    {
+      "name": "CCTV17农业农村",
+      "category": "央视",
+      "logo": null,
+      "sources": [
+        {
+          "url": "http://cdn5.163189.xyz/163189/cctv17",
+          "type": "hls",
+          "label": "CCSH聚合"
+        }
+      ]
+    },
+    {
+      "name": "TVB翡翠台",
+      "category": "海外",
+      "logo": null,
+      "sources": [
+        {
+          "url": "http://cdn5.163189.xyz/163189/fct2",
+          "type": "hls",
+          "label": "CCSH聚合"
+        }
+      ]
+    },
+    {
+      "name": "TVBPearl",
+      "category": "海外",
+      "logo": null,
+      "sources": [
+        {
+          "url": "http://cdn5.163189.xyz/163189/mzt",
+          "type": "hls",
+          "label": "CCSH聚合"
+        }
+      ]
+    },
+    {
+      "name": "TVBPlus",
+      "category": "海外",
+      "logo": null,
+      "sources": [
+        {
+          "url": "http://cdn5.163189.xyz/163189/tvbp",
+          "type": "hls",
+          "label": "CCSH聚合"
+        }
+      ]
+    },
+    {
+      "name": "TVB星河",
+      "category": "海外",
+      "logo": null,
+      "sources": [
+        {
+          "url": "http://cdn5.163189.xyz/163189/tvbxh2",
+          "type": "hls",
+          "label": "CCSH聚合"
+        }
+      ]
+    },
+    {
+      "name": "龙华电影",
+      "category": "海外",
+      "logo": null,
+      "sources": [
+        {
+          "url": "http://cdn5.163189.xyz/163189/lhdy",
+          "type": "hls",
+          "label": "CCSH聚合"
+        }
+      ]
+    },
+    {
+      "name": "龙华经典",
+      "category": "海外",
+      "logo": null,
+      "sources": [
+        {
+          "url": "http://cdn5.163189.xyz/163189/lhjd",
+          "type": "hls",
+          "label": "CCSH聚合"
+        }
+      ]
+    },
+    {
+      "name": "龙华偶像",
+      "category": "海外",
+      "logo": null,
+      "sources": [
+        {
+          "url": "http://cdn5.163189.xyz/163189/lhox",
+          "type": "hls",
+          "label": "CCSH聚合"
+        }
+      ]
+    },
+    {
+      "name": "龙华戏剧",
+      "category": "海外",
+      "logo": null,
+      "sources": [
+        {
+          "url": "http://cdn5.163189.xyz/163189/lhxj",
+          "type": "hls",
+          "label": "CCSH聚合"
+        }
+      ]
+    },
+    {
+      "name": "龙华洋片",
+      "category": "海外",
+      "logo": null,
+      "sources": [
+        {
+          "url": "http://cdn5.163189.xyz/163189/lhyp",
+          "type": "hls",
+          "label": "CCSH聚合"
+        }
+      ]
+    },
+    {
+      "name": "五星体育",
+      "category": "省台",
+      "logo": null,
+      "sources": [
+        {
+          "url": "https://cdn15.163189.xyz/163189/wxty",
+          "type": "hls",
+          "label": "CCSH聚合"
+        }
+      ]
+    },
+    {
+      "name": "广东珠江",
+      "category": "省台",
+      "logo": null,
+      "sources": [
+        {
+          "url": "https://2.fast.hidns.vip/163189/gdzj",
+          "type": "hls",
+          "label": "CCSH聚合"
+        }
+      ]
+    },
+    {
+      "name": "海峡卫视",
+      "category": "省台",
+      "logo": null,
+      "sources": [
+        {
+          "url": "http://cdn5.163189.xyz/163189/hxws2",
+          "type": "hls",
+          "label": "CCSH聚合"
+        }
+      ]
     }
   ]
 }
