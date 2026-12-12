@@ -14,7 +14,7 @@ export DOTNET_gcServer=0
 cd "$REPO"
 OUT=/root/workspace/taolive-deliveries
 mkdir -p "$OUT"
-SHORT=dcf0aa84
+SHORT=3eb814a6
 AAPT="$ANDROID_SDK/build-tools/34.0.0/aapt"
 
 build_tv() { # $1=rid(android-arm|android-arm64) $2=标签 $3=期望ABI(armeabi-v7a|arm64-v8a)
@@ -39,8 +39,11 @@ build_tv() { # $1=rid(android-arm|android-arm64) $2=标签 $3=期望ABI(armeabi-
   [ -z "$EXTRA" ] || { echo "[验收失败] 电视 $LABEL 包内混入多余 ABI: $EXTRA"; exit 1; }
   # 闸② 版本号必须 36
   "$AAPT" dump badging "$APK" | grep -E "^package:" | grep -q "versionCode='36'" || { echo "[验收失败] 电视 $LABEL versionCode 非 36"; exit 1; }
-  cp "$APK" "$OUT/TaoLive-电视-$LABEL-vc36-$SHORT.apk.zip"
-  echo "[出包成功] 电视 $LABEL"; md5sum "$OUT/TaoLive-电视-$LABEL-vc36-$SHORT.apk.zip"
+  # 老板 2026-12-13 令：包内 apk 与 zip 同名，只差后缀
+  local BASE="TaoLive-电视-$LABEL-vc36-$SHORT"
+  cp "$APK" "/tmp/$BASE.apk"
+  (cd /tmp && zip -q -j "$OUT/$BASE.apk.zip" "$BASE.apk" && rm -f "/tmp/$BASE.apk")
+  echo "[出包成功] 电视 $LABEL"; sha256sum "$OUT/$BASE.apk.zip"
 }
 
 build_tv android-arm arm32 armeabi-v7a
