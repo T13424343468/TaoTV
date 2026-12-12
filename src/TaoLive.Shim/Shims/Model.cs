@@ -69,6 +69,10 @@ public class Channel
     public bool Unavailable { get; set; }
     public string EpgKey { get; set; } = "";
 
+    /// <summary>库频道主键（channels.channel_id，整改 2026-12-13 令「业务字段不当主键」）：收藏/健康/换台
+    /// 投递等逻辑键一律挂它；0=静态兜底表频道（库未灌入），此时换台走台名映射兜底。</summary>
+    public long DbId { get; set; }
+
     // ---- 界面兼容面（vc183 口径）----
     public string Id { get => SourceId; set => SourceId = value; }
     public System.Collections.Generic.IReadOnlyList<SourceEndpoint> Sources => SourceEndpoints;

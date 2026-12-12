@@ -18,21 +18,20 @@ public sealed class ChannelHealthBoard
     public const long FreshWindowMs = 300_000L;
 
     private readonly object _lock = new();
-    /// <summary>归一台名 → (健康态， 最近实证时刻 Unix ms)。键口径同种子归一：去空格大写。</summary>
-    private readonly Dictionary<string, (ChannelHealth State, long CheckedAtMs)> _byName = new(StringComparer.Ordinal);
+    /// <summary>库频道主键 → (健康态， 最近实证时刻 Unix ms)。整改（老板 2026-12-13 令「业务字段不当主键」）：
+    /// 键改挂 channel_id 主键——台名是业务数据会改会重，不再当逻辑键。</summary>
+    private readonly Dictionary<long, (ChannelHealth State, long CheckedAtMs)> _byId = new();
 
     /// <summary>账目变化通知（探活批次完成/播放写穿后触发）：端壳节流刷新列表健康点。</summary>
     public event Action? Changed;
 
     private ChannelHealthBoard() { }
 
-    private static string Key(string name) => ChannelKey.Of(name); // 全量审核 2026-12-08：三现归一口径合并提 ChannelKey
-
     /// <summary>从库灌入（启动/探活批次完成调用）：按台聚合源状态——
     /// 任一源 Ok/Slow=Alive；全部 Dead=Dead；无源无账=Unknown；实证时刻取各源 LastCheckAt 最新。</summary>
     public async Task LoadFromDbAsync(IChannelRepository channels, IChannelSourceRepository links, ISourceRepository sources, CancellationToken ct)
     {
-        var snapshot = new Dictionary<string, (ChannelHealth, long)>(StringComparer.Ordinal);
+        var snapshot = new Dictionary<long, (ChannelHealth, long)>();
         int offset = 0;
         while (true)
         {
@@ -59,45 +58,45 @@ public sealed class ChannelHealthBoard
                 }
                 if (anySource)
                     state = anyAlive ? ChannelHealth.Alive : (allDead ? ChannelHealth.Dead : ChannelHealth.Unknown);
-                snapshot[Key(c.Name)] = (state, checkedAt);
+                snapshot[c.ChannelId] = (state, checkedAt);
             }
             offset += page.Count;
             if (page.Count < 500) break;
         }
-        lock (_lock) { _byName.Clear(); foreach (var kv in snapshot) _byName[kv.Key] = kv.Value; }
+        lock (_lock) { _byId.Clear(); foreach (var kv in snapshot) _byId[kv.Key] = kv.Value; }
         Changed?.Invoke();
     }
 
     /// <summary>播放实测写穿（仅内存即时读数）：首帧真出画=Alive 强证据；失败终态=Dead。
-    /// 库账不在此写——探活调度器是库状态唯一写手，避免双链。</summary>
-    public void ReportPlayback(string channelName, bool ok)
+    /// 库账不在此写——探活调度器是库状态唯一写手，避免双链。键=库频道主键（channelId&gt;0 才记账）。</summary>
+    public void ReportPlayback(long channelId, bool ok)
     {
-        if (string.IsNullOrWhiteSpace(channelName)) return;
+        if (channelId <= 0) return;
         lock (_lock)
         {
-            _byName[Key(channelName)] = (ok ? ChannelHealth.Alive : ChannelHealth.Dead,
+            _byId[channelId] = (ok ? ChannelHealth.Alive : ChannelHealth.Dead,
                 DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
         }
         Changed?.Invoke();
     }
 
-    /// <summary>列表健康点读数（端壳适配器逐行调）。</summary>
-    public ChannelHealth MarkOf(string channelName)
+    /// <summary>列表健康点读数（端壳适配器逐行调）：无主键（静态兜底表 DbId=0）按无账 Unknown。</summary>
+    public ChannelHealth MarkOf(long channelId)
     {
         lock (_lock)
-            return _byName.TryGetValue(Key(channelName), out var e) ? e.State : ChannelHealth.Unknown;
+            return channelId > 0 && _byId.TryGetValue(channelId, out var e) ? e.State : ChannelHealth.Unknown;
     }
 
     /// <summary>带实证时刻读数（备源健康提示等）：无账返回 null。</summary>
-    public (ChannelHealth State, long CheckedAtMs)? HealthOf(string channelName)
+    public (ChannelHealth State, long CheckedAtMs)? HealthOf(long channelId)
     {
         lock (_lock)
-            return _byName.TryGetValue(Key(channelName), out var e) ? e : null;
+            return channelId > 0 && _byId.TryGetValue(channelId, out var e) ? e : null;
     }
 
     /// <summary>账是否新鲜（Alive 且账龄&lt;保鲜窗）：热账判据，口径对齐旧预检 AliveRecheckIntervalMs。</summary>
-    public bool IsFreshAlive(string channelName, long nowUnixMs)
-        => HealthOf(channelName) is { State: ChannelHealth.Alive, CheckedAtMs: > 0 } hot
+    public bool IsFreshAlive(long channelId, long nowUnixMs)
+        => HealthOf(channelId) is { State: ChannelHealth.Alive, CheckedAtMs: > 0 } hot
            && nowUnixMs - hot.CheckedAtMs < FreshWindowMs;
 
     private static long ParseUnixMs(string? text)

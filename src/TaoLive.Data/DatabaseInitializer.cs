@@ -97,6 +97,16 @@ public sealed class DatabaseInitializer(Db db, string dbPath, string? seedFilePa
             // 测速样本列（老板 2026-12-02 令「4项马上铺开设计落码真接线」）：旧库补 speed_kbps
             EnsureColumns(c, "source_stats",
                 ("speed_kbps", "speed_kbps REAL"));
+            // 台号列（老板 2026-12-13 令「台号就是台号」）：旧库补 channel_no，内置台按库内
+            // sort_order（=定稿清单台号，预置库同源生成）回填；订阅/手工台 0=无定稿台号。
+            EnsureColumns(c, "channels",
+                ("channel_no", "channel_no INTEGER NOT NULL DEFAULT 0"),
+                ("seed_key", "seed_key TEXT"));
+            using (var cmd = c.CreateCommand())
+            {
+                cmd.CommandText = "UPDATE channels SET channel_no=sort_order WHERE origin='builtin' AND channel_no=0 AND sort_order>0";
+                cmd.ExecuteNonQuery();
+            }
         }, ct);
     }
 

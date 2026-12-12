@@ -27,6 +27,11 @@ public static class BuiltinSeed
         public string Category { get; set; } = "其他";
         public string? Logo { get; set; }
         public int SortOrder { get; set; }
+        /// <summary>定稿台号（老板 2026-12-13 令「台号就是台号」）：独立数据字段，不占列表序位。</summary>
+        public int ChannelNo { get; set; }
+        /// <summary>种子稳定键（整改 2026-12-13 令「逻辑主键与业务字段独立」）：静态表锚 Id
+        /// （c_cctv1 形态）——内置台身份挂它，台名只是业务数据，改名不丢身份。</summary>
+        public string? SeedKey { get; set; }
         public List<SeedSource> Sources { get; set; } = [];
     }
 
@@ -61,13 +66,32 @@ public static class BuiltinSeed
         {
             if (string.IsNullOrWhiteSpace(sc.Name)) continue;
 
-            var existing = await channels.FindByNameAsync(NormalizeName(sc.Name), ct);
+            // 身份对号（整改 2026-12-13 令「逻辑主键与业务字段独立」）：优先按种子稳定键（seed_key）
+            // 找台——台名是业务数据，用户改过名也不丢身份、不重号；旧库无 seed_key 时按归一台名
+            // 过渡对号一次，对上即补种键，此后身份恒挂 seed_key。
+            ChannelEntity? existing = null;
+            if (!string.IsNullOrWhiteSpace(sc.SeedKey))
+                existing = await channels.FindBySeedKeyAsync(sc.SeedKey, ct);
+            bool migratedByName = false;
+            if (existing is null)
+            {
+                existing = await channels.FindByNameAsync(NormalizeName(sc.Name), ct);
+                migratedByName = existing is not null;
+            }
+
             long channelId;
             if (existing is not null)
             {
                 channelId = existing.ChannelId;
                 // 用户处置优先：已停用的内置频道不复活。
                 if (!existing.Enabled) continue;
+                // 补种键（迁移一次性）：旧库台按名对上后落 seed_key，此后身份与台名脱钩。
+                if (migratedByName && !string.IsNullOrWhiteSpace(sc.SeedKey)
+                    && !string.Equals(existing.SeedKey, sc.SeedKey, StringComparison.Ordinal))
+                {
+                    existing.SeedKey = sc.SeedKey;
+                    await channels.UpdateAsync(existing, ct);
+                }
                 // 分类归位（老板 2026-12-08 令「CCTV开头的全部都放央视分类下」）：内置台分类与种子
                 // 不一致时随种子归位，升级装机同轮修正；订阅/手工台不动，停用/拉黑/改名原样保留。
                 if (!string.IsNullOrWhiteSpace(sc.Category)
@@ -75,6 +99,17 @@ public static class BuiltinSeed
                     && !string.Equals(existing.Category, sc.Category, StringComparison.Ordinal))
                 {
                     existing.Category = sc.Category;
+                    await channels.UpdateAsync(existing, ct);
+                }
+                // 台号归位（老板 12-13 令「台号就是台号」）：升级装机保留用户库，旧库 channel_no 停在
+                // 重排前的老号；种子带定稿台号时内置台随种子归位（1..269），订阅/手工台不动。
+                // 台号落独立字段 channel_no，不占 sort_order（列表序另有其主）。
+                if (sc.ChannelNo > 0
+                    && existing.Origin == ChannelOrigin.Builtin
+                    && existing.ChannelNo != sc.ChannelNo)
+                {
+                    existing.ChannelNo = sc.ChannelNo;
+                    existing.SortOrder = sc.ChannelNo; // 内置台列表序随定稿台号同步（预置库同源生成）
                     await channels.UpdateAsync(existing, ct);
                 }
             }
@@ -86,7 +121,9 @@ public static class BuiltinSeed
                     Category = sc.Category,
                     LogoPath = sc.Logo,
                     Origin = ChannelOrigin.Builtin,
-                    SortOrder = sc.SortOrder,
+                    SortOrder = sc.ChannelNo > 0 ? sc.ChannelNo : sc.SortOrder,
+                    ChannelNo = sc.ChannelNo,
+                    SeedKey = string.IsNullOrWhiteSpace(sc.SeedKey) ? null : sc.SeedKey,
                     Enabled = true,
                 }, ct);
             }

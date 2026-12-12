@@ -12,11 +12,16 @@ CREATE TABLE IF NOT EXISTS channels (
     logo_path    TEXT,
     origin       TEXT NOT NULL DEFAULT 'builtin',
     sort_order   INTEGER NOT NULL DEFAULT 0,
+    channel_no   INTEGER NOT NULL DEFAULT 0,
     enabled      INTEGER NOT NULL DEFAULT 1,
     created_at   TEXT NOT NULL,
-    updated_at   TEXT NOT NULL
+    updated_at   TEXT NOT NULL,
+    seed_key     TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_channels_category ON channels(category);
+-- 种子稳定键唯一（整改 2026-12-13 令「逻辑主键与业务字段独立」）：内置台身份挂 seed_key
+-- （静态表锚 c_cctv1 形态），台名只是业务数据——改名不丢身份、灌种不重号。
+CREATE UNIQUE INDEX IF NOT EXISTS idx_channels_seed_key ON channels(seed_key) WHERE seed_key IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_channels_name ON channels(name);
 
 -- 2.2 feeds（订阅源表）
