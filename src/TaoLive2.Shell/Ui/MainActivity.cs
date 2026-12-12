@@ -67,11 +67,11 @@ public class MainActivity : Activity
             GetDir("data", FileCreationMode.Private)!.AbsolutePath);
         // 诊断日志接线：会话追踪 → CrashNet 落盘（录制引擎 Trace 同账）
         CrashNet.Install();
-        SessionTrace.Sink = CrashNet.Record;
+        SessionTrace.Sink = m => CrashNet.Record(m);
         // 取票供给侧接线（对齐常规版 Phone/TV 口径）：Reporter 落账（Run#48751095779 实锤：
         // 源2取流空地址查不了因——[取票] 失败/退避日志没接线，录制冷启动取票失败全盲）；
         // CacheDirPath 落盘（票缓存+设备身份跨启动续用，null=不落盘退化为随机）
-        TaoLive.Catalog.TicketResolver.Reporter = CrashNet.Record;
+        TaoLive.Catalog.TicketResolver.Reporter = m => CrashNet.Record(m);
         TaoLive.Catalog.TicketResolver.CacheDirPath = FilesDir!.AbsolutePath;
         // 录制引擎就绪：账本装配 + 重启恢复扫描 + 前台服务同步（App 启动即接管预约录制）
         _ledger = new RecLedger(FilesDir!.AbsolutePath!);
