@@ -103,6 +103,7 @@ public partial class MainActivity : Activity
     private long? _zeroFrameSinceMs;    // vc160 刀②⑤：开画放行后从未出帧的首帧宽限账起点（有帧/递进/换台/过渡/挂面即清）
     private readonly FrameStopJudge _frameJudge = new(); // vc160 刀④：帧停/卡顿分判器（基线静态账跨壳存活）
     private long? _failoverAtMs; // 换源黑屏埋点账（黑屏镜黄④）：换源起点 → Playing 出画恢复时长落运行台账
+    private string? _lastSwitchLoggedId; // 换台落账去重（同台连续 Playing 只记一笔）
     // —— 画质档位（接线4，老板 2026-12-02 令「按源设置」）：按源记账 + 智能档账本 ——
     private BitrateCapStore? _bitrateCaps;
     private string? _bitrateCapKey;                  // 当前已套上限的源键（换源即重查账，泵内对账）
@@ -1112,6 +1113,13 @@ public partial class MainActivity : Activity
             // 断点台落盘（方案书 v24，黑屏镜黄⑤ 11-15）：每次换台成功即同步写档，恢复读最近成功台
             if (e.Session.CurrentChannel is { } playingChannel)
             {
+                // 换台落账（老板 2026-12-13 深夜令「运行台账一直是空的」）：瘦身令后正常播放零落账，
+                // 台账只剩全 0 读数=看着像没接线。换台成功记一行（同台不重复记），台账有活气。
+                if (playingChannel.Id != _lastSwitchLoggedId)
+                {
+                    _lastSwitchLoggedId = playingChannel.Id;
+                    CrashNet.Record($"[换台] {playingChannel.Name}");
+                }
                 _prefs.Edit()!.PutString("last_channel", playingChannel.Id)!.Apply();
                 // 播放实测回写（真机反馈批#4 修 2026-11-15）：首帧真出画=强证据直接点亮圆点——
                 // 写穿端上健康板（仅内存读数；库账归 L3 探活调度器统一落，不留双写链）

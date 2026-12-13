@@ -77,6 +77,7 @@ public partial class MainActivity : Activity
     private int _silentReviveCount;     // 断流终态静默续命计数（老板令 2026-12-03：出画后有水断流内部代点「立即重试」；Playing/换台清账，封顶对齐「断流重试次数」旋钮）
     private static int SilentReviveCap => MainPlaybackManager.SelfHealMaxAttempts; // 与判据/提示同账：断流重试次数旋钮（默认不限制，哨兵 0=不封顶）
     private long? _failoverAtMs; // 换源黑屏埋点账（黑屏镜黄④）：换源起点 → Playing 出画恢复时长落运行台账
+    private string? _lastSwitchLoggedId; // 换台落账去重（同台连续 Playing 只记一笔）
     // —— 画质档位（接线4，老板 2026-12-02 令「按源设置」）：按源记账 + 智能档账本 ——
     private BitrateCapStore? _bitrateCaps;
     private string? _bitrateCapKey;                  // 当前已套上限的源键（换源即重查账，泵内对账）
@@ -935,6 +936,13 @@ public partial class MainActivity : Activity
             // 断点台落盘（方案书 v24，黑屏镜黄⑤ 11-15）：每次换台成功即同步写档，恢复读最近成功台
             if (e.Session.CurrentChannel is { } playingChannel)
             {
+                // 换台落账（老板 2026-12-13 深夜令「运行台账一直是空的」）：瘦身令后正常播放零落账，
+                // 台账只剩全 0 读数=看着像没接线。换台成功记一行（同台不重复记），台账有活气。
+                if (playingChannel.Id != _lastSwitchLoggedId)
+                {
+                    _lastSwitchLoggedId = playingChannel.Id;
+                    CrashNet.Record($"[换台] {playingChannel.Name}");
+                }
                 _prefs.Edit()!.PutString("last_channel", playingChannel.Id)!.Apply();
                 // 播放实测回写（真机反馈批#4 修 2026-11-15）：首帧真出画=强证据直接点亮圆点——
                 // 此前播放正常的台健康账零回写，圆点只能等预检慢慢滚（真机「看过的台也不绿」实锤）；
@@ -1915,11 +1923,32 @@ public partial class MainActivity : Activity
         });
     }
 
-    /// <summary>跑马灯亮出（2026-12-13 老板令·原型09：改常驻，7 秒自动收起退役）。</summary>
+    /// <summary>跑马灯亮出（2026-12-13 深夜老板令：恢复 7 秒自动收起，常驻退役——老板真机问「为什么不会消失了」）。</summary>
     private void ShowEpgBar()
     {
         _epgBarActive = true;
         UpdateEpgVisibility();
+        ScheduleEpgAutoHide();
+    }
+
+    private long _epgHideSeq;   // 亮出账：每次亮出 +1
+    private long _epgHideArmed; // 已挂表账：到点比对，期间有新亮出即作废
+    private Java.Lang.Runnable? _epgHideTick;
+
+    /// <summary>7 秒自动收起（老板 2026-12-13 深夜令恢复原口径）：期间换台/关抽屉重亮都会重置计时。</summary>
+    private void ScheduleEpgAutoHide()
+    {
+        _epgHideSeq++;
+        _epgHideArmed = _epgHideSeq;
+        if (_epgHideTick is null)
+            _epgHideTick = new Java.Lang.Runnable(() =>
+            {
+                if (_epgHideArmed != _epgHideSeq) return; // 期间有新亮出：本笔作废
+                _epgBarActive = false;
+                UpdateEpgVisibility();
+            });
+        _main.RemoveCallbacks(_epgHideTick);
+        _main.PostDelayed(_epgHideTick, 7_000);
     }
 
     /// <summary>跑马灯显隐单点：内容在班且无遮挡页才亮——抽屉与全屏页（诊断/进阶/退出弹窗）打开收起，
