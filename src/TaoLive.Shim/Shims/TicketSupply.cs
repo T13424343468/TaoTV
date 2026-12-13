@@ -576,7 +576,6 @@ public sealed class WebTicketDesk
 
     private async Task<(string? Ticket, long LifetimeSec)> ResolveYspAsync(string entryUrl)
     {
-        long lifetimeSec = 0;
         long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         string? Get(string k)
         {
@@ -586,10 +585,39 @@ public sealed class WebTicketDesk
         var (cnlid, livepid, defn) = (Get("cnlid"), Get("livepid"), Get("defn"));
         if (cnlid is null || livepid is null) return (null, 0);
 
-        var ticketUrl = CkeyMinter.BuildTicketUrl(cnlid, livepid, defn ?? "hd", now, Guid);
+        // 设备时钟偏差账（Run#49014121953 实锤：云测拨钟到预约档起时刻，设备时钟与真实时间差
+        // 11 小时，cKey 内嵌时间戳被服务端拒 iretcode=32「权限验证失败」→ 源1 取票空 → 录制零落账）。
+        // 已校偏差直接按服务器时间签发；未校时首次被拒后按响应 svrtick（服务器 unix 秒）重签一次并记账。
+        long mintTs = now + Interlocked.Read(ref ServerClockSkewSec);
+        var (url1, life1, code1, tick1) = await MintYspTicketAsync(cnlid, livepid, defn ?? "hd", mintTs).ConfigureAwait(false);
+        if (url1 is not null) return (url1, life1);
+        if (code1 == 32 && tick1 is { } svr && svr > 1_000_000_000)
+        {
+            var skew = svr - now;
+            if (Math.Abs(skew) > 120)
+            {
+                Interlocked.Exchange(ref ServerClockSkewSec, skew);
+                Reporter?.Invoke($"[取票] ysp 设备时钟偏差 {skew}s，按服务器时间重签");
+                var (url2, life2, _, _) = await MintYspTicketAsync(cnlid, livepid, defn ?? "hd", svr).ConfigureAwait(false);
+                if (url2 is not null) return (url2, life2);
+            }
+        }
+        MarkCooldown(entryUrl, DateTime.UtcNow);
+        return (null, 0);
+    }
+
+    /// <summary>设备时钟与 ysp 服务器的秒差账（0=未校；Interlocked 读改，进程级共享）。</summary>
+    private static long ServerClockSkewSec;
+
+    /// <summary>签一张 ysp 票并解析；返回（票址, 寿命, iretcode, svrtick）。网络级失败不进冷却
+    /// （2026-12-09 老板真机实锤：无网络权限时套接字全拒，吞异常只剩「返回空」查不了因）。</summary>
+    private async Task<(string? Url, long LifetimeSec, int? Code, long? SvrTick)> MintYspTicketAsync(
+        string cnlid, string livepid, string defn, long ts)
+    {
         string? body;
         try
         {
+            var ticketUrl = CkeyMinter.BuildTicketUrl(cnlid, livepid, defn, ts, Guid);
             using var req = new HttpRequestMessage(HttpMethod.Get, ticketUrl);
             // UA 标随机（老板 2026-12-08 令）：取票请求现挑一个真实 UA，不落固定指纹
             req.Headers.TryAddWithoutValidation("User-Agent", CdnHostPool.RandomUa());
@@ -598,19 +626,17 @@ public sealed class WebTicketDesk
         }
         catch (Exception ex)
         {
-            // 网络级失败不进冷却，返回 null 走会话自救；但必须落账（2026-12-09 老板真机实锤：
-            // 无网络权限时套接字全拒，吞异常只剩「返回空」查不了因）
+            // 网络级失败不进冷却，返回 null 走会话自救；但必须落账
             Reporter?.Invoke($"[取票] ysp 网络级失败：{ex.Message}");
-            return (null, 0);
+            return (null, 0, null, null);
         }
-        if (body is null)
-        {
-            MarkCooldown(entryUrl, DateTime.UtcNow);
-            return (null, 0);
-        }
+        if (body is null) return (null, 0, null, null);
         var code = Regex.Match(body, "\"iretcode\"\\s*:\\s*(\\d+)");
         var raw = Regex.Match(body, "\"playurl\"\\s*:\\s*\"([^\"]+)\"");
-        if (code.Success && int.Parse(code.Groups[1].Value) == 0 && raw.Success)
+        var tick = Regex.Match(body, "\"svrtick\"\\s*:\\s*(\\d+)");
+        int? codeVal = code.Success ? int.Parse(code.Groups[1].Value) : null;
+        long? tickVal = tick.Success && long.TryParse(tick.Groups[1].Value, out var tv) ? tv : null;
+        if (codeVal == 0 && raw.Success)
         {
             // \u0026 清洗（2026-12-03 探针实锤）：ysp playurl JSON 转义的 & 未解码会让内核当普通
             // 字符拼进 query，鉴权参数断裂 403。与探针同款清洗，\/ 转义同口处理。
@@ -618,14 +644,14 @@ public sealed class WebTicketDesk
             // CDN 域名池轮取（老板 2026-12-08 令「每次请求在CDN域名池内抽取」）：票址主机在池内
             // 即轮取改写，每张票落不同域名；池外主机原样放行
             playurl = CdnHostPool.Rewrite(playurl);
+            long lifetimeSec = 0;
             var renew = Regex.Match(body, "\"vkey_renew_interval\"\\s*:\\s*(\\d+)");
             if (renew.Success && long.TryParse(renew.Groups[1].Value, out var v) && v > 0)
                 lifetimeSec = v; // 服务端给的预期寿命（秒）
             // 日志瘦身令 2026-12-06：取票成功属正常进展，不落账（失败/退避/坏票仍落账）
-            return (playurl, lifetimeSec);
+            return (playurl, lifetimeSec, codeVal, tickVal);
         }
-        MarkCooldown(entryUrl, DateTime.UtcNow);
-        return (null, 0);
+        return (null, 0, codeVal, tickVal);
     }
 
     // ---- 浙江 cztv：入口页抓 m3u8 → CDN auth_key 签名（旧线逐字移植） ----------------
