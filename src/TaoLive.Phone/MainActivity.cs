@@ -27,7 +27,7 @@ namespace TaoLive.Phone;
 /// 电视端主入口（2.0 W5 接线 + vc53 界面整套搬运 2026-11-15 老板真机令）：
 /// 界面视觉与交互照 vc53——全屏视频垫底、半透明水墨抽屉盖画面、亮度自适应、
 /// 真实台标列表（无台标=首字占位）、五分类页签、底部节目单、顶部信息条、起播亮牌、水墨退出弹窗。
-/// 底层保留 2.0 事件/会话架构（PlaybackSessionManager + ExoPlayer 内核 + TextureView 挂面），
+/// 底层保留 2.0 事件/会话架构（PlaybackSessionManager + ExoPlayer 内核 + SurfaceView 挂面），
 /// 即「vc53 的皮，2.0 的骨」。操作逻辑：菜单键呼/收抽屉、上下换台、左右切页签、确认收藏、频道号直达。
 /// </summary>
 // 2.0 接线（2026-12-08 老板令）：本界面层整体作为直播播放页及其子页面，由壳（TaoLive2.Shell）唯一入口跳转挂入；
@@ -55,8 +55,8 @@ public partial class MainActivity : Activity
     private ListTabs.Tab _tab = ListTabs.Tab.All;
     private long _healthLastAtMs;
     private readonly SwitchDebouncer _debouncer = new();
-    private TextureView _videoView = default!; // 视频载体（真机反馈批#6 修）：TextureView 在视图树内可被盖，SurfaceView 独立窗口层被盖即整层不渲染
-    private Surface? _textureSurface; // 自建 Surface（SurfaceTexture 就绪后创建，生命周期归壳层）
+    private SurfaceView _videoView = default!; // 视频载体（12-13 顿感根治令）：SurfaceView 独立硬件层直通显示，出画快节奏稳；半透明面板照常透出视频（高透不丢）
+    private Surface? _textureSurface; // 自建 Surface（Holder 面就绪后创建，生命周期归壳层）
     private LinearLayout _toast = default!;      // 提示胶囊（v28 老板令：灵动岛式，胶囊包住摄像头孔、孔上无字、文字两侧）
     private TextView _toastLeft = default!;       // 胶囊左段文字（主文案）
     private TextView _toastRight = default!;      // 胶囊右段文字（副文案/图标位，默认空）
@@ -1017,7 +1017,7 @@ public partial class MainActivity : Activity
             _gateDotResetAtMs = System.Environment.TickCount64;
         }
         // 出音不出画根治（vc11，归因 2026-12-02）：换台入口异步建会话（400ms 防抖+串行闸），
-        // 壳层 ShowPlayer/OnTextureAvailable 两个挂面点都抢在会话存在之前挂空——新内核装载时
+        // 壳层 ShowPlayer/OnSurfaceReady 两个挂面点都抢在会话存在之前挂空——新内核装载时
         // _surfaceHandle=0，纯音频渲染零帧，遮罩永挂。补挂点收口到状态沿：当前会话每次迁移
         // 都补挂一次（幂等，AttachSurfaceAsync 重复 SetVideoSurface 无害），会话一存在面就到位，
         // 先于装载则装载直接带上，后于装载则对在播播放器补挂即出画。
@@ -1442,15 +1442,15 @@ public partial class MainActivity : Activity
         });
 
         // 1. 全屏视频层（vc53：垫底；抽屉/信息条/节目单全盖其上）
-        // 载体改 TextureView（真机反馈批#6 修 2026-11-15）：SurfaceView 独立窗口层被列表盖住即整层
-        // 不渲染（列表开着换台画面黑的根因，vc53 LiveTextureView 优先同口径）；Surface 经
-        // SurfaceTexture 自建，挂面仍走会话契约 AttachSurface(IntPtr of Surface)。
+        // 载体回 SurfaceView（12-13 顿感根治令，老板拍板「要动，高透必须保留」）：TextureView 绕 GPU
+        // 合成多一拍延迟，SurfaceView 独立硬件层直通显示出画更快节奏更稳；面走窗口后置（默认 z-order），
+        // 半透明面板照常透出视频（高透不丢）；当年「列表盖住黑屏」按层级方案重修——列表开着播放页保持
+        // Visible（ShowList 同口径），面不被摘不重建，挂面仍走会话契约 AttachSurface(IntPtr of Surface)。
         _playerPage = new FrameLayout(this);
-        // 留边底随主题（2026-12-09 老板令「白色主题下播放页出画播放状态，废画面区还是黑色底」）：
-        // 深色保持纯黑与视频黑边融合（2026-11-27 截图令口径不变），浅色改瓷釉浅底不再垫黑；
-        // 常驻读数文字色随主题（TextPrimary），浅底深字可读；亮度条黑区（PositionHud）是另一码事不动
-        _playerPage.SetBackgroundColor(Color.ParseColor(InkTranslucency.PlayerBackdrop));
-        _videoView = new TextureView(this);
+        // 老板令 2026-11-27（截图令）：画面四边留边全黑——原透出水墨深底 #2B333B 发灰，
+        // 观感像「没铺满」；播放页垫纯黑，与视频黑边融为一体（根布局水墨底只管开机露底，不动）
+        _playerPage.SetBackgroundColor(Color.Black);
+        _videoView = new SurfaceView(this);
         _playerPage.AddView(_videoView, new FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
         // 手机版整改令 2026-11-27：画面等比适配——视频区按 16:9 contain 居中（竖屏上下留边、横屏左右留边），
@@ -1459,9 +1459,9 @@ public partial class MainActivity : Activity
         // 走查令 2026-11-27（D4 根治）：转屏瞬间 OnConfigurationChanged 里播放页尺寸还是旧值，算出的竖屏口径被原样带回横屏
         //（v4 走查实锤：横屏视频带 1079×607 = 竖屏 16:9 尺寸）——挂播放页布局变化，尺寸真落地后再重算
         _playerPage.LayoutChange += (_, _) => ApplyVideoAspect();
-        _videoView.SurfaceTextureListener = new TextureHook(this);
+        _videoView.Holder!.AddCallback(new SurfaceHook(this));
 
-        // 内容认证钩子装配（共享水源级认证+换屏终检，老板 12-06 令）：在屏取帧=TextureView 当前画面
+        // 内容认证钩子装配（共享水源级认证+换屏终检，老板 12-06 令）：在屏取帧=SurfaceView 当前画面
         // 归一；源取帧=MediaMetadataRetriever 按源 URL 取帧归一（FrameProbeService 同范式）。
         // 未装配=认证放行（旧口径），装配后认证是闸不是墙，取帧失败照样放行
         ContentCertify.CaptureOnScreen = CaptureScreenFrame;
@@ -2105,7 +2105,7 @@ public partial class MainActivity : Activity
             _manager.Current?.AttachSurface(surface.Handle);
     }
 
-    // —— 视频载体挂面（TextureView，真机反馈批#6 修） ————————————————
+    // —— 视频载体挂面（SurfaceView，12-13 顿感根治令） ——————————————————
 
     // —— 手机版整改批（2026-11-27 真机令）：沉浸式/遮罩/画面等比 ————————————
     // 老板真机四图+口头反馈 19 条问题清单（projects/1967083/mobile-build/build/真机问题清单-手机版v1.md）。
@@ -2258,91 +2258,32 @@ public partial class MainActivity : Activity
         _main.Post(ApplyVideoAspect);
     }
 
-    /// <summary>SurfaceTexture 就绪：自建 Surface 并补挂当前会话（首帧创建/回前台重建同路径）。</summary>
-    private void OnTextureAvailable(SurfaceTexture texture)
+    /// <summary>Holder 面就绪：直接挂 Holder 自有面并补挂当前会话（首帧创建/回前台重建同路径）。</summary>
+    private void OnSurfaceReady(Surface surface)
     {
-        _textureSurface?.Release();
-        _textureSurface = new Surface(texture);
+        _textureSurface = surface; // Holder 自有面：壳层不释放不重建，销毁沿统一走 OnSurfaceGone
         _zeroFrameSinceMs = null; // vc160 刀②⑤：挂面清首帧宽限账（surface 重建宽限，出画重新起算）
         _surfaceAttachConfirmed = false; // 挂面守卫：新面未见出画，重新起算
         _surfaceGuardSinceMs = System.Environment.TickCount64;
-        _attachTriesTexture++; // 挂面守卫取证：纹理沿挂面尝试计数
+        _attachTriesTexture++; // 挂面守卫取证：显面沿挂面尝试计数
         AttachSurfaceIfShown();
     }
 
-    /// <summary>SurfaceTexture 销毁：摘会话面并释放自建 Surface；返回 true 纹理随销毁释放。</summary>
-    private bool OnTextureDestroyed()
+    /// <summary>Holder 面销毁：摘会话面；面归 Holder 所有，不 Release 随其销毁。</summary>
+    private void OnSurfaceGone()
     {
         _manager.Current?.DetachSurface();
-        _textureSurface?.Release();
         _textureSurface = null;
         _surfaceAttachConfirmed = false; // 挂面守卫：面已不在，出画确认账清零
-        return true;
     }
 
-    /// <summary>纹理出画沿（2026-12-09 老板令「出画了才算正播明白吗」）：TextureView 合成器新帧就绪=
-    /// 画面真出画的端上最终事实源。内核帧沿（帧节拍/首帧沿）在引擎在班、直出、预装接棒等路径上任何一环
-    /// 失明，遮罩永挂、圆点滞灰、正播撒谎（真机 22:39 实锤：画面在渲染、水在涨、两沿全哑）——本沿在
-    /// 合成器层兜底，三件事不再被内核沿绑架：①遮罩待撤即撤（真出画撤牌，与 VeilFrameTick 同口径）；
-    /// ②出画闸圆点翻绿（红态走三拍恢复，与帧节拍同口径）；③在播源出画账（正播标记唯一事实源）。
-    /// 回调在主线程（View 回调），账直接读写不落 Post。</summary>
-    private void OnTextureFrameUpdated()
+    private sealed class SurfaceHook(MainActivity owner) : Java.Lang.Object, ISurfaceHolderCallback
     {
-        var now = System.Environment.TickCount64;
-        if (now - _textureMarkAtMs < 100) return; // 节流：合成器每帧都喊，账 10Hz 足够
-        _textureMarkAtMs = now;
-        // ①遮罩撤牌：待撤旗在班=本台等真出画，纹理新帧即真出画（终态遮罩 _veilAwaitingReveal=false 不归此撤）
-        if (_veilAwaitingReveal)
-        {
-            _veilAwaitingReveal = false;
-            var elapsedMs = now - _switchAtMs;
-            if (elapsedMs is > 200 and < 60_000)
-                RevealEtaMs = RevealEtaMs * 0.7 + elapsedMs * 0.3; // 指数均值自校准（与 VeilFrameTick 同口径）
-            HideSwitchVeil();
-        }
-        // ②圆点：真出画=输出面在班实锤。红态走连续三拍恢复（六条拍板令：画面恢复连续出帧自动翻回绿），
-        //   非红态直接翻绿（与首帧沿同一事实源）
-        if (_gateDot == GateDotState.Faulted)
-        {
-            if (++_gateDotRecoverStreak >= 3) { _gateDot = GateDotState.Opened; _gateDotRecoverStreak = 0; }
-        }
-        else
-        {
-            _gateDot = GateDotState.Opened;
-            _gateDotRecoverStreak = 0;
-        }
-        _surfaceAttachConfirmed = true; // 挂面守卫：纹理在更新=输出面在班实锤
-        // ③在播源出画账：会话当前源变了先摘正播（换源未出画期间不撒谎）；新源纹理持续出画满窗才记
-        //   正播——防换源瞬间旧源残帧冒领（无缝接棒旧帧在途窗口）
-        var url = _manager.Current?.CurrentEndpoint?.Url;
-        if (url is null)
-        {
-            _drawnSourceUrl = null;
-            _drawnObserveUrl = null;
-            return;
-        }
-        if (url != _drawnObserveUrl)
-        {
-            _drawnObserveUrl = url;
-            _drawnObserveAtMs = now;
-            _drawnSourceUrl = null; // 换源沿：正播先摘，出画实锤再记（老板令：出画了才算正播）
-        }
-        else if (_drawnSourceUrl is null && now - _drawnObserveAtMs >= 800)
-        {
-            _drawnSourceUrl = url; // 新源持续出画 800ms=真出画实锤
-        }
-    }
+        public void SurfaceCreated(ISurfaceHolder holder) => owner.OnSurfaceReady(holder.Surface!);
 
-    private sealed class TextureHook(MainActivity owner) : Java.Lang.Object, TextureView.ISurfaceTextureListener
-    {
-        public void OnSurfaceTextureAvailable(SurfaceTexture surface, int width, int height)
-            => owner.OnTextureAvailable(surface);
+        public void SurfaceChanged(ISurfaceHolder holder, Format format, int width, int height) { }
 
-        public bool OnSurfaceTextureDestroyed(SurfaceTexture surface) => owner.OnTextureDestroyed();
-
-        public void OnSurfaceTextureSizeChanged(SurfaceTexture surface, int width, int height) { }
-
-        public void OnSurfaceTextureUpdated(SurfaceTexture surface) => owner.OnTextureFrameUpdated();
+        public void SurfaceDestroyed(ISurfaceHolder holder) => owner.OnSurfaceGone();
     }
 
     // —— 画质档位（接线4，老板 2026-12-02 令「按源设置」） ——————————————————
@@ -3342,7 +3283,6 @@ public partial class MainActivity : Activity
                     if (!_listOpen) UpdateEpgClock(); // 控制条节目名行秒级跟刷（2026-11-27 第10条：底部节目单条已拆）
                     PumpStandbyWater(); // vc160 刀③：热备 1 秒拍读数（状态变化才打点）
                     PumpCellularAssist(); // 多源叠加加速：蜂窝辅助按水位档出手/退下（定稿条 3，手机专属）
-                    ProbeGateDot(); // 出画像素探针：三条沿全哑的最后事实源（2026-12-09 老板令「播放页的点没绿」）
                 }
                 PumpWater();
             }, 250);
@@ -3351,56 +3291,7 @@ public partial class MainActivity : Activity
 
     private long _waterPumpBeats; // vc160 刀③：水位泵拍计数（%4=1 秒节流拍）
 
-    // —— 出画像素探针（2026-12-09 老板令「播放页的点没绿」）——————————————————
-    // 首帧沿/纹理沿/帧节拍沿在个别真机上可能全哑而画面在走（22:52 实锤：画面已出、水位25秒、圆点滞灰）。
-    // 探针是端上最终事实源：闸未开（攒流灰）期间每秒取一帧在屏位图降采样签名，连续两拍内容不同=
-    // 帧在流=真出画，圆点翻绿停探；遮罩待撤一并撤牌（与 VeilFrameTick 同口径）。画面冻结不误翻：
-    // 内容不变签名相同，攒流灰保持，交给守卫/失败终态接管。取帧失败放行（探针是兜底不是闸）。
-    private long? _probeLastSig;
-    private int _probeDiffStreak;
 
-    private void ProbeGateDot()
-    {
-        if (_gateDot != GateDotState.Accumulating) { _probeLastSig = null; _probeDiffStreak = 0; return; }
-        long? sig = SampleScreenSignature();
-        if (sig is null) return;
-        bool changed = _probeLastSig is { } prev && prev != sig;
-        _probeDiffStreak = changed ? _probeDiffStreak + 1 : 0;
-        _probeLastSig = sig;
-        if (_probeDiffStreak < 2) return;
-        _gateDot = GateDotState.Opened; // 连续两拍画面在变=帧在流=真出画实锤
-        _probeLastSig = null;
-        _probeDiffStreak = 0;
-        if (!_veilAwaitingReveal) return;
-        _veilAwaitingReveal = false;
-        var elapsedMs = System.Environment.TickCount64 - _switchAtMs;
-        if (elapsedMs is > 200 and < 60_000)
-            RevealEtaMs = RevealEtaMs * 0.7 + elapsedMs * 0.3; // 指数均值自校准（与 VeilFrameTick 同口径）
-        HideSwitchVeil();
-    }
-
-    /// <summary>在屏帧签名（探针用）：取 TextureView 当前帧缩到 16×16 逐像素折 FNV 签名
-    /// （ContentCertify 在屏取帧同款像素访问）。空图/异常返回 null 放行。</summary>
-    private long? SampleScreenSignature()
-    {
-        try
-        {
-            using var bmp = _videoView.Bitmap;
-            if (bmp is null || bmp.Width <= 0 || bmp.Height <= 0) return null;
-            using var small = Android.Graphics.Bitmap.CreateScaledBitmap(bmp, 16, 16, false);
-            if (small is null) return null;
-            var pixels = new int[256];
-            small.GetPixels(pixels, 0, 16, 0, 0, 16, 16);
-            long h = 1469598103934665603L;
-            foreach (var p in pixels)
-            {
-                int gray = (((p >> 16) & 0xFF) * 299 + ((p >> 8) & 0xFF) * 587 + (p & 0xFF) * 114) / 1000;
-                h = (h ^ gray) * 1099511628211L;
-            }
-            return h;
-        }
-        catch { return null; }
-    }
 
     /// <summary>蜂窝辅助泵（多源叠加加速定稿条 3，手机专属）：水位秒泵同一拍喂水位账，
     /// 按「供水不足出手 / WiFi 缓过来退下」滞回口径驱动。无蜂窝能力整条链路旁路（兼容性）。</summary>
@@ -3425,11 +3316,43 @@ public partial class MainActivity : Activity
         catch { return true; }
     }
 
-    /// <summary>在屏取帧（内容认证钩子）：TextureView 当前画面归一 64 宽灰度账；取不到返回 null 放行。</summary>
+    /// <summary>在屏取帧（内容认证钩子）：SurfaceView 无 GetBitmap，走 PixelCopy 异步抠当前帧归一；
+    /// 主线程调用直接放行（不阻塞 UI），取不到/超时返回 null 放行（认证是闸不是墙）。</summary>
     private ContentCertify.GrayFrame? CaptureScreenFrame()
     {
-        using var bmp = _videoView.Bitmap;   // GetBitmap 拷贝帧，用完即弃
-        return NormalizeCertifyFrame(bmp);
+        int w = _videoView.Width, h = _videoView.Height;
+        if (w <= 0 || h <= 0) return null;
+        if (_videoView.Holder?.Surface is not { } sf || !sf.IsValid) return null;
+        if (Looper.MainLooper?.Thread == Looper.MyLooper()?.Thread) return null; // 主线程不阻塞：放行
+        lock (_certifyLock)
+        {
+            // 位图/回发 Handler 复用（性能令）：认证低频但一帧全屏 ARGB 8MB 级，逐帧分配喂 GC 不划算
+            if (_certifyBmp is null || _certifyBmp.Width != w || _certifyBmp.Height != h)
+            {
+                _certifyBmp?.Dispose();
+                _certifyBmp = Bitmap.CreateBitmap(w, h, Bitmap.Config.Argb8888!);
+            }
+            if (_certifyBmp is null) return null;
+            _certifyHandler ??= new Handler(Looper.MainLooper!);
+            var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            PixelCopy.Request(sf, _certifyBmp,
+                new OnCopyFinished(r => tcs.TrySetResult(r)), _certifyHandler);
+            try
+            {
+                if (!tcs.Task.Wait(300)) return null; // 超时放行（认证是闸不是墙）
+                return NormalizeCertifyFrame(tcs.Task.Result ? _certifyBmp : null);
+            }
+            catch { return null; }
+        }
+    }
+
+    private readonly object _certifyLock = new();  // 在屏取帧账锁：认证与换屏终检可能并发进
+    private Bitmap? _certifyBmp;                   // 复用位图（尺寸变化才重建）
+    private Handler? _certifyHandler;              // 复用回发 Handler
+
+    private sealed class OnCopyFinished(Action<bool> cb) : Java.Lang.Object, PixelCopy.IOnPixelCopyFinishedListener
+    {
+        public void OnPixelCopyFinished(int result) => cb(result == (int)PixelCopyResult.Success);
     }
 
     /// <summary>源取帧（内容认证钩子）：MediaMetadataRetriever 按源 URL 取帧归一（FrameProbeService 同范式）。
@@ -3555,7 +3478,7 @@ public partial class MainActivity : Activity
 
     /// <summary>挂面守卫（2026-12-09 反馈批「出音不出画」自愈兜底，3 秒泵节拍内调）：
     /// 会话在播、输出面在手、人在播放页，起播满 10 秒仍未见出画（帧节拍/首帧沿均未确认）→ 补挂输出面。
-    /// 两树渲染路径逐字节一致、静态对比无法定位根因——真机最可疑=挂面沿丢失（ShowPlayer/OnTextureAvailable
+    /// 两树渲染路径逐字节一致、静态对比无法定位根因——真机最可疑=挂面沿丢失（ShowPlayer/OnSurfaceReady
     /// 两个挂面点抢在会话存在之前挂空后无人补）。补挂幂等（AttachSurface 重复调无害），自愈+台账落账双收；
     /// 补挂后重新起算，仍未出画 10 秒后再补，不连发；真零帧断供仍交只出声兜底递进，本守卫不掺和。</summary>
     private void PumpSurfaceGuard()
