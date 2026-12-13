@@ -436,6 +436,7 @@ public partial class MainActivity : Activity
                 if (_manager.Current is not { } c || !ReferenceEquals(c.Kernel, kernel))
                 {
                     _fpsWinStartMs = null; _fpsWinLastTotal = 0; _measuredFps = 0f;
+                    _stableFpsCount = 0; _stableFpsValue = 0f;   // 换台清稳定账：新台帧率重判（防旧台账误切）
                     return;
                 }
                 _lastVideoFrameAtMs = System.Environment.TickCount64; // #75 音画同出兜底：视频帧活着，账随帧走
@@ -452,6 +453,7 @@ public partial class MainActivity : Activity
                         _measuredFps = (float)((totalNow - _fpsWinLastTotal) / ((fpsNowMs - ws) / 1000.0));
                     _fpsWinStartMs = fpsNowMs;
                     _fpsWinLastTotal = totalNow;
+                    TryAlignDisplayMode(_measuredFps);   // 帧率×屏刷新对齐（12-13 微卡定案：25FPS 源 60Hz 屏 2-2-3 拍顿挫）
                 }
                 // 起播流畅台账（真机反馈批#12 统计令 2026-11-15，统计不能少）：首帧出画到平稳的时长落
                 // 运行台账，修复效果（门槛 12 秒+预取让路）真机验收按此行核。平稳判据=首帧满 20 秒且
@@ -626,6 +628,7 @@ public partial class MainActivity : Activity
         // ②帧率滑窗重置：新壳从零起窗，2 秒内读数自然恢复，不留旧窗毛刺。
         _surfaceAttachConfirmed = false;
         _fpsWinStartMs = null; _fpsWinLastTotal = 0; _measuredFps = 0f;
+        _stableFpsCount = 0; _stableFpsValue = 0f;   // 新壳清稳定账：帧率重判（防旧壳台账误切）
 
         // —— per-OnCreate 段：引用本壳回调/账本/偏好的接线，每次壳重建都要重挂（闭包持 this 的全在这） ——
 
@@ -2098,6 +2101,62 @@ public partial class MainActivity : Activity
     private static long? _fpsWinStartMs;      // 实测帧率滑窗起点（老板 12-04 令「不要码率 要帧率FPS」，电视端同步手机；账随内核走，重建不孤儿）
     private static long _fpsWinLastTotal;     // 滑窗起点时的内核全量出帧计数（12-04 实锤：数 10Hz 节流拍把 25 帧源记成 8，改数帧不数拍）
     private static float _measuredFps;        // 最近一窗实测帧率（换内核/会话清账，真实不虚标；账随内核走）
+
+    // —— 帧率×屏刷新对齐（12-13 老板真机反馈「电视版画面微卡」定案：25FPS 源在 60Hz 屏 2-2-3 拍交替顿挫）——
+    // 源帧率稳定且屏支持对应刷新模式时，窗口显示模式切到帧率整数倍刷新率（25/50FPS→50Hz、30/60→60Hz），
+    // 25 帧在 50Hz 每帧整 2 拍=节奏完美匀。TextureView 走 Choreographer 跟屏刷新，窗口级模式切换全屏生效。
+    // 防抖：连续 2 窗同值才动手；切换后 10 秒冷静期；帧率变了才重切；换台/新壳清稳定账重判。
+    private static int _alignedModeId;        // 当前已切显示模式（0=未切，系统默认）
+    private static float _alignedForFps;      // 已切模式对应的源帧率（帧率变了才重切）
+    private static long _lastAlignAtMs;       // 上次切换时刻（冷静期防频繁闪切）
+    private static int _stableFpsCount;       // 帧率稳定计数（连续同值窗数）
+    private static float _stableFpsValue;     // 稳定帧率值（±0.5 视为同值）
+    private void TryAlignDisplayMode(float fps)
+    {
+        try
+        {
+            if (fps <= 0) return;
+            long now = System.Environment.TickCount64;
+            if (System.Math.Abs(fps - _stableFpsValue) < 0.5f) _stableFpsCount++;
+            else { _stableFpsValue = fps; _stableFpsCount = 1; }
+            if (_stableFpsCount < 2) return;                    // 帧率未稳住不动（防换台过渡期误切）
+            if (now - _lastAlignAtMs < 10_000) return;          // 冷静期：切换有黑闪，10 秒内不重复
+            if (_alignedModeId != 0 && System.Math.Abs(fps - _alignedForFps) < 0.5f) return; // 已对齐同帧率
+            var display = WindowManager?.DefaultDisplay;
+            var modes = display?.GetSupportedModes();
+            if (display is null || modes is null || modes.Length == 0) return;
+            float cur = display.RefreshRate;
+            // 目标刷新率：帧率的整数倍（1–4 倍）里找屏实有模式；当前刷新已是整数倍=已匹配不动
+            float best = 0f; double bestDiff = double.MaxValue;
+            for (int mult = 1; mult <= 4; mult++)
+            {
+                float target = fps * mult;
+                if (System.Math.Abs(target - cur) < 0.5f) return;   // 当前刷新已是帧率整数倍：节奏已匀
+                if (target < 23f || target > 200f) continue;
+                foreach (var m in modes)
+                {
+                    float d = System.Math.Abs(m.RefreshRate - target);
+                    if (d < 0.5f && d < bestDiff) { bestDiff = d; best = m.RefreshRate; }
+                }
+            }
+            if (best <= 0f) return;                             // 屏没有帧率整数倍模式：切不了（不硬切）
+            foreach (var m in modes)
+            {
+                if (System.Math.Abs(m.RefreshRate - best) < 0.5f)
+                {
+                    var lp = Window!.Attributes!;
+                    lp.PreferredDisplayModeId = m.ModeId;
+                    Window.Attributes = lp;
+                    _alignedModeId = m.ModeId;
+                    _alignedForFps = fps;
+                    _lastAlignAtMs = now;
+                    CrashNet.Record($"[帧率对齐] {fps:F0}FPS 源切屏刷新 {best:F0}Hz（模式 {m.ModeId}），节奏匀化");
+                    break;
+                }
+            }
+        }
+        catch (Exception ex) { CrashNet.Record($"[帧率对齐] 失败不挡播放：{ex.Message}"); }
+    }
 
     // —— 开画闸三色圆点（老板 2026-12-02 定稿：接，列表页同款样式）——————
     // 灰=闸未开（攒流中）、绿=闸开（首帧已出）、红=异常（内核报错/会话失败，救回变绿）。
