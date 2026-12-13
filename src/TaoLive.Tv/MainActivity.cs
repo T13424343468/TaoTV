@@ -26,7 +26,7 @@ namespace TaoLive.Tv;
 /// 电视端主入口（2.0 W5 接线 + vc53 界面整套搬运 2026-11-15 老板真机令）：
 /// 界面视觉与交互照 vc53——全屏视频垫底、半透明水墨抽屉盖画面、亮度自适应、
 /// 真实台标列表（无台标=首字占位）、五分类页签、底部节目单、顶部信息条、起播亮牌、水墨退出弹窗。
-/// 底层保留 2.0 事件/会话架构（PlaybackSessionManager + ExoPlayer 内核 + TextureView 挂面），
+/// 底层保留 2.0 事件/会话架构（PlaybackSessionManager + ExoPlayer 内核 + SurfaceView 挂面），
 /// 即「vc53 的皮，2.0 的骨」。操作逻辑：菜单键呼/收抽屉、上下换台、左右切页签、确认收藏、频道号直达。
 /// </summary>
 [Activity(Label = "TaoLive", MainLauncher = true, Exported = true,
@@ -52,12 +52,12 @@ public partial class MainActivity : Activity
     private ListTabs.Tab _tab = ListTabs.Tab.All;
     private long _healthLastAtMs;
     private readonly SwitchDebouncer _debouncer = new();
-    private TextureView _videoView = default!; // 视频载体（真机反馈批#6 修）：TextureView 在视图树内可被盖，SurfaceView 独立窗口层被盖即整层不渲染
+    private SurfaceView _videoView = default!; // 视频载体（12-13 顿感根治令）：SurfaceView 独立硬件层直通显示，出画快节奏稳；半透明面板照常透出视频（高透不丢）
     // 读数空值根因修复（2026-12-11 排查令）：内核事件账随内核走（进程级静态账），壳只读——
     // 原实例字段被进程级 once-block 闭包钉死首个壳，Activity 重建后新壳账本恒零=读数恒「—」。
     private static int _videoW; // 视频真实宽高（老板 2026-12-02 令接线）：内核探得即记账，换台清零回落 16:9（账随内核走，重建不孤儿）
     private static int _videoH;
-    private Surface? _textureSurface; // 自建 Surface（SurfaceTexture 就绪后创建，生命周期归壳层）
+    private Surface? _textureSurface; // 自建 Surface（Holder 面就绪后创建，生命周期归壳层）
     private TextView _toast = default!;
     private TextView _emptyState = default!;
     private readonly TaoLive.Session.NetGuard _netGuard = new();
@@ -837,7 +837,7 @@ public partial class MainActivity : Activity
         if (e.Session != _manager.Current) return;
         if (e.State == PlaybackState.Playing) _backupPrefill?.Dispose(); // 灌水版：当前源出画即停灌水（与 Phone 包7 同步）
         // 出音不出画根治（12-11 老板令拍板，手机 vc11 同口径移植）：换台入口异步建会话（400ms 防抖+串行闸），
-        // 壳层 ShowPlayer/OnTextureAvailable 两个挂面点都抢在会话存在之前挂空——新内核装载时
+        // 壳层 ShowPlayer/OnSurfaceReady 两个挂面点都抢在会话存在之前挂空——新内核装载时
         // _surfaceHandle=0，纯音频渲染零帧，遮罩永挂。补挂点收口到状态沿：当前会话每次迁移
         // 都补挂一次（幂等，重复 SetVideoSurface 无害），会话一存在面就到位，
         // 先于装载则装载直接带上，后于装载则对在播播放器补挂即出画。
@@ -1140,17 +1140,18 @@ public partial class MainActivity : Activity
         });
 
         // 1. 全屏视频层（vc53：垫底；抽屉/信息条/节目单全盖其上）
-        // 载体改 TextureView（真机反馈批#6 修 2026-11-15）：SurfaceView 独立窗口层被列表盖住即整层
-        // 不渲染（列表开着换台画面黑的根因，vc53 LiveTextureView 优先同口径）；Surface 经
-        // SurfaceTexture 自建，挂面仍走会话契约 AttachSurface(IntPtr of Surface)。
+        // 载体回 SurfaceView（12-13 顿感根治令，老板拍板「要动，高透必须保留」）：TextureView 绕 GPU
+        // 合成多一拍延迟，SurfaceView 独立硬件层直通显示出画更快节奏更稳；面走窗口后置（默认 z-order），
+        // 半透明面板照常透出视频（高透不丢）；当年「列表盖住黑屏」按层级方案重修——列表开着播放页保持
+        // Visible（ShowList 同口径），面不被摘不重建，挂面仍走会话契约 AttachSurface(IntPtr of Surface)。
         _playerPage = new FrameLayout(this);
-        _videoView = new TextureView(this);
+        _videoView = new SurfaceView(this);
         _playerPage.AddView(_videoView, new FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
-        _videoView.SurfaceTextureListener = new TextureHook(this);
+        _videoView.Holder!.AddCallback(new SurfaceHook(this));
         _videoView.LayoutChange += (_, _) => ApplyVideoAspect(); // 布局变化即重算比例（老板 2026-12-02 令接线）
 
-        // 内容认证钩子装配（共享水源级认证+换屏终检，老板 12-06 令）：在屏取帧=TextureView 当前画面
+        // 内容认证钩子装配（共享水源级认证+换屏终检，老板 12-06 令）：在屏取帧=SurfaceView 当前画面
         // 归一；源取帧=MediaMetadataRetriever 按源 URL 取帧归一（FrameProbeService 同范式）。
         // 未装配=认证放行（旧口径），装配后认证是闸不是墙，取帧失败照样放行
         ContentCertify.CaptureOnScreen = CaptureScreenFrame;
@@ -1952,31 +1953,60 @@ public partial class MainActivity : Activity
             _manager.Current?.AttachSurface(surface.Handle);
     }
 
-    // —— 视频载体挂面（TextureView，真机反馈批#6 修） ————————————————
+    // —— 视频载体挂面（SurfaceView，12-13 顿感根治令） ——————————————————
 
-    /// <summary>SurfaceTexture 就绪：自建 Surface 并补挂当前会话（首帧创建/回前台重建同路径）。</summary>
-    private void OnTextureAvailable(SurfaceTexture texture)
+    /// <summary>Holder 面就绪：直接挂 Holder 自有面并补挂当前会话（首帧创建/回前台重建同路径）。</summary>
+    private void OnSurfaceReady(Surface surface)
     {
-        _textureSurface?.Release();
-        _textureSurface = new Surface(texture);
-        _attachTriesTexture++; // 挂面守卫取证：纹理沿挂面尝试计数
+        _textureSurface = surface; // Holder 自有面：壳层不释放不重建，销毁沿统一走 OnSurfaceGone
+        _attachTriesTexture++; // 挂面守卫取证：显面沿挂面尝试计数
         AttachSurfaceIfShown();
     }
 
-    /// <summary>SurfaceTexture 销毁：摘会话面并释放自建 Surface；返回 true 纹理随销毁释放。</summary>
-    private bool OnTextureDestroyed()
+    /// <summary>Holder 面销毁：摘会话面；面归 Holder 所有，不 Release 随其销毁。</summary>
+    private void OnSurfaceGone()
     {
         _manager.Current?.DetachSurface();
-        _textureSurface?.Release();
         _textureSurface = null;
-        return true;
     }
 
-    /// <summary>在屏取帧（内容认证钩子）：TextureView 当前画面归一 64 宽灰度账；取不到返回 null 放行。</summary>
+    /// <summary>在屏取帧（内容认证钩子）：SurfaceView 无 GetBitmap，走 PixelCopy 异步抠当前帧归一；
+    /// 主线程调用直接放行（不阻塞 UI），取不到/超时返回 null 放行（认证是闸不是墙）。</summary>
     private ContentCertify.GrayFrame? CaptureScreenFrame()
     {
-        using var bmp = _videoView.Bitmap;   // GetBitmap 拷贝帧，用完即弃
-        return NormalizeCertifyFrame(bmp);
+        int w = _videoView.Width, h = _videoView.Height;
+        if (w <= 0 || h <= 0) return null;
+        if (_videoView.Holder?.Surface is not { } sf || !sf.IsValid) return null;
+        if (Looper.MainLooper?.Thread == Looper.MyLooper()?.Thread) return null; // 主线程不阻塞：放行
+        lock (_certifyLock)
+        {
+            // 位图/回发 Handler 复用（性能令）：认证低频但一帧全屏 ARGB 8MB 级，逐帧分配喂 GC 不划算
+            if (_certifyBmp is null || _certifyBmp.Width != w || _certifyBmp.Height != h)
+            {
+                _certifyBmp?.Dispose();
+                _certifyBmp = Bitmap.CreateBitmap(w, h, Bitmap.Config.Argb8888!);
+            }
+            if (_certifyBmp is null) return null;
+            _certifyHandler ??= new Handler(Looper.MainLooper!);
+            var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            PixelCopy.Request(sf, _certifyBmp,
+                new OnCopyFinished(r => tcs.TrySetResult(r)), _certifyHandler);
+            try
+            {
+                if (!tcs.Task.Wait(300)) return null; // 超时放行（认证是闸不是墙）
+                return NormalizeCertifyFrame(tcs.Task.Result ? _certifyBmp : null);
+            }
+            catch { return null; }
+        }
+    }
+
+    private readonly object _certifyLock = new();  // 在屏取帧账锁：认证与换屏终检可能并发进
+    private Bitmap? _certifyBmp;                   // 复用位图（尺寸变化才重建）
+    private Handler? _certifyHandler;              // 复用回发 Handler
+
+    private sealed class OnCopyFinished(Action<bool> cb) : Java.Lang.Object, PixelCopy.IOnPixelCopyFinishedListener
+    {
+        public void OnPixelCopyFinished(int result) => cb(result == (int)PixelCopyResult.Success);
     }
 
     /// <summary>源取帧（内容认证钩子）：MediaMetadataRetriever 按源 URL 取帧归一（FrameProbeService 同范式）。</summary>
@@ -2020,16 +2050,13 @@ public partial class MainActivity : Activity
         catch { return null; }
     }
 
-    private sealed class TextureHook(MainActivity owner) : Java.Lang.Object, TextureView.ISurfaceTextureListener
+    private sealed class SurfaceHook(MainActivity owner) : Java.Lang.Object, ISurfaceHolderCallback
     {
-        public void OnSurfaceTextureAvailable(SurfaceTexture surface, int width, int height)
-            => owner.OnTextureAvailable(surface);
+        public void SurfaceCreated(ISurfaceHolder holder) => owner.OnSurfaceReady(holder.Surface!);
 
-        public bool OnSurfaceTextureDestroyed(SurfaceTexture surface) => owner.OnTextureDestroyed();
+        public void SurfaceChanged(ISurfaceHolder holder, Format format, int width, int height) { }
 
-        public void OnSurfaceTextureSizeChanged(SurfaceTexture surface, int width, int height) { }
-
-        public void OnSurfaceTextureUpdated(SurfaceTexture surface) { }
+        public void SurfaceDestroyed(ISurfaceHolder holder) => owner.OnSurfaceGone();
     }
 
     // —— 看门狗泵（会话层 Tick：缓冲超时/卡流自救） ——————————————————
@@ -2043,7 +2070,7 @@ public partial class MainActivity : Activity
     ///   备源耗尽即全线路不可达终态（空态文案接管），全程递进不原地打转。</summary>
     /// <summary>挂面守卫（12-11 老板令拍板，手机 2026-12-09 反馈批同口径，3 秒泵节拍内调）：
     /// 会话在播、输出面在手、人在播放页，起播满 10 秒仍未见出画（帧节拍/首帧沿均未确认）→ 补挂输出面。
-    /// 根因=挂面沿丢失（ShowPlayer/OnTextureAvailable 抢在会话存在之前挂空后无人补，12-10 查实）。
+    /// 根因=挂面沿丢失（ShowPlayer/OnSurfaceReady 抢在会话存在之前挂空后无人补，12-10 查实）。
     /// 补挂幂等（AttachSurface 重复调无害），自愈+台账落账双收；补挂后重新起算，仍未出画 10 秒后再补，不连发；
     /// 真零帧断供仍交只出声兜底递进，本守卫不掺和。</summary>
     private void PumpSurfaceGuard()
@@ -2105,7 +2132,7 @@ public partial class MainActivity : Activity
 
     // —— 帧率×屏刷新对齐（12-13 老板真机反馈「电视版画面微卡」定案：25FPS 源在 60Hz 屏 2-2-3 拍交替顿挫）——
     // 源帧率稳定且屏支持对应刷新模式时，窗口显示模式切到帧率整数倍刷新率（25/50FPS→50Hz、30/60→60Hz），
-    // 25 帧在 50Hz 每帧整 2 拍=节奏完美匀。TextureView 走 Choreographer 跟屏刷新，窗口级模式切换全屏生效。
+    // 25 帧在 50Hz 每帧整 2 拍=节奏完美匀。SurfaceView 硬件层直通跟屏刷新，窗口级模式切换全屏生效。
     // 防抖：连续 2 窗同值才动手；切换后 10 秒冷静期；帧率变了才重切；换台/新壳清稳定账重判。
     private static int _alignedModeId;        // 当前已切显示模式（0=未切，系统默认）
     private static float _alignedForFps;      // 已切模式对应的源帧率（帧率变了才重切）
