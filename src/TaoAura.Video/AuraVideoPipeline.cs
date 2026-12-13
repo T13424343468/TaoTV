@@ -87,6 +87,22 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
     private readonly ManualResetEvent _initDone = new(false);
     private readonly object _disposeLock = new();
 
+    // ③出画节拍器（2026-12-13 老板令「出画跟屏刷新锁死、每帧固定占拍严格循环」，兼容做法不挑屏不插帧）：
+    // Choreographer 独立线程每 vsync 置 _vsyncTick 并记拍点；渲染循环 WaitAny(帧沿, vsync 拍)，
+    // 出画判据改 PTS 槽位——同槽重复帧不出画（屏保持），新槽才真出画；PTS 不可用/无 vsync 退回原帧沿直出。
+    private readonly AutoResetEvent _vsyncTick = new(false);
+    private readonly WaitHandle[] _metaWaits;              // WaitAny 复用数组（免每帧分配）
+    private long _lastVsyncNs;                             // 最近 vsync 拍点（Choreographer frameTimeNanos）
+    private bool _vsyncSeen;                               // 收到过 vsync 才启用槽位判据
+    private long _metaAnchorPts;                           // PTS 锚点（ns）
+    private long _metaLastPts;                             // 上一出画帧 PTS（帧时长平滑用）
+    private double _metaLastDrawnSlot = -1;                // 已出画最大槽位
+    private double _metaFrameNs = 1e9 / 60.0;              // 帧时长（PTS 差 0.9/0.1 平滑）
+    private Android.OS.HandlerThread? _vsyncThread;
+    private Android.OS.Handler? _vsyncHandler;
+    private Android.Views.Choreographer? _choreographer;
+    private MetaFrameCallback? _vsyncCallback;
+
     private Surface? _pendingTarget;   // 输出面变更（渲染线程应用）
     private bool _pendingDirty;        // 换面请求旗（vc166 刀①）：区分「无请求」与「显式摘面(null)」——
                                        // 原判据把「无请求」当「摘面」，第二轮起每轮 RecreateOutSurface(null)
@@ -280,6 +296,8 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
 
         _thread = new Thread(RenderLoop) { Name = "AuraVideoPipeline", IsBackground = true };
         _thread.Start();
+        _metaWaits = new WaitHandle[] { _frameEvent, _vsyncTick };
+        StartMetronome(); // ③出画节拍器：vsync 拍源（起不来自动退回帧沿直出）
         // 档位即时生效订阅（2026-12-08 老板令）：切档广播只置旗（UI 线程不碰 GL），渲染线程下一帧消费
         AuraVideoEngine.PresetChanged += OnPresetChanged;
         // 真机 P0 修（2026-12-08 04:2x 老板令「闪退+控制栏呼不起」）：挂点工厂在主线程被调（ExoPlayer 换面路径），
@@ -327,6 +345,56 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
             owner.FrameArrived?.Invoke(); // 帧到达沿（2026-12-09 病根修复）：内核帧记账改吃本沿，引擎路径不再失明
             try { owner._frameEvent.Set(); }
             catch (ObjectDisposedException) { } // 释放竞态兜底：回调在途时句柄恰好被释放，帧账已无主，静默退场
+        }
+    }
+
+    // ③出画节拍器：Choreographer 须在 Looper 线程取，独立 HandlerThread 供拍，
+    // DoFrame 内重排自己=每 vsync 一拍；拍点落账 + _vsyncTick 唤醒渲染循环。
+    private sealed class MetaFrameCallback(AuraVideoPipeline owner) : Java.Lang.Object, Android.Views.Choreographer.IFrameCallback
+    {
+        public void DoFrame(long frameTimeNanos)
+        {
+            var c = owner._choreographer;
+            if (c is null || owner._disposed) return;
+            Volatile.Write(ref owner._lastVsyncNs, frameTimeNanos);
+            owner._vsyncSeen = true;
+            try { owner._vsyncTick.Set(); }
+            catch (ObjectDisposedException) { } // 释放竞态兜底（同 FrameListener 口径）
+            c.PostFrameCallback(this); // 重排下一拍（严格跟屏刷新循环）
+        }
+    }
+
+    private void StartMetronome()
+    {
+        try
+        {
+            _vsyncThread = new Android.OS.HandlerThread("AuraVsyncTick");
+            _vsyncThread.Start();
+            _vsyncHandler = new Android.OS.Handler(_vsyncThread.Looper!);
+            _vsyncHandler.Post(() =>
+            {
+                try
+                {
+                    var choreographer = Android.Views.Choreographer.Instance;
+                    if (choreographer is null)
+                    {
+                        AuraLog.Sink?.Invoke("[Aura] 节拍器：Choreographer 不可得，退回帧沿直出");
+                        return;
+                    }
+                    _choreographer = choreographer;
+                    _vsyncCallback = new MetaFrameCallback(this);
+                    choreographer.PostFrameCallback(_vsyncCallback);
+                    AuraLog.Sink?.Invoke("[Aura] 出画节拍器上线（vsync 拍源就绪）");
+                }
+                catch (Exception ex)
+                {
+                    AuraLog.Sink?.Invoke($"[Aura] 节拍器起不来，退回帧沿直出：{ex.Message}");
+                }
+            });
+        }
+        catch (Exception ex)
+        {
+            AuraLog.Sink?.Invoke($"[Aura] 节拍器线程起不来，退回帧沿直出：{ex.Message}");
         }
     }
 
@@ -383,9 +451,10 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
             while (!_disposed)
             {
                 // ⑮/㉑：MEMC 在班时按显示帧拍等（超时=无新帧，渲插值帧顶拍），否则 100ms 兜底
+                // ③节拍器：等待源加 vsync 拍——帧沿或 vsync 谁先到醒谁，出画跟屏刷新锁死
                 bool memcEngaged = MemcEngaged();
                 int waitMs = memcEngaged ? AuraAdaptivePolicy.WaitBudgetMs(AuraVideoEngine.DisplayRefresh) : 100;
-                _frameEvent.WaitOne(waitMs);
+                WaitHandle.WaitAny(_metaWaits, waitMs);
                 if (_disposed) break;
                 Volatile.Write(ref _lastHeartbeatMs, Environment.TickCount64); // 心跳：每轮必刷（R1）
 
@@ -435,8 +504,35 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
 
                 // 真帧账（2026-12-08 老板令）：只认解码回调旗（换面/退场唤醒不算），本拍真出画才通知水印锚点——
                 // 黑屏起播期（首帧未真出来）水印零出现，杜绝挂点重建反复重演时间线的闪烁。
+                // ③节拍器：清旗延后到真出画（held 帧/pacing 拦截帧保持 pending，补画仍算真帧，保首帧账与水印锚）
                 bool newFrame = _realFramePending;
-                _realFramePending = false;
+
+                // ③出画节拍器 PTS 槽位判据：同槽重复帧不出画（屏保持），新槽才真出画；
+                // PTS 不可用（0）或无 vsync（_vsyncSeen=false）=退回原帧沿直出（兼容保底）。
+                long ptsNs = _texture.Timestamp;
+                bool metronomeActive = _vsyncSeen && Volatile.Read(ref _lastVsyncNs) != 0 && ptsNs > 0;
+                if (metronomeActive && newFrame)
+                {
+                    if (_metaLastPts == 0 || ptsNs < _metaAnchorPts)
+                    {
+                        // 首帧/PTS 回退（换源、seek）：重锚，本帧直接出画
+                        _metaAnchorPts = ptsNs;
+                        _metaLastPts = ptsNs;
+                        _metaLastDrawnSlot = -1;
+                    }
+                    double slot = (ptsNs - _metaAnchorPts) / _metaFrameNs;
+                    if (slot > _metaLastDrawnSlot)
+                    {
+                        if (ptsNs > _metaLastPts)
+                            _metaFrameNs = _metaFrameNs * 0.9 + (ptsNs - _metaLastPts) * 0.1; // 帧时长平滑（0.9/0.1）
+                        _metaLastPts = ptsNs;
+                        _metaLastDrawnSlot = slot;
+                    }
+                    else
+                    {
+                        newFrame = false; // 同槽重复帧：屏保持，不出画（pending 保持，新槽到点补画仍算真帧）
+                    }
+                }
 
                 _frameCount++;
                 if (_presetDirty)
@@ -538,6 +634,7 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
                 {
                     RenderOutput(fxFrame, blendFrame, newFrame, blendTex);
                     _lastDrawMs = Environment.TickCount64; // ⑮：实际出画才记账
+                    if (newFrame) _realFramePending = false; // ③节拍器：真出画才清真帧账（held/pacing 拦截帧保持，补画仍算真帧）
                 }
 
                 // 真机 P0 五修：出画之后再懒建 MEMC 程序（编译持驱动锁，绝不挡出画）
@@ -1322,7 +1419,9 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
         // vc39/40 停插帧后 100% 直出=常黑）。直出整体改走两段管（OES→统计直通中间 2D→Output2D 全链上屏），
         // 两段均在本机实证出画（vc40 B 渲染=统计直通、vc38 插值帧=2D 全链）。
         // 老板 2026-12-08 18:0x 令「留啊」：两段管定版保留，OES 直出不还原，本判据即定版路径。
-        if (!fxPath) { DrawFrameTwoStage(fxTex, texelW, texelH, denoiseOff); return; } // vc41 直出改道，18:0x 令定版保留
+        // 2026-12-13 老板令「两道各一也落了试试」：直出回单道 OES 全链（vc41 黑屏路径真机复验，不行即整体回退）；
+        // 两段管只留给 Output(OES) 编译失败的运行时降级（_oesTwoStage），不再是默认路径。
+        if (!fxPath && _oesTwoStage) { DrawFrameTwoStage(fxTex, texelW, texelH, denoiseOff); return; }
         if (fxPath && _fxProgram == 0) { DrawFrameDirect(fxPath, fxTex); return; } // Output2D 不在班：2D 路径 Tier0（v23）
         if (!fxPath && _program == 0) { DrawFrameDirect(fxPath, fxTex); return; }  // 护栏：OES 程序不在班走 Tier0
         if (fxPath)
@@ -2150,7 +2249,11 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
                 // P3 收口（2026-12-08 全量审核）：渲染线程已退场才释放事件句柄；
                 // 未退场时渲染线程仍在 WaitOne，提前释放=句柄失效异常，交 finalizer 兜底
                 _frameEvent.Dispose();
+                _vsyncTick.Dispose();
             }
+            // ③节拍器退场：摘回调停拍，HandlerThread 退出（回调内 _disposed 守卫已挡在途拍）
+            try { if (_choreographer is not null && _vsyncCallback is not null) _choreographer.RemoveFrameCallback(_vsyncCallback); } catch { }
+            try { _vsyncThread?.QuitSafely(); } catch { }
         }
     }
 
