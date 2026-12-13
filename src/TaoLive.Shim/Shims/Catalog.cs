@@ -339,8 +339,12 @@ public class TicketResolver
 
     public Task<string?> ResolveAsync(SourceEndpoint endpoint, string channelKey, string channelName)
         => _desk.ResolveAsync(endpoint, channelKey, channelName);
+    /// <summary>竞速路独立取票（三备6路铁律）：各取各的票，不读不写共享票账。</summary>
+    public Task<string?> ResolveIndependentAsync(SourceEndpoint endpoint, string channelKey, string channelName)
+        => _desk.ResolveAsync(endpoint, channelKey, channelName, independent: true);
     public void Invalidate(string channelKey, string endpointUrl) => _desk.Invalidate(channelKey, endpointUrl);
     public Task<string?> ReissueAsync(string failingUrl) => _desk.ReissueAsync(failingUrl);
+    public void RegisterProxyAlias(string proxyUrl, string ticketUrl) => _desk.RegisterProxyAlias(proxyUrl, ticketUrl);
     public void FlushCacheNow() => _desk.FlushCacheNow();
 }
 

@@ -259,12 +259,13 @@ public sealed class PlaybackSession : IPlaybackSession
             : _kernel is IDecoderCapacity dc ? dc.DecoderInstanceCap : TripleStandbyPool.MaxCap;
         // 票种源进池竞速（老板 12-12 终态令「双网跟源走，只要 是源就可以双网，取决于用户开关」）：
         // 池侧票种源「取票即拉流」已落（StandbyWater 票种源=水路），12-12 止血闸拆除，取票口全口径接线——
-        // net0 走主取票口（单网池也接，票种源不再被闸在池外空转）；net1 有第二口走第二口，
-        // 无第二口 net1 票种源不起路（令 7 防盗链绑 IP 口径不变）。
+        // net0 走独立取票口（三备6路铁律 2026-12-13 老板令「没一路从头到尾都是单独的」：各取各的票，
+        // 不共用主画面票账——一张票被几路并发用被央视频风控拒，主画面 502+竞速路 403 全灭，真机实锤）；
+        // net1 有第二口走第二口，无第二口 net1 票种源不起路（令 7 防盗链绑 IP 口径不变）。
         standbyOpts.RouteTicketResolver = (source, networkIndex, token) =>
         {
             var task = networkIndex == 0
-                ? _tickets?.ResolveAsync(source, ChannelId, token)
+                ? _tickets?.ResolveIndependentAsync(source, ChannelId, token)
                 : hooks?.SecondNetTicketResolver?.Invoke(source, 1, token);
             return task ?? Task.FromResult<string?>(null);   // 无取票口=取票失败口径（null 票）
         };
@@ -743,7 +744,13 @@ public sealed class PlaybackSession : IPlaybackSession
         {
             if (_sharedProxy is not null && _sharedProxySourceId == source.SourceId
                 && _sharedProxy.ProxyUrl is { } existing)
+            {
+                // 代理别名登记（12-13 真机实锤 502 撞墙根因）：主装载改指本地代理后内核报错地址是
+                // 代理地址，坏票轮换按票址反查必落空。装载沿登记「代理地址→票址端点」别名；
+                // 同源重装换新票重复登记按最新票址覆盖（幂等），代理地址不变别名持续有效。
+                _tickets?.RegisterProxyAlias(existing, url);
                 return existing;   // 同源重装：复用已起代理
+            }
             await DisposeSharedProxyAsync().ConfigureAwait(false);
             // 双网抢水令 3/8：代理池键用源 URL（ForSource）而非票后 URL——与备路进水同池同键，
             // 同源抢水路拉到的段主画面直接命中（切回白得，令 8）
@@ -752,6 +759,9 @@ public sealed class PlaybackSession : IPlaybackSession
             await proxy.StartAsync(ct).ConfigureAwait(false);
             _sharedProxy = proxy;
             _sharedProxySourceId = source.SourceId;
+            // 代理别名登记（12-13 真机实锤 502 撞墙根因）：同上——内核报错地址是代理地址，
+            // 坏票轮换靠别名账反查端点换新票。
+            if (proxy.ProxyUrl is { } proxyUrl) _tickets?.RegisterProxyAlias(proxyUrl, url);
             // 日志瘦身令 2026-12-06：代理起属正常进展，不落账（起失败/弃装失败仍落账）
             return proxy.ProxyUrl!;
         }
@@ -1523,14 +1533,28 @@ public sealed class PlaybackSession : IPlaybackSession
                 OnKernelError(this, new KernelErrorEventArgs { Code = ErrorCode.Internal, Message = "坏票轮换失败" });
                 return;
             }
-            _lastLoadedUrl = newUrl;
+            // 共享水代理沿（12-13 真机实锤 502 撞墙根因）：主装载改指本地代理后，内核报错地址是
+            // 代理地址，换出的新票址必须回灌代理（UpdateManifestUrl 清清单短缓存），内核重启后
+            // 仍装载代理地址重拉清单——_lastLoadedUrl 保持代理地址不动，下轮轮换反查仍走别名账。
+            var reloadProxy = _sharedProxy;
+            var proxyAddr = reloadProxy?.ProxyUrl;
+            var proxyReload = proxyAddr is not null && _lastLoadedUrl == proxyAddr;
+            if (!proxyReload) _lastLoadedUrl = newUrl;   // 代理沿保持代理地址（反查锚点不变）
             _preloadedRoute = null;             // 新装载即弃预热账（内核 Load 已释放预装载实例）
             _preDecodeActive = false;   // 按需解码账随清（预热路已弃）
             _chasing = false;
             await _kernel.StopAsync(CancellationToken.None).ConfigureAwait(false);
             _onScreenSource = null;   // 整改红3：全停重装沿清真实上屏账（等新首帧再标）
             Interlocked.Exchange(ref _bufferedStockMs, 0);   // 水位读数账随清（2026-12-09 老板令核水位账）：旧源读数不挂账到新源——界面读数/对准回退量不吃旧源假读数，等新源首个真实读数再记
-            await _kernel.LoadAsync(newUrl, _lastHeaders, CancellationToken.None).ConfigureAwait(false);
+            if (proxyReload)
+            {
+                reloadProxy!.UpdateManifestUrl(newUrl);
+                await _kernel.LoadAsync(proxyAddr!, _lastHeaders, CancellationToken.None).ConfigureAwait(false);
+            }
+            else
+            {
+                await _kernel.LoadAsync(newUrl, _lastHeaders, CancellationToken.None).ConfigureAwait(false);
+            }
             await _kernel.PlayAsync(CancellationToken.None).ConfigureAwait(false);
             Interlocked.Exchange(ref _loadStartedAtMs, _clock.GetTimestampMs());   // 状态循环装载起算账（换票重装也是装载期）
         }

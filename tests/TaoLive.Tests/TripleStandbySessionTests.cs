@@ -82,7 +82,8 @@ public class TripleStandbySessionTests
     private static SourceInfo SrcTicket(long id, string host) =>
         new(id, $"http://{host}/tv/api", SourceType.Other, null, SourceStatus.Ok, 50, 0, "ysp_ckey");
 
-    /// <summary>假取票口（会话级注入）：按源可编程返回票址；net1 走钩子第二取票口不经此。</summary>
+    /// <summary>假取票口（会话级注入）：按源可编程返回票址；net1 走钩子第二取票口不经此。
+    /// 独立取票口径同共享（测试桩无票账可共享）；代理别名登记空实现。</summary>
     private sealed class FakeTicketGate : ITicketGate
     {
         public Func<SourceInfo, string?>? Resolver { get; set; }
@@ -91,6 +92,7 @@ public class TripleStandbySessionTests
             => Task.FromResult(Resolver?.Invoke(source));
         public Task<string?> ReissueAsync(string failingUrl, CancellationToken ct)
             => Task.FromResult<string?>(null);
+        public void RegisterProxyAlias(string proxyUrl, string ticketUrl) { }
     }
 
     private static L3StandbyWaterOptions FastOptions(TimeSpan? raceTimeout = null) => new()

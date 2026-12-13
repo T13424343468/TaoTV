@@ -33,7 +33,7 @@ public sealed class SharedWaterProxy : IAsyncDisposable
     /// 跨源命中段起点与上一喂水段终点差超此值=接缝不齐，判缺号回源，绝不硬凑。</summary>
     public const double SeamToleranceSec = 0.1;
 
-    private readonly string _manifestUrl;                       // 主清单地址（票后真实流地址）
+    private string _manifestUrl;                                // 主清单地址（票后真实流地址；坏票轮换换新票后由会话层更新）
     private readonly IReadOnlyDictionary<string, string>? _headers;   // 装载请求头（UA/Referer 纪律同内核）
     private readonly SharedSegmentLibrary _library;
     private readonly SegmentFetcher _fetcher;
@@ -68,6 +68,16 @@ public sealed class SharedWaterProxy : IAsyncDisposable
             if (_variantIndex < _variantUrls.Count - 1) _variantIndex++;
         }
         Volatile.Write(ref _manifestCacheBody, null);
+    }
+
+    /// <summary>坏票轮换换新票（12-13 真机实锤 502 撞墙根因）：主装载改指本地代理后，内核报错
+    /// 地址是代理地址，会话层换出的新票址必须回灌代理——代理继续拉旧票址＝换票换不出好票。
+    /// 更新主清单地址并清清单短缓存（旧票改写结果不得跨票沿用），下一拍清单请求按新票址回源。</summary>
+    public void UpdateManifestUrl(string manifestUrl)
+    {
+        _manifestUrl = manifestUrl;
+        Volatile.Write(ref _manifestCacheBody, null);
+        Volatile.Write(ref _manifestCacheAtMs, 0);
     }
 
     public SharedWaterProxy(string manifestUrl, IReadOnlyDictionary<string, string>? headers,

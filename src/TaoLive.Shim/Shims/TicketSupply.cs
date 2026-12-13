@@ -385,6 +385,10 @@ public sealed class WebTicketDesk
     private readonly object _gate = new();
     private readonly Dictionary<string, Ticket> _cache = new();
     private readonly Dictionary<string, (string PlayUrl, string ChannelKey, string ChannelName, SourceEndpoint Endpoint)> _byPlayUrl = new();
+    // 共享水代理别名账（12-13 真机实锤 502 撞墙根因）：主装载改指本地代理后，内核报错地址是
+    // 代理地址（127.0.0.1），坏票轮换按票址反查必落空＝坏票永远换不出去。装载沿登记
+    // 「代理地址→端点」别名，轮换主反查落空后按别名兜底换新票；别名不随旧票作废（端点不变）。
+    private readonly Dictionary<string, (string ChannelKey, string ChannelName, SourceEndpoint Endpoint)> _proxyAlias = new();
     private readonly Dictionary<string, (DateTime Until, int Streak)> _cooldown = new();
     private readonly Dictionary<string, (string Json, long FetchedAt)> _tables = new();
     private readonly Dictionary<string, Task<string?>> _tableFlights = new();
@@ -453,13 +457,19 @@ public sealed class WebTicketDesk
     }
 
     public async Task<string?> ResolveAsync(SourceEndpoint endpoint, string channelKey, string channelName)
+        => await ResolveAsync(endpoint, channelKey, channelName, independent: false).ConfigureAwait(false);
+
+    /// <summary>取票（independent=竞速路独立口径，三备6路铁律 2026-12-13 老板令）：独立口径不读
+    /// 共享票缓存、取到不回写共享账——一张票只喂一路，坏票该路自己重取，死一路不牵连别路。
+    /// 冷却账仍共享（端点级退避保护，防全局故障期各路打爆取票 API，非票共享）。</summary>
+    public async Task<string?> ResolveAsync(SourceEndpoint endpoint, string channelKey, string channelName, bool independent)
     {
         if (endpoint.Ticket == SourceTicketKind.Direct)
             return endpoint.Url; // 直连端点原样放行（取票方式落在源上，不靠主机名猜）
 
         var key = $"{channelKey}|{endpoint.Url}";
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        if (TryGet(key, now, out var cached)) return cached;
+        if (!independent && TryGet(key, now, out var cached)) return cached;
 
         // 闸四修复（P2）：坏 URL 不再直接抛——TryCreate 失败按「未知主机」记账走失败路径，交自救
         var host = Uri.TryCreate(endpoint.Url, UriKind.Absolute, out var parsedUri) ? parsedUri.Host : "(bad-url)";
@@ -507,8 +517,21 @@ public sealed class WebTicketDesk
             Reporter?.Invoke($"[取票] {host} 失败（返回空）");
             return null;
         }
+        if (independent) return url;   // 独立口径不回写共享账：这张票只喂竞速路自己，坏了自己重取
         PutCache(key, url, channelKey, channelName, endpoint, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), lifetimeSec);
         return url;
+    }
+
+    /// <summary>共享水代理别名登记（12-13 真机实锤 502 撞墙根因）：装载沿把「代理地址→票址端点」
+    /// 记入别名账，坏票轮换按代理地址反查兜底。同源重装复用代理换新票时重复登记按最新票址覆盖
+    /// （字典赋值天然幂等），代理地址不变别名持续有效。</summary>
+    public void RegisterProxyAlias(string proxyUrl, string ticketUrl)
+    {
+        lock (_gate)
+        {
+            if (_byPlayUrl.TryGetValue(ticketUrl, out var hit))
+                _proxyAlias[proxyUrl] = (hit.ChannelKey, hit.ChannelName, hit.Endpoint);
+        }
     }
 
     /// <summary>坏票轮换：按 playurl 反查端点，作废旧票并重取（清单 403 换新票口径）。
@@ -537,14 +560,26 @@ public sealed class WebTicketDesk
                         break;
                     }
                 }
+                // 共享水代理别名兜底（12-13 真机实锤）：主装载改指本地代理后内核报错地址是代理地址，
+                // 上面两路按票址反查必落空——按别名账换端点重取。别名不删（端点不变，下轮还靠它），
+                // 只作废旧票缓存让重取拿新票。
+                if (found is null && _proxyAlias.TryGetValue(failingUrl, out var alias))
+                {
+                    found = (failingUrl, alias.ChannelKey, alias.ChannelName, alias.Endpoint);
+                    _cache.Remove($"{alias.ChannelKey}|{alias.Endpoint.Url}");
+                    SaveCacheToDiskLocked();
+                }
             }
             if (found is null) return null;
             channelKey = found.Value.ChannelKey;
             channelName = found.Value.ChannelName;
             endpoint = found.Value.Endpoint;
-            _cache.Remove($"{channelKey}|{endpoint.Url}");
-            _byPlayUrl.Remove(failingUrl);
-            SaveCacheToDiskLocked();
+            if (!_proxyAlias.ContainsKey(failingUrl))   // 别名沿不重复作废（上面已清）
+            {
+                _cache.Remove($"{channelKey}|{endpoint.Url}");
+                _byPlayUrl.Remove(failingUrl);
+                SaveCacheToDiskLocked();
+            }
         }
         Reporter?.Invoke("[取票] 坏票轮换：旧票作废重取");
         // 闸四修复（P1-7）：换票查表用台名——原口径把 channelKey（数字台 ID）当台名传，
