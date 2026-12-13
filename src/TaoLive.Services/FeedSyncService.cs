@@ -166,6 +166,10 @@ public sealed class FeedSyncService : IFeedSyncService
 
     private async Task MergeAsync(FeedEntity feed, FeedParseResult parsed, CancellationToken ct)
     {
+        // 单主机批次配额（12-13 老板拍板）：订阅清单批量入库逐条过闸，超配额主机快速失败，
+        // 防止单一主机批次（如 dsdqpub）整批灌入拖垮库存；内置种子人工整编不受限。
+        var quota = new TaoLive.Data.SourceIntakePolicy.HostBatchQuotaGate();
+
         // 频道条目合并（只增不删）
         foreach (var entry in parsed.Channels)
         {
@@ -200,6 +204,10 @@ public sealed class FeedSyncService : IFeedSyncService
             // 黑名单入库过滤（vc17 按老板铁令落码）：实测坐实的死源/广告源主机族，
             // 订阅清单条目一律不入库不挂链（与启动清退同口径，双保险）。
             if (BuiltinSeed.BlockedSourceHosts.Any(h => entry.Url.Contains(h, StringComparison.Ordinal)))
+                continue;
+
+            // URL 合法性 + 单主机批次配额过闸（12-13 老板拍板）：脏 URL 与超配额主机不入库不挂链
+            if (!quota.TryAdmit(entry.Url))
                 continue;
 
             var source = await _sources.FindByUrlAsync(entry.Url, ct);
