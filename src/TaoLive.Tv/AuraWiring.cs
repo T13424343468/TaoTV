@@ -86,9 +86,9 @@ public static class AuraWiring
             if (context is Android.App.Activity activity)
                 AuraVideoEngine.Current.Initialize(activity);
             WireSinkFactory();
-            // 音画同出闸门接线（老板 2026-12-05 15:0x 令，电视端同步手机）
-            ExoPlayerKernel.AudioGateQuery = () => AuraVideoEngine.FirstFrameOnScreen;
-            TaoLive.Session.SessionTrace.Sink?.Invoke("[Aura] 引擎装配完成（精简版：纯杜比/HDR 映射，零 AI 零 NPU）");
+            // 音画同出闸门接线（老板 2026-12-05 15:0x 令，电视端同步手机；源质=全关 2026-12-13 令随档位判）
+            SyncAudioGate();
+            TaoLive.Session.SessionTrace.Sink?.Invoke(TaoLive.Session.SessionTrace.DetailTag + "[Aura] 引擎装配完成（精简版：纯杜比/HDR 映射，零 AI 零 NPU）"); // 2026-12-12 日志瘦身令：一次性装配确认，详级
         }
         catch (System.Exception ex)
         {
@@ -149,10 +149,23 @@ public static class AuraWiring
     /// </summary>
     private static void WireSinkFactory()
     {
-        ExoPlayerKernel.VideoSinkFactory = Enabled
+        // 源质档=全关引擎（老板 2026-12-13 令）：工厂置空=不建挂点，帧走历史直出原路，零 GL 加工。
+        // 判据读引擎现值（Attach 启动灌 + SetQualityPreset 切换沿同步），与总开关同一条路。
+        bool engineActive = Enabled && AuraVideoEngine.QualityPreset != AuraQualityPreset.Source;
+        ExoPlayerKernel.VideoSinkFactory = engineActive
             ? target => AuraVideoEngine.Current.CreateVideoSink(target) is { } sink
                 ? new AuraSinkAdapter(sink)
                 : null
+            : null;
+    }
+
+    /// <summary>音画同出闸门查询同步（引擎在班=挂首帧账；关=摘除，否则音频白扣）。
+    /// 引擎在班判据与 WireSinkFactory 同口径：总开关开 且 档位非源质。</summary>
+    private static void SyncAudioGate()
+    {
+        bool engineActive = Enabled && AuraVideoEngine.QualityPreset != AuraQualityPreset.Source;
+        ExoPlayerKernel.AudioGateQuery = engineActive
+            ? (Func<bool>?)(() => AuraVideoEngine.FirstFrameOnScreen)
             : null;
     }
 
@@ -166,9 +179,7 @@ public static class AuraWiring
             Enabled = value && AuraVideoEngine.Certified;
             AuraVideoEngine.Current.HdrEnabled = Enabled;
             // 音画同出闸门查询随引擎开关同步（引擎关=无首帧账，查询必须摘除，否则音频白扣）
-            ExoPlayerKernel.AudioGateQuery = Enabled
-                ? (Func<bool>?)(() => AuraVideoEngine.FirstFrameOnScreen)
-                : null;
+            SyncAudioGate();
             WireSinkFactory();
         }
         catch (System.Exception ex)
@@ -183,7 +194,17 @@ public static class AuraWiring
         try
         {
             prefs.Edit()?.PutString(PresetPrefKey, preset.ToString())?.Apply();
+            bool wasActive = Enabled && AuraVideoEngine.QualityPreset != AuraQualityPreset.Source;
             AuraVideoEngine.SetQualityPreset(preset);
+            // 源质档=全关引擎（老板 2026-12-13 令）：工厂与音画闸门随档位同步；在班内核按切换方向摘/挂——
+            // 切到源质=立即摘挂点回直出（当前画面生效）；切离源质=直出态按新工厂重挂引擎。
+            WireSinkFactory();
+            SyncAudioGate();
+            bool nowActive = Enabled && preset != AuraQualityPreset.Source;
+            if (nowActive && !wasActive)
+                ExoPlayerKernel.ForEachLiveKernel(k => k.ReattachVideoSink());
+            else if (!nowActive && wasActive)
+                ExoPlayerKernel.ForEachLiveKernel(k => k.DetachVideoSink());
         }
         catch (System.Exception ex)
         {

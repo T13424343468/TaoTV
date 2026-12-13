@@ -74,6 +74,27 @@ public sealed class ExoPlayerKernel : KernelBase, IPlayerKernel, IPlayerKernelEx
     {
         _context = context;
         _frameTickForwarder = new FrameTickForwarder(this);
+        lock (LiveKernelsLock) { LiveKernels.Add(this); } // 活内核登记（源质=全关 2026-12-13 令）：壳层切档沿静态遍历用
+    }
+
+    // —— 活内核登记（源质档=全关引擎 2026-12-13 老板令）：内核实例由 KernelAdapter 持有，壳层无引用——
+    // 档位切换沿需对在班内核摘/挂引擎，登记表提供静态遍历口。预载内核同登记；摘挂对无挂点内核是
+    // 空操作（DetachVideoSink/ReattachVideoSink 自带判空），无害。
+    private static readonly System.Collections.Generic.List<ExoPlayerKernel> LiveKernels = new();
+    private static readonly object LiveKernelsLock = new();
+
+    /// <summary>遍历在班内核（倒序，防遍历中释放）：单实例异常不挡其余。</summary>
+    public static void ForEachLiveKernel(Action<ExoPlayerKernel> action)
+    {
+        if (action is null) return;
+        lock (LiveKernelsLock)
+        {
+            for (int i = LiveKernels.Count - 1; i >= 0; i--)
+            {
+                try { action(LiveKernels[i]); }
+                catch { /* 单实例异常不挡其余 */ }
+            }
+        }
     }
 
     /// <summary>音轨诊断打点（老板 2026-12-03 23:3x 令「部分源出画不出音找软件自身问题」）：
@@ -1061,6 +1082,7 @@ public sealed class ExoPlayerKernel : KernelBase, IPlayerKernel, IPlayerKernelEx
     /// <summary>终局释放（闸四修复 P1-3 配套）：适配器/壳层退场调用，播放器实例主线程释放。</summary>
     public void Dispose()
     {
+        lock (LiveKernelsLock) { LiveKernels.Remove(this); } // 登记退场：释放后不再参与摘挂遍历
         _main.Post(() =>
         {
             try { ReleasePlayer(); SetState(KernelState.Idle); } catch { }
@@ -1424,6 +1446,20 @@ public sealed class ExoPlayerKernel : KernelBase, IPlayerKernel, IPlayerKernelEx
                 catch { /* 挂面失败走错误沿自救 */ }
             }
             EnsureEngineRetry(); // 兜底直出起周期重试（AI 缓过来自动回归，不靠换台）
+        });
+    }
+
+    /// <summary>重挂请求（源质档=全关引擎 2026-12-13 老板令）：档位切离源质沿，直出态内核按新工厂重挂引擎。
+    /// 已在班=空操作；无面/无播放器=等下次挂面沿；工厂不在（引擎总关）=直出是本意不重挂。重复调无害。</summary>
+    public void ReattachVideoSink()
+    {
+        _main.Post(() =>
+        {
+            if (_engineSink is not null) return;                 // 在班：无需重挂
+            if (_player is null || _surfaceHandle == IntPtr.Zero) return; // 等下次挂面沿
+            if (VideoSinkFactory is null) return;                // 引擎总关：直出是本意
+            global::Android.Util.Log.Info("TaoLive", "[引擎挂点] 档位切离源质，重挂引擎");
+            _ = AttachSurfaceAsync(_surfaceHandle);
         });
     }
 
