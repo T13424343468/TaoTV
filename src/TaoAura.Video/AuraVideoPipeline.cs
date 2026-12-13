@@ -55,14 +55,14 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
     // 全局参数另走 16x16 读回小图（1KB/次），读回开销与采样图分辨率解耦）
     private readonly int _statsSize;
     private const int StatsReadSize = 16;  // 全局参数读回小图（1KB/次，与采样图分辨率解耦）
-    // 统计频率按档位自适应（短板补齐批六刀；vc30 热修降频解渲染线程卡堵）
+    // 统计频率按档位自适应（短板补齐批六刀；vc30 热修降频解渲染线程卡堵；
+    // 2026-12-13 顿感根治再降频：读回强制 GPU 同步，每 5 帧一次=渲染线程周期性被卡一下，
+    // 降到 30/60/30 帧一次（0.5~1 秒一次），画质参数慢半秒无感，顿感先断）
     private int StatsEveryN => _tier switch
     {
-        // vc30 热修（老板令「引擎自己的问题」）：每帧统计+读回卡渲染线程——glReadPixels 强制同步，
-        // 解码器出帧被堵=黑屏/撕裂根因（vc30 真机实锤）。降频到 10/20/30 帧一次，统计图旧值顶格用。
-        AuraTier.HdrFull => 10,
-        AuraTier.HdrGlobal => 20,
-        _ => 5,
+        AuraTier.HdrFull => 30,
+        AuraTier.HdrGlobal => 60,
+        _ => 30,
     };
 
     // 加工站工作尺寸（老板 2026-12-04 令「源是多少就以多少输入」）：跟源走，宿主经引擎灌入视频真实宽高，
@@ -92,6 +92,7 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
     // （帧沿只置账不唤醒渲染，出画时刻锁死到屏刷新沿），出画判据改 PTS 槽位——同槽重复帧不出画（屏保持），
     // 新槽才真出画；PTS 不可用/无 vsync 退回原帧沿直出。
     private readonly AutoResetEvent _vsyncTick = new(false);
+    private long _vsyncGen;                                // 拍新鲜度账：每真拍推进一号（滞留拍不推进，防出画相位被拽离刷新沿）
     private long _lastVsyncNs;                             // 最近 vsync 拍点（Choreographer frameTimeNanos）
     private bool _vsyncSeen;                               // 收到过 vsync 才启用槽位判据
     private long _metaAnchorPts;                           // PTS 锚点（ns）
@@ -317,7 +318,7 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
     {
         if (_disposed) return;
         lock (_faceLock) { _pendingTarget = target; _pendingDirty = true; }
-        try { _frameEvent.Set(); _vsyncTick.Set(); } // 唤醒渲染线程应用换面（vsync 在班时等拍，须同时给拍防滞留）
+        try { Interlocked.Increment(ref _vsyncGen); _frameEvent.Set(); _vsyncTick.Set(); } // 唤醒渲染线程应用换面（gen 同步推进：换面唤醒算新拍，防被新鲜度判滞留白等一拍）
         catch (ObjectDisposedException) { }
     }
 
@@ -352,6 +353,7 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
             var c = owner._choreographer;
             if (c is null || owner._disposed) return;
             Volatile.Write(ref owner._lastVsyncNs, frameTimeNanos);
+            Interlocked.Increment(ref owner._vsyncGen); // 真拍推进新鲜度账（处理期间到达的滞留拍不推进，循环据此甄别）
             owner._vsyncSeen = true;
             try { owner._vsyncTick.Set(); }
             catch (ObjectDisposedException) { } // 释放竞态兜底（同 FrameListener 口径）
@@ -450,7 +452,23 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
                 // 出画严格锁到屏刷新沿，帧到达抖动被拍量化吸收；无 vsync 设备退回帧沿唤醒
                 bool memcEngaged = MemcEngaged();
                 int waitMs = memcEngaged ? AuraAdaptivePolicy.WaitBudgetMs(AuraVideoEngine.DisplayRefresh) : 100;
-                if (_vsyncSeen) _vsyncTick.WaitOne(waitMs); else _frameEvent.WaitOne(waitMs);
+                // 顿感根治（2026-12-13 老板令「改」）：等待预算盖过一整个刷新周期+余量（原 0.8×周期比下一拍
+                // 早到 3.7ms，单拍处理轻于 3.7ms 就超时自由出画，出画相位漂移扫过屏取帧点=周期性毫秒级顿感）；
+                // 拍加新鲜度账（gen）——处理期间到达的滞留拍只置信号不推进 gen，被滞留拍立即唤醒时判拍未推进
+                // 继续等下一拍，出画相位不再被拽离刷新沿；拍源失灵靠超时兜底出画不冻死。
+                if (_vsyncSeen)
+                {
+                    long gen0 = Volatile.Read(ref _vsyncGen);
+                    long t0 = Environment.TickCount64;
+                    while (!_disposed)
+                    {
+                        _vsyncTick.WaitOne(waitMs);
+                        if (_disposed) break;
+                        if (Volatile.Read(ref _vsyncGen) != gen0) break; // 新拍到手：出画
+                        if (Environment.TickCount64 - t0 >= waitMs) break; // 超时兜底：拍源失灵按超时出画
+                    }
+                }
+                else _frameEvent.WaitOne(waitMs);
                 if (_disposed) break;
                 Volatile.Write(ref _lastHeartbeatMs, Environment.TickCount64); // 心跳：每轮必刷（R1）
 

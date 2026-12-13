@@ -22,11 +22,15 @@ public static class AuraAdaptivePolicy
         return nowMs - lastDrawMs >= GateRatio * 1000.0 / refreshHz;
     }
 
-    /// <summary>渲染循环等待预算（⑮/㉑）：MEMC 在班时按显示帧拍等（超时即渲插值帧），否则 100ms 兜底。</summary>
+    /// <summary>
+    /// 渲染循环等待预算（⑮/㉑）：顿感根治改口径（2026-12-13 老板令「改」）——必须盖过一整个刷新周期+余量，
+    /// 有拍必等得到拍（原 0.8×周期比下一拍早到，处理轻就超时自由出画=出画相位漂移=毫秒级顿感）；
+    /// 拍源失灵靠超时兜底出画不冻死。刷新率无效 100ms 兜底。
+    /// </summary>
     public static int WaitBudgetMs(float refreshHz)
     {
         if (refreshHz <= 0f) return 100;
-        return Math.Clamp((int)(GateRatio * 1000f / refreshHz), 1, 100);
+        return Math.Clamp((int)(1000f / refreshHz) + 10, 1, 100);
     }
 
     // —— ⑳ 纯 GPU 超分介入判据（老板令「超分走纯 GPU 非 AI 路线」）——

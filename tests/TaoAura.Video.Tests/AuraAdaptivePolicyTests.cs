@@ -36,9 +36,13 @@ public class AuraAdaptivePolicyTests
     }
 
     [Fact]
-    public void WaitBudgetMs_60HzIs13()
+    public void WaitBudgetMs_60HzCoversFullInterval()
     {
-        Assert.Equal(13, AuraAdaptivePolicy.WaitBudgetMs(60f)); // 0.8×1000/60=13.33 → 13
+        // 顿感根治口径（2026-12-13 老板令「改」）：预算必须盖过一整个刷新周期+余量——
+        // 有拍必等得到拍，出画相位锁死刷新沿；原 0.8×周期=13 比下一拍早到 3.7ms，处理轻就超时自由出画
+        Assert.Equal(26, AuraAdaptivePolicy.WaitBudgetMs(60f));  // 1000/60+10=26.67 → 26
+        Assert.Equal(30, AuraAdaptivePolicy.WaitBudgetMs(50f));  // 1000/50+10=30
+        Assert.Equal(18, AuraAdaptivePolicy.WaitBudgetMs(120f)); // 1000/120+10=18.33 → 18（盖过 8.3ms 周期）
     }
 
     [Fact]
