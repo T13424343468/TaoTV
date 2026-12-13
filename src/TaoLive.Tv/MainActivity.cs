@@ -168,6 +168,8 @@ public partial class MainActivity : Activity
     private const int EpgMarqueeTickMs = 16;
     private const float EpgMarqueeSpeedDp = 72f; // 匀速滚动速度（dp/秒）
     private const float EpgMarqueeGapDp = 48f;   // 滚出左边到从右边重进的间歇
+    private string? _epgFlashText;               // 提示闪现占位（胶囊并入：闪现期文本归提示所有）
+    private long _epgFlashUntilMs;               // 提示闪现到期时刻
     private AlertDialog? _exitDialog;        // 退出确认（v1.0.9 用户拍板，vc22 水墨浮层样式）
     private TextView? _exitNo;
     private TextView? _exitYes;
@@ -1952,25 +1954,38 @@ public partial class MainActivity : Activity
         if (!_epgMarqueeRunning) return;
         _epgMarqueeRunning = false;
         if (_epgScrollTick != null) _main.RemoveCallbacks(_epgScrollTick);
+        if (_epgFlashText is not null) { _epgFlashText = null; _lastEpgDrawn = null; } // 闪现中断：还账，下次亮出重画节目内容
     }
 
     private void EpgMarqueeTick()
     {
         if (!_epgMarqueeRunning || _epgMarquee is null) return;
+        // 提示闪现到期：还节目内容（强制重画+还字色，防「没变不刷」跳过还原）
+        if (_epgFlashText is not null && System.Environment.TickCount64 >= _epgFlashUntilMs)
+        {
+            _epgFlashText = null;
+            _lastEpgDrawn = null;
+            _epgMarquee.SetTextColor(InkTranslucency.TextPrimary(this));
+            _epgMarquee.SetTypeface(_epgMarquee.Typeface, TypefaceStyle.Normal);
+            UpdateEpgClock();
+        }
         long now = System.Environment.TickCount64;
         float dt = (now - _epgScrollLastMs) / 1000f;
         _epgScrollLastMs = now;
         if (dt > 0)
         {
-            var text = _epgMarquee.Text?.ToString() ?? "";
+            // 闪现期文本归提示所有（含超宽滚动）；平时归节目内容
+            var text = _epgFlashText ?? _epgMarquee.Text?.ToString() ?? "";
             float textW = _epgMarquee.Paint?.MeasureText(text) ?? 0f;
             int viewW = _epgMarquee.Width;
             if (viewW <= 0 || textW <= viewW)
             {
-                if (_epgScrollX != 0) { _epgScrollX = 0; _epgMarquee.TranslationX = 0f; } // 放得下不滚
+                if (_epgMarquee.Gravity != GravityFlags.Center) _epgMarquee.Gravity = GravityFlags.Center; // 放得下居中（老板 2026-12-13 令）
+                if (_epgScrollX != 0) { _epgScrollX = 0; _epgMarquee.TranslationX = 0f; }
             }
             else
             {
+                if (_epgMarquee.Gravity != GravityFlags.Left) _epgMarquee.Gravity = GravityFlags.Left; // 超宽左对齐开滚
                 _epgScrollX -= UiScale.Px(EpgMarqueeSpeedDp) * dt;
                 if (_epgScrollX < -(textW + UiScale.Px(EpgMarqueeGapDp))) _epgScrollX = viewW; // 滚出左边从右边重进
                 _epgMarquee.TranslationX = _epgScrollX;
@@ -2361,6 +2376,7 @@ public partial class MainActivity : Activity
     private void UpdateEpgClock()
     {
         if (_epgMarquee is null) return;
+        if (_epgFlashText is not null) return; // 提示闪现期：文本归提示所有，水位泵让路
         long? aheadMs = FaithfulAheadMs(); // 保真读数单点（vc157 对齐手机 vc152 两截相加）
         if (aheadMs is { } a) _lastEpgAheadMs = a;
         // 读不出≠没货：保持上一拍数值继续刷（画面时刻跟钟走）——与页头同口径
@@ -3387,9 +3403,22 @@ public partial class MainActivity : Activity
     }
 
     /// <summary>信息条（vc53 InfoBar 口径）：顶部居中，自动隐藏；文案即给即显。
-    /// #66：每次亮条重取自适应水墨皮——开关灯/调亮度后底色随之变化，不必等重建界面。</summary>
+    /// #66：每次亮条重取自适应水墨皮——开关灯/调亮度后底色随之变化，不必等重建界面。
+    /// 胶囊并入跑马灯（老板 2026-12-13 令「不能有互相遮盖」）：跑马灯在屏=提示占行首闪现（顶条只有一条），
+    /// 收起（抽屉/全屏页）=胶囊照旧兜底，提示不能没人看见。</summary>
     private void ShowToast(string text)
     {
+        if (_epgBarActive && _epgPanel is { Visibility: ViewStates.Visible } && _epgMarquee is { })
+        {
+            _epgFlashText = text;
+            _epgFlashUntilMs = System.Environment.TickCount64 + 2200;
+            _epgScrollX = 0; // 提示从行首起显
+            _epgMarquee.TranslationX = 0f;
+            _epgMarquee.Text = text;
+            _epgMarquee.SetTextColor(Color.ParseColor(InkTranslucency.CurrentGold)); // 提示金色加粗，与节目信息一眼分开
+            _epgMarquee.SetTypeface(_epgMarquee.Typeface, TypefaceStyle.Bold);
+            return;
+        }
         _toast.Text = text;
         _toast.Background = InkTranslucency.HintBackground(this);
         _toast.Visibility = ViewStates.Visible;

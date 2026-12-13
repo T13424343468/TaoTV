@@ -1539,7 +1539,8 @@ public partial class MainActivity
                 idleBg.SetShape(ShapeType.Rectangle);
                 idleBg.SetCornerRadius(Dp(999));
                 idleBg.SetStroke(1, Color.Argb(56, InkTranslucency.PaperR, InkTranslucency.PaperG, InkTranslucency.PaperB));
-                var curBg = InkTranslucency.FocusDrawable(); // 当前档/预览档=纸白描边＋极淡底
+                var curBg = InkTranslucency.FocusDrawable(); // 默认选中档=纸白描边＋极淡底（老板 2026-12-13 令：现在这个效果作默认选中）
+                var strongBg = StrongFocusDrawable(); // 光标档=设置页同款加强皮（2px 纸白描边＋墨底加深，亮画面上看得清）
 
                 for (int i = 0; i < steps.Length; i++)
                 {
@@ -1568,12 +1569,20 @@ public partial class MainActivity
                     if (ci < 0) ci = 0;
                     for (int i = 0; i < optViews.Count; i++)
                     {
-                        bool isCur = i == ci; // 当前档：金色加粗常驻标记（不画框，与光标框分开——老板 2026-12-13 令）
-                        bool isPreview = i == knob.Preview; // 预览档：光标系纸白描边框
+                        bool isCur = i == ci; // 默认选中档：金色加粗＋纸白描边框（老板 2026-12-13 令：现在这个效果作默认选中）
+                        bool isPreview = i == knob.Preview; // 光标档：设置页同款加强皮（2px 描边＋墨底加深，与选中分开）
                         var o = optViews[i];
-                        o.Background = isPreview ? curBg : (Drawable)idleBg;
-                        o.SetTextColor(Color.ParseColor(isCur || isPreview ? InkTranslucency.CurrentGold : InkTranslucency.TextSecondary));
-                        o.SetTypeface(o.Typeface, isCur || isPreview ? TypefaceStyle.Bold : TypefaceStyle.Normal);
+                        o.Background = isPreview ? strongBg : (isCur ? curBg : (Drawable)idleBg);
+                        if (isPreview)
+                        {
+                            o.SetTextColor(Color.ParseColor("#F7F5EE")); // 光标文字=设置页焦点口径（纸白加粗）
+                            o.SetTypeface(o.Typeface, TypefaceStyle.Bold);
+                        }
+                        else
+                        {
+                            o.SetTextColor(Color.ParseColor(isCur ? InkTranslucency.CurrentGold : InkTranslucency.TextSecondary));
+                            o.SetTypeface(o.Typeface, isCur ? TypefaceStyle.Bold : TypefaceStyle.Normal);
+                        }
                     }
                 };
                 knob.Preview = Math.Max(0, Array.FindIndex(steps, s => Rank(s, zeroAsUnlimited) == Rank(cur(), zeroAsUnlimited)));
