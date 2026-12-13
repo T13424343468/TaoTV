@@ -23,27 +23,45 @@ namespace TaoLive.Tv;
 /// </summary>
 public partial class MainActivity
 {
-    // ---- 设置面板（真机反馈批#19：底部全宽流式——面板占满全宽贴底，行按内容从左往右一行摆多项，
-    //      说明收进底部帮助行，不留大面积空白；内容高度封顶滚动；间距/字号全部随显示尺寸档缩放） ----
+    // ---- 设置面板（v20 改版 2026-12-13 老板令：贴底全宽 5×2 等宽栅格——四开关打头、进阶调优收第一行
+    //      末位，第二行源画质/画质档位/显示大小，诊断倒数第二、关于收尾；12 行收 10 行；标题居中、
+    //      字号走 #68 语义字号令（老板 2026-12-13 令：标题不得比内容行小）；画质三行折叠直选，展开选项行垫底整行铺开、同时最多一个展开；
+    //      内容高度封顶滚动；间距/字号全部随显示尺寸档缩放） ----
     private LinearLayout? _settingsPanel;
     private bool _settingsPanelOpen;
-    private FlowLayout? _settingsFlow;
+    private LinearLayout? _settingsRowsHost; // 两行栅格容器（每行一个横向 LinearLayout，等宽均分）
+    private LinearLayout? _settingsOptionHost; // 展开选项行容器（垫底整行，收起时 Gone）
     private ScrollView? _settingsScroll;
+    /// <summary>当前展开的选项行归属格（_settingsCells 下标；-1=全部收起）。同时最多一个展开。</summary>
+    private int _settingsExpanded = -1;
 
     // ---- 全屏子页（自管面板：非 AlertDialog——对话框浮动容器吃边，真机全屏仍缩半屏） ----
-    private FrameLayout? _crashOverlay;
-    private ScrollView? _crashScroll;
-    private TextView? _crashCleanBtn, _crashCloseBtn;
-    private FrameLayout? _diagOverlay;
-    private ScrollView? _diagScroll;
-    private TextView? _diagExportBtn, _diagCloseBtn;
+    // 诊断页（v20 改版：运行统计/崩溃日志/自诊断三面板并成一页三页签；正文内容照手机真机截图，
+    // 风格/按钮/逻辑照电视现状——页题＋页签＋滚动正文＋底部按钮行，与进阶调优页同构）
+    private FrameLayout? _diagPageOverlay;
+    private ScrollView? _diagPageScroll;
+    private TextView? _diagPageBtnA, _diagPageBtnB; // 各页签按钮行（A=主按钮/清理/导出，B=关闭；单钮页签 B 为空）
+    private TextView? _diagTab0, _diagTab1, _diagTab2;
+    private int _diagPageTab; // 当前页签：0=运行台账 1=崩溃日志 2=自诊断
     private FrameLayout? _advOverlay;
     private ScrollView? _advScroll;
-    /// <summary>进阶调优显式焦点序列（2026-12-08 老板令改档位选择模式）：每行一位（档位行/动作行），
-    /// 末尾 还原、关闭同行两位；上下键按行号账跨行，左右键=当前行切档（按钮行=行内移焦点）。</summary>
-    private readonly List<TextView> _advCells = new();
-    private readonly List<int> _advCellRow = new(); // 焦点行号账（与 _advCells 平行）：上下键按行跨，左右键行内切档
-    private readonly List<Action<int>?> _advCellSteps = new(); // 切档账（与 _advCells 平行）：委托挂 C# 侧不挂 Tag（Tag 是 Java.Lang.Object，托管委托存取两端都编译不过 CS0029/CS0039）
+    /// <summary>进阶调优一行式旋钮行（v20 改版 2026-12-13 老板令）：每旋钮一行，左说明文本＋右全部档位
+    /// 平铺横排、当前档纸白描边高亮；左右键行内移动预览档（临时预览不落账、OK 才生效、到头即停），
+    /// 上下键换行（未确认预览回退生效档）；焦点账挂 C# 侧平行账（Tag 是 Java.Lang.Object，托管委托
+    /// 存取两端都编译不过 CS0029/CS0039，照旧不挂 Tag）。</summary>
+    private sealed class AdvKnobRow
+    {
+        public LinearLayout Row = null!;
+        public List<TextView> Opts = null!;
+        public int[] Steps = null!;
+        public Func<int> Cur = null!;
+        public Action<int> Set = null!;
+        public bool ZeroAsUnlimited;
+        public int Preview; // 预览档下标（进/换行时回退到生效档）
+        public Action Render = null!; // 重绘当前档/预览档高亮
+    }
+    private readonly List<AdvKnobRow> _advKnobs = new();
+    private TextView? _advResetBtn, _advCloseBtn;
     private FrameLayout? _licenseOverlay;
     private ScrollView? _licenseScroll;
     private TextView? _licenseCloseBtn;
@@ -169,8 +187,7 @@ public partial class MainActivity
             _exitNo = null;
             _exitYes = null;
         }
-        CloseCrashOverlayOnly();
-        CloseDiagOverlayOnly();
+        CloseDiagPageOverlayOnly();
         CloseLicenseOverlayOnly();
         CloseAdvancedOverlayOnly();
     }
@@ -189,22 +206,27 @@ public partial class MainActivity
         //（容器 RequestFocus 落空时焦点会留在底下的层里——真机「设置页光标选不中」根因）
         _settingsPanel.Post(() =>
         {
-            if (_settingsFlow is null) return;
-            for (int i = 0; i < _settingsFlow.ChildCount; i++)
-                if (_settingsFlow.GetChildAt(i) is View row && row.Focusable) { row.RequestFocus(); break; }
+            if (_settingsCells.Count == 0) return;
+            // 展开态进页焦点落展开格的当前选项（若有），否则落第一格
+            if (_settingsExpanded >= 0 && _optionCells.Count > 0) _optionCells[0].RequestFocus();
+            else _settingsCells[0].RequestFocus();
         });
     }
 
     private void CloseSettingsPanel()
     {
         _settingsPanelOpen = false;
+        CollapseSettingsOptions(); // 返回收起时选项行一并收（下次打开为默认态）
         if (_settingsPanel != null) _settingsPanel.Visibility = ViewStates.Gone;
     }
 
     /// <summary>
-    /// 设置面板（真机反馈批#19，老板令「底部全宽流式、一行摆多项、说明收进帮助行、不留大面积留白」）：
-    /// 面板全宽贴底；行区用 FlowLayout 按内容从左往右摆，一行放得下几项摆几项、放不下才换行；
-    /// 键位说明收成底部常驻帮助行；内容多时行区封顶滚动。字号走 #68 语义字号令（Title/Item/Caption），间距走随档缩放的 Dp。
+    /// 设置面板（v20 改版 2026-12-13 老板令「5×2 等宽栅格、对称均匀、画面区整屏保留」）：
+    /// 面板全宽贴底；10 格排 5 列×2 行等宽栅格——四开关打头、进阶调优收第一行末位，
+    /// 第二行源画质（当前台）/画质档位/显示大小、诊断、关于·开源许可收尾；12 行收 10 行。
+    /// 画质三行折叠直选：点行在面板内垫底整行铺开选项（等宽均分、当前项高亮），点选收起，
+    /// 同时最多一个展开；标题居中、字号走 #68 语义字号令 Title（纸白加粗）；
+    /// 键位说明收底部帮助行；内容多时行区封顶滚动。字号走 #68 语义字号令，间距走随档缩放的 Dp。
     /// </summary>
     private LinearLayout BuildSettingsPanel()
     {
@@ -213,14 +235,21 @@ public partial class MainActivity
         panel.SetPadding(Dp(20), Dp(10), Dp(20), Dp(12));
         panel.Visibility = ViewStates.Gone;
 
+        // 标题：居中不变；字号走 #68 语义字号令 Title（老板 2026-12-13 令：标题不得比内容行小——原照搬原型 13px 裸值比内容行还小）
+        var title = new TextView(this) { Text = "── 软件设置 ──", TextSize = UiScale.Title, Gravity = GravityFlags.Center };
+        title.SetTextColor(InkTranslucency.TextPrimary(this));
+        title.SetTypeface(title.Typeface, TypefaceStyle.Bold);
+        InkTranslucency.ApplyReadabilityShadow(title);
+        panel.AddView(title, new LinearLayout.LayoutParams(-1, -2) { BottomMargin = Dp(6) });
+
         // 行区 ScrollView：行多时整体可滚，面板高度不超出屏幕（滚动容器不截焦点）
         var maxHeight = (int)(Resources!.DisplayMetrics!.HeightPixels * 0.9f);
         _settingsScroll = new MaxHeightScrollView(this, maxHeight);
-        _settingsFlow = new FlowLayout(this, Dp(4), Dp(2));
-        _settingsScroll.AddView(_settingsFlow, new FrameLayout.LayoutParams(-1, -2));
+        _settingsRowsHost = new LinearLayout(this) { Orientation = Orientation.Vertical };
+        _settingsScroll.AddView(_settingsRowsHost, new FrameLayout.LayoutParams(-1, -2));
 
         // #19：说明收进底部帮助行（原每行下挂的操作提示统一收到这一行，全宽常驻不抢眼）
-        var help = new TextView(this) { Text = "OK 确认 · 长按更多 · 返回收起", TextSize = UiScale.Caption };
+        var help = new TextView(this) { Text = "OK 确认 · 长按更多 · 返回收起", TextSize = UiScale.Caption, Gravity = GravityFlags.Center };
         help.SetTextColor(Color.ParseColor(InkTranslucency.TextSecondary));
         InkTranslucency.ApplyReadabilityShadow(help);
         help.SetPadding(Dp(14), Dp(8), Dp(14), Dp(4));
@@ -229,49 +258,9 @@ public partial class MainActivity
         panel.AddView(help, new FrameLayout.LayoutParams(-1, -2));
         _root.AddView(panel, new FrameLayout.LayoutParams(-1, -2)
         {
-            Gravity = GravityFlags.Bottom, // 全宽贴底（#19：不再居中缩半幅）
+            Gravity = GravityFlags.Bottom, // 全宽贴底
         });
         return panel;
-    }
-
-    /// <summary>
-    /// 流式布局（真机反馈批#19）：子项按内容从左往右排，一行放不下才换行——设置行一行摆多项。
-    /// 量测/摆放均按子项实测宽高（行内自带的 padding 即项间距），面板全宽时天然铺满不留空白。
-    /// </summary>
-    private sealed class FlowLayout(Context c, int hGap, int vGap) : ViewGroup(c)
-    {
-        protected override void OnMeasure(int widthMeasureSpec, int heightMeasureSpec)
-        {
-            int maxW = Math.Max(0, MeasureSpec.GetSize(widthMeasureSpec) - PaddingLeft - PaddingRight);
-            int x = 0, y = 0, lineH = 0;
-            for (int i = 0; i < ChildCount; i++)
-            {
-                var child = GetChildAt(i)!;
-                MeasureChild(child, widthMeasureSpec, heightMeasureSpec);
-                int cw = child.MeasuredWidth, ch = child.MeasuredHeight;
-                if (x > 0 && x + cw > maxW) { x = 0; y += lineH + vGap; lineH = 0; } // 换行
-                x += cw + hGap;
-                lineH = Math.Max(lineH, ch);
-            }
-            SetMeasuredDimension(
-                ResolveSize(MeasureSpec.GetSize(widthMeasureSpec), widthMeasureSpec),
-                ResolveSize(y + lineH + PaddingTop + PaddingBottom, heightMeasureSpec));
-        }
-
-        protected override void OnLayout(bool changed, int l, int t, int r, int b)
-        {
-            int maxW = r - l - PaddingLeft - PaddingRight;
-            int x = PaddingLeft, y = PaddingTop, lineH = 0;
-            for (int i = 0; i < ChildCount; i++)
-            {
-                var child = GetChildAt(i)!;
-                int cw = child.MeasuredWidth, ch = child.MeasuredHeight;
-                if (x - PaddingLeft > 0 && x + cw - PaddingLeft > maxW) { x = PaddingLeft; y += lineH + vGap; lineH = 0; }
-                child.Layout(x, y, x + cw, y + ch);
-                x += cw + hGap;
-                lineH = Math.Max(lineH, ch);
-            }
-        }
     }
 
     /// <summary>内容高度封顶的 ScrollView——行多则滚动；滚动容器不截焦点（否则上下键变成滚动面板）。</summary>
@@ -308,117 +297,348 @@ public partial class MainActivity
 
     private void RefreshSettingsRows()
     {
-        if (_settingsPanel is null || _settingsFlow is null) return;
-        // 重建前记录焦点行（只记可聚焦行；#61 焦点实修：显式导航只走 _settingsRows，不含标签行）
-        var focusedNow = CurrentFocus as TextView;
-        int focusedIdx = focusedNow is null ? -1 : _settingsRows.IndexOf(focusedNow);
-        _settingsFlow.RemoveAllViews();
-        _settingsRows.Clear();
+        if (_settingsPanel is null || _settingsRowsHost is null) return;
+        // 重建前记录焦点（#61 焦点实修：显式导航只走 _settingsCells/_optionCells，不含标签行）
+        var focusedNow = CurrentFocus;
+        int focusedIdx = focusedNow is null ? -1 : _settingsCells.IndexOf(focusedNow);
+        int focusedOpt = focusedNow is null ? -1 : _optionCells.IndexOf(focusedNow);
+        _settingsRowsHost.RemoveAllViews();
+        _settingsCells.Clear();
+        _settingsCellRow.Clear();
+        _optionCells.Clear();
 
-        void AddLabel(string text)
+        // —— 栅格行构建（5 列等宽均分，左右对称、间距均匀） ——
+        var row0 = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+        var row1 = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+        var optionHost = new LinearLayout(this) { Orientation = Orientation.Vertical, Visibility = ViewStates.Gone };
+
+        void StyleCell(View cell)
         {
-            var tv = new TextView(this) { Text = text, TextSize = UiScale.Caption };
-            tv.SetTextColor(Color.ParseColor(InkTranslucency.TextSecondary));
-            InkTranslucency.ApplyReadabilityShadow(tv);
-            tv.SetPadding(Dp(14), Dp(8), Dp(14), Dp(4));
-            _settingsFlow!.AddView(tv);
-        }
-        // #19 流式行：紧凑内边距（项间距自带），操作提示收进底部帮助行不再每行下挂
-        void AddRow(string text, Action onClick, string color, Action? onLongClick = null)
-        {
-            var tv = new TextView(this) { Text = text, TextSize = UiScale.Item };
-            tv.SetTextColor(Color.ParseColor(color));
-            tv.SetPadding(Dp(14), Dp(10), Dp(14), Dp(10));
-            tv.Focusable = true;
-            var focusDrawable = InkTranslucency.FocusDrawable();
-            tv.FocusChange += (_, e) =>
+            var strong = StrongFocusDrawable(); // 焦点态加强皮：小格并排布局焦点要一眼可见
+            cell.FocusChange += (_, e) =>
             {
-                if (e.HasFocus) tv.Background = focusDrawable;
-                else if (tv.Background == focusDrawable) tv.Background = null;
+                if (e.HasFocus) cell.Background = strong;
+                else if (cell.Background == strong) cell.Background = null;
             };
-            tv.Click += (_, _) => onClick();
-            if (onLongClick is not null) tv.LongClick += (_, _) => onLongClick();
-            _settingsFlow!.AddView(tv);
-            _settingsRows.Add(tv); // #61 显式焦点导航：真机实锤系统焦点搜索在自实现流式容器上不可靠
         }
 
-        AddLabel("── 软件设置 ──");
-        // ⑤开机自启（方案书收口批②：BootReceiver+开关行）：安装默认开启（照 vc53 v22 第 15 项），与 BootReceiver 同读一份偏好
-        AddRow($"开机自启：{(_prefs.GetBoolean("autostart_enabled", true) ? "开" : "关")}",
-            ToggleAutoStart, "#F7F5EE", OpenAutoStartSettings);
-        // ⑥开机默认台设置行已删（老板令 2026-11-15：一百多台循环点选没法用；启动选台回归 vc53 口径=断点台回看，见 MainActivity.DefaultChannelIndex）
-        // 预检握手（vc53 v1.0.8 一比一）：真实控制常驻循环预检（关=循环同停）；
-        // 收口批④开关合流：预热与预检两个开关管同一条车道必出一个死开关——只留本开关，
-        // 预热（开机全量预热+换台邻台预取）随预检同起同停，不再单设开关。
-        // vc105 老板令：以 93 为基线——入口接回（vc101 撤除令被「以93为基线」覆盖）。
-        AddRow($"预检握手：{(_precheckEnabled ? "开" : "关")}", TogglePrecheck, "#F7F5EE");
-        // 内置订阅（老板 2026-11-26 拍板「只做内置订阅」）：开关默认关；长按=立即刷新合集
-        AddRow($"源订阅：{(_subEnabled ? "开" : "关")}", ToggleSubscription, "#F7F5EE", RefreshSubscriptionNow);
-        // 多源叠加加速（定稿六条，老板 2026-12-03 拍板；同日电视端同步令「跟手机版完全同步除特有功能」）：
-        // 电视无蜂窝，接 WiFi 内多源竞速+双通道（网线主路+WiFi 辅路，套接字绑 WiFi 网）——总闸开=主装载走
-        // 共享水代理，几路进水叠着喂画面；关=回单链路。蜂窝辅助为手机特有，不搬；流量引导询问框为手机特有，不弹。
-        AddRow($"双网协同：{(_prefs.GetBoolean("multisource_boost", true) ? "开" : "关")}",
-            ToggleMultiSourceBoost, "#F7F5EE");
-        // 画质四档（2026-12-08 老板定稿令+增补源质档，电视端同步手机）：自然/标准/影院/源质，
-        // 无开关无自定义，默认标准；点行循环切档即时生效（源质=关，直出音画）。
-        AddRow($"画质档位：{PresetName(AuraWiring.LoadPreset(_prefs))}", CycleQualityPreset, "#F7F5EE");
-        AddRow($"显示大小：{DisplaySizeLabel()}", CycleDisplaySize, "#F7F5EE");
-        // 画质档位（接线4，老板 2026-12-02 令「按源设置」）：点按循环换档，按当前源记账落盘即时生效
-        AddRow($"画质：{QualityLabel()}", CycleQuality, "#F7F5EE");
-        AddRow("运行统计", ShowRunStatsPanel, "#C9D6E2");
-        AddRow("崩溃日志", ShowCrashLog, "#C9D6E2");
-        AddRow("自诊断", ShowDiagPanel, "#C9D6E2");
-        AddRow("进阶调优", ShowAdvancedTuningPanel, "#C9D6E2");
-        AddRow("关于 · 开源许可", ShowLicensePanel, "#C9D6E2");
+        // 格：左名称（纸白归一）＋右滑块/值（次级色）；点整格即切换（v20 第 1/5 项）
+        LinearLayout MakeCell(string name, string? valueText, bool? switchOn, Action onClick, Action? onLongClick = null)
+        {
+            var cell = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+            cell.SetGravity(GravityFlags.CenterVertical); // LinearLayout.Gravity 绑定只读，走 SetGravity
+            cell.SetPadding(Dp(10), Dp(8), Dp(10), Dp(8));
+            var label = new TextView(this) { Text = name, TextSize = UiScale.Item };
+            label.SetTextColor(Color.ParseColor("#F7F5EE")); // 行文字归一纸白（v20 第 5 项，取消 #C9D6E2 混用）
+            InkTranslucency.ApplyReadabilityShadow(label);
+            label.SetSingleLine(true);
+            cell.AddView(label, new LinearLayout.LayoutParams(0, -2, 1f));
+            if (switchOn is { } on)
+            {
+                var sw = new SwitchView(this, on); // 真开关滑块：透明轨描边绘色（v20 第 1 项）
+                cell.AddView(sw, new LinearLayout.LayoutParams(Dp(34), Dp(18)));
+            }
+            else if (valueText is not null)
+            {
+                var val = new TextView(this) { Text = valueText, TextSize = UiScale.Item };
+                val.SetTextColor(Color.ParseColor(InkTranslucency.TextSecondary)); // 次级 #D8E2EC
+                InkTranslucency.ApplyReadabilityShadow(val);
+                val.SetSingleLine(true);
+                cell.AddView(val, new LinearLayout.LayoutParams(-2, -2) { LeftMargin = Dp(6) });
+            }
+            cell.Clickable = true;
+            cell.Focusable = true;
+            cell.Click += (_, _) => onClick();
+            if (onLongClick is not null) cell.LongClick += (_, _) => onLongClick();
+            StyleCell(cell);
+            return cell;
+        }
 
-        // 重建完成，焦点回原行（#61：走显式导航，含滚入可视）
-        if (focusedIdx >= 0) FocusSettingsRow(focusedIdx);
+        void AddCell(LinearLayout row, int visualRow, LinearLayout cell)
+        {
+            row.AddView(cell, new LinearLayout.LayoutParams(0, -2, 1f)
+            {
+                LeftMargin = Dp(3), RightMargin = Dp(3), TopMargin = Dp(2), BottomMargin = Dp(2),
+            });
+            _settingsCells.Add(cell);
+            _settingsCellRow.Add(visualRow);
+        }
+
+        // 第一行：四开关打头、进阶调优收末位（老板 12-13 令栅格顺序）
+        AddCell(row0, 0, MakeCell("开机自启", null, _prefs.GetBoolean("autostart_enabled", true),
+            ToggleAutoStart, OpenAutoStartSettings)); // 长按=跳系统设置（三级跳照旧）
+        AddCell(row0, 0, MakeCell("预检握手", null, _precheckEnabled, TogglePrecheck));
+        AddCell(row0, 0, MakeCell("源订阅", null, _subEnabled,
+            ToggleSubscription, RefreshSubscriptionNow)); // 长按=立即刷新合集
+        AddCell(row0, 0, MakeCell("双网协同", null, _prefs.GetBoolean("multisource_boost", true), ToggleMultiSourceBoost));
+        AddCell(row0, 0, MakeCell("进阶调优", "›", null, ShowAdvancedTuningPanel));
+        // 第二行：源画质（当前台）、画质档位、显示大小、诊断、关于·开源许可（老板 12-13 令）
+        // 「画质」行名改「源画质（当前台）」（v20 第 4 项）；▾/▴ 指示展开归属
+        AddCell(row1, 1, MakeCell("源画质（当前台）", QualityLabel() + (_settingsExpanded == 5 ? " ▴" : " ▾"), null, () => ToggleSettingsExpand(5)));
+        AddCell(row1, 1, MakeCell("画质档位", PresetName(AuraWiring.LoadPreset(_prefs)) + (_settingsExpanded == 6 ? " ▴" : " ▾"), null, () => ToggleSettingsExpand(6)));
+        AddCell(row1, 1, MakeCell("显示大小", DisplaySizeLabel() + (_settingsExpanded == 7 ? " ▴" : " ▾"), null, () => ToggleSettingsExpand(7)));
+        AddCell(row1, 1, MakeCell("诊断", "›", null, ShowDiagPage));
+        AddCell(row1, 1, MakeCell("关于 · 开源许可", null, null, ShowLicensePanel));
+
+        _settingsRowsHost.AddView(row0, new LinearLayout.LayoutParams(-1, -2));
+        _settingsRowsHost.AddView(row1, new LinearLayout.LayoutParams(-1, -2));
+        _settingsRowsHost.AddView(optionHost, new LinearLayout.LayoutParams(-1, -2));
+        _settingsOptionHost = optionHost;
+
+        // 展开态重建：选项行垫底整行铺开（同时最多一个展开，v20 第 3 项）
+        if (_settingsExpanded == 5) BuildSourceQualityOptions();
+        else if (_settingsExpanded == 6) BuildPresetOptions();
+        else if (_settingsExpanded == 7) BuildDisplaySizeOptions();
+
+        // 重建完成，焦点回原位（#61：走显式导航，含滚入可视）
+        if (focusedOpt >= 0 && focusedOpt < _optionCells.Count) { _optionCells[focusedOpt].RequestFocus(); return; }
+        if (focusedIdx >= 0) FocusSettingsCell(focusedIdx);
     }
 
-    // —— 设置面板显式焦点导航（#61 真机实锤：设置面板改流式一行多项后，系统焦点搜索在自实现
-    //    FlowLayout 上切不动焦点，且左右键原被键位分支吞掉——照退出弹窗先例改显式接管） ——
+    // —— 画质三行折叠直选（v20 第 3 项）：点行展开、点选收起，展开全在设置页内，不跳页 ——
 
-    /// <summary>当前面板可聚焦行（添加序=流式视觉序：从左到右、从上到下）。</summary>
-    private readonly List<TextView> _settingsRows = new();
-
-    /// <summary>焦点落到指定行并滚入可视区。</summary>
-    private void FocusSettingsRow(int idx)
+    private void ToggleSettingsExpand(int cellIdx)
     {
-        if (idx < 0 || idx >= _settingsRows.Count) return;
-        var row = _settingsRows[idx];
-        row.RequestFocus();
-        _settingsScroll?.Post(() => _settingsScroll.SmoothScrollTo(0, Math.Max(0, row.Top - row.Height)));
+        if (_settingsExpanded == cellIdx) { CollapseSettingsOptions(); FocusSettingsCell(cellIdx); return; }
+        if (cellIdx == 5 && (_manager?.Current?.CurrentEndpoint?.Url ?? "").Length == 0) { ShowToast("进台后再选画质"); return; }
+        CollapseSettingsOptions();
+        _settingsExpanded = cellIdx;
+        RefreshSettingsRows();
+        // 焦点移到选项行当前项（纸白描边高亮，电视焦点唯一）
+        if (_optionCells.Count > 0)
+        {
+            int cur = _optionCells.FindIndex(o => o.Tag?.ToString() == "cur");
+            _optionCells[Math.Max(0, cur)].RequestFocus();
+        }
+        _settingsScroll?.Post(() => _settingsScroll.SmoothScrollTo(0, int.MaxValue));
     }
 
-    /// <summary>方向键移焦点：左右=同序列前/后一项；上下=按视觉行分组找相邻行中水平最近的项。
-    /// 封顶/到底时停在原行不环绕（面板行少，环绕易晕）。总是消费按键返回 true。</summary>
-    private bool SettingsFocusMove(int dx, int dy)
+    private void CollapseSettingsOptions()
     {
-        if (_settingsRows.Count == 0) return true;
-        var focusedNow = CurrentFocus as TextView;
-        int idx = focusedNow is null ? -1 : _settingsRows.IndexOf(focusedNow);
-        if (idx < 0) { FocusSettingsRow(0); return true; }
-        if (dx != 0)
+        _settingsExpanded = -1;
+        if (_settingsOptionHost is not null) _settingsOptionHost.RemoveAllViews();
+        _optionCells.Clear();
+    }
+
+    /// <summary>选项行构建：等宽均分整行铺开，当前项高亮（Tag=cur 供焦点落位与重建定位）。</summary>
+    private void AddOptionRow(IEnumerable<(string Label, bool Cur, Action Pick)> opts)
+    {
+        if (_settingsOptionHost is null) return;
+        _settingsOptionHost.Visibility = ViewStates.Visible;
+        var row = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+        int gap = Dp(5);
+        foreach (var (label, cur, pick) in opts)
         {
-            FocusSettingsRow(Math.Min(_settingsRows.Count - 1, Math.Max(0, idx + dx)));
-            return true;
+            var o = new TextView(this) { Text = cur ? label + " ✓" : label, TextSize = UiScale.Caption, Gravity = GravityFlags.Center };
+            o.SetSingleLine(true);
+            o.Clickable = true;
+            o.Focusable = true;
+            if (cur) o.Tag = "cur";
+            o.Click += (_, _) => pick();
+            StyleSettingsOption(o, cur);
+            row.AddView(o, new LinearLayout.LayoutParams(0, -2, 1f) { LeftMargin = gap, RightMargin = gap, TopMargin = Dp(3) });
+            _optionCells.Add(o);
+            _settingsCells.Add(o); // 选项行算一行参与上下导航（v20 操作逻辑账）
+            _settingsCellRow.Add(2);
         }
-        // 上下：按 Top 分组（组距超半行高即换行），在相邻行组里找 Left 最接近的项
-        var cur = _settingsRows[idx];
-        float curLeft = cur.Left;
-        var groups = new List<List<int>>();
-        foreach (var (i, r) in _settingsRows.Select((r, i) => (i, r)))
+        _settingsOptionHost.AddView(row, new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    /// <summary>栅格焦点加强皮：2px 纸白描边＋墨底加深＋圆角（老板 2026-12-13 令「看不清光标在哪行」——
+    /// 5×2 小格并排后 1px 细边＋极淡底在亮画面上糊掉；只加强小格焦点态，不动全局 FocusDrawable 令牌）。</summary>
+    private GradientDrawable StrongFocusDrawable()
+    {
+        var d = new GradientDrawable(GradientDrawable.Orientation.LeftRight, new int[] { 0, 0 });
+        d.SetColor(Color.Argb(120, InkTranslucency.InkR, InkTranslucency.InkG, InkTranslucency.InkB));
+        d.SetStroke(2, Color.Argb(InkTranslucency.FocusStrokeAlpha, InkTranslucency.PaperR, InkTranslucency.PaperG, InkTranslucency.PaperB));
+        d.SetCornerRadius(Dp(8));
+        return d;
+    }
+
+    /// <summary>选项样式：当前项=金色加粗＋✓常驻标记（不画框，与光标框分开）；焦点项=加强皮光标框（纸白描边）。</summary>
+    private void StyleSettingsOption(TextView o, bool cur)
+    {
+        var strong = StrongFocusDrawable(); // 光标系：纸白描边框
+        o.Background = null; // 当前态走文字层金色标记，不画框
+        o.SetTextColor(Color.ParseColor(cur ? InkTranslucency.CurrentGold : InkTranslucency.TextSecondary));
+        o.SetTypeface(o.Typeface, cur ? TypefaceStyle.Bold : TypefaceStyle.Normal);
+        InkTranslucency.ApplyReadabilityShadow(o);
+        o.FocusChange += (_, e) =>
         {
-            if (groups.Count == 0 || Math.Abs(r.Top - _settingsRows[groups[^1][0]].Top) > r.Height * 0.5f)
-                groups.Add(new List<int>());
-            groups[^1].Add(i);
-        }
-        int gi = groups.FindIndex(g => g.Contains(idx));
-        int gj = Math.Min(groups.Count - 1, Math.Max(0, gi + (dy > 0 ? 1 : -1)));
-        if (gj != gi)
-            FocusSettingsRow(groups[gj].OrderBy(t => Math.Abs(_settingsRows[t].Left - curLeft)).First());
+            if (e.HasFocus) { o.Background = strong; o.SetTextColor(Color.ParseColor("#F7F5EE")); o.SetTypeface(o.Typeface, TypefaceStyle.Bold); }
+            else if (o.Background == strong) { o.Background = null; o.SetTextColor(Color.ParseColor(cur ? InkTranslucency.CurrentGold : InkTranslucency.TextSecondary)); o.SetTypeface(o.Typeface, cur ? TypefaceStyle.Bold : TypefaceStyle.Normal); }
+        };
+    }
+
+    /// <summary>源画质（当前台）选项：智能→蓝光六级，按当前源记账落盘即时生效（原 CycleQuality 口径）。</summary>
+    private void BuildSourceQualityOptions()
+    {
+        var url = _manager?.Current?.CurrentEndpoint?.Url ?? "";
+        if (url.Length == 0) { ShowToast("进台后再选画质"); _settingsExpanded = -1; return; }
+        long? cur = BitrateCaps.GetCap(url);
+        (string, bool, Action)[] opts =
+        {
+            ("智能", cur is null, () => PickQuality(null)),
+            ("流畅", cur == BitrateCapLadder.Fluent, () => PickQuality(BitrateCapLadder.Fluent)),
+            ("标清", cur == BitrateCapLadder.Sd, () => PickQuality(BitrateCapLadder.Sd)),
+            ("高清", cur == BitrateCapLadder.Hd, () => PickQuality(BitrateCapLadder.Hd)),
+            ("超清", cur == BitrateCapLadder.Fhd, () => PickQuality(BitrateCapLadder.Fhd)),
+            ("蓝光", cur == BitrateCapLadder.Bluray, () => PickQuality(BitrateCapLadder.Bluray)),
+        };
+        AddOptionRow(opts);
+    }
+
+    private void PickQuality(long? cap)
+    {
+        var url = _manager?.Current?.CurrentEndpoint?.Url ?? "";
+        if (url.Length == 0) return;
+        BitrateCaps.SetCap(url, cap);
+        _bitrateCapKey = null; // 强制下一拍重查账套上限
+        ShowToast($"画质：{BitrateCapLadder.NameOf(cap)}");
+        CollapseSettingsOptions();
+        RefreshSettingsRows();
+        FocusSettingsCell(5); // 点选收起、焦点回父行（v20 操作逻辑账）
+    }
+
+    /// <summary>画质档位选项：自然/标准/影院/源质（2026-12-08 老板定稿令档位名）。</summary>
+    private void BuildPresetOptions()
+    {
+        var cur = AuraWiring.LoadPreset(_prefs);
+        (string, bool, Action)[] opts =
+        {
+            ("自然", cur == AuraQualityPreset.Natural, () => PickPreset(AuraQualityPreset.Natural)),
+            ("标准", cur == AuraQualityPreset.Standard, () => PickPreset(AuraQualityPreset.Standard)),
+            ("影院", cur == AuraQualityPreset.Cinema, () => PickPreset(AuraQualityPreset.Cinema)),
+            ("源质", cur == AuraQualityPreset.Source, () => PickPreset(AuraQualityPreset.Source)),
+        };
+        AddOptionRow(opts);
+    }
+
+    private void PickPreset(AuraQualityPreset p)
+    {
+        AuraWiring.SetQualityPreset(_prefs!, p);
+        ShowToast($"画质档位：{PresetName(p)}");
+        CollapseSettingsOptions();
+        RefreshSettingsRows();
+        FocusSettingsCell(6);
+    }
+
+    /// <summary>显示大小选项：大/中/小（#77 档位重定档位名），选中重建界面即时生效。</summary>
+    private void BuildDisplaySizeOptions()
+    {
+        var cur = DisplaySizeIndex(_prefs.GetFloat("ui_scale", 17f / 36f));
+        (string, bool, Action)[] opts =
+        {
+            ("大", cur == 0, () => PickDisplaySize(0)),
+            ("中", cur == 1, () => PickDisplaySize(1)),
+            ("小", cur == 2, () => PickDisplaySize(2)),
+        };
+        AddOptionRow(opts);
+    }
+
+    private void PickDisplaySize(int idx)
+    {
+        _prefs.Edit()?.PutFloat("ui_scale", DisplaySizeSteps[idx])?.Apply();
+        CollapseSettingsOptions();
+        Recreate(); // 重建走 OnCreate 重定标，全套令牌按新档位重算（会话跨 Recreate 存活不断流）
+    }
+
+    /// <summary>返回键收口：展开态先收选项（焦点回父行），再按才收面板（v20 操作逻辑账）。</summary>
+    private bool HandleSettingsBack()
+    {
+        if (_settingsExpanded < 0) return false;
+        int owner = _settingsExpanded;
+        CollapseSettingsOptions();
+        RefreshSettingsRows();
+        FocusSettingsCell(owner);
         return true;
     }
+
+    // —— 设置面板显式焦点导航（#61 真机实锤：系统焦点搜索在自实现布局上不可靠，照退出弹窗先例改显式接管） ——
+
+    /// <summary>当前面板可聚焦格（添加序=视觉序：从左到右、从上到下；选项行=第 2 行）。</summary>
+    private readonly List<View> _settingsCells = new();
+    private readonly List<int> _settingsCellRow = new(); // 焦点行号账（与 _settingsCells 平行）：上下键按行跨
+    private readonly List<View> _optionCells = new(); // 展开选项行（与 _settingsCells 尾段重合，重建/样式用；View 便于与焦点查找同型）
+
+    /// <summary>焦点落到指定格并滚入可视区。</summary>
+    private void FocusSettingsCell(int idx)
+    {
+        if (idx < 0 || idx >= _settingsCells.Count) return;
+        var c = _settingsCells[idx];
+        c.RequestFocus();
+        _settingsScroll?.Post(() => _settingsScroll.SmoothScrollTo(0, Math.Max(0, TopInRowsHost(c) - c.Height)));
+    }
+
+    /// <summary>格相对滚动正文（_settingsRowsHost）的纵向位置：栅格行/选项行嵌套，Top 沿父链累加。</summary>
+    private int TopInRowsHost(View c)
+    {
+        int top = 0;
+        var v = c;
+        while (v is not null && !ReferenceEquals(v, _settingsRowsHost))
+        {
+            top += v.Top;
+            v = v.Parent as View;
+        }
+        return top;
+    }
+
+    /// <summary>方向键移焦点：左右=同行前/后一格（到头即停不环绕）；上下=按行号账跨行，目标行取水平最近格。
+    /// 展开的选项行算一行参与上下导航。总是消费按键返回 true。</summary>
+    private bool SettingsFocusMove(int dx, int dy)
+    {
+        if (_settingsCells.Count == 0) return true;
+        var focusedNow = CurrentFocus;
+        int idx = focusedNow is null ? -1 : _settingsCells.IndexOf(focusedNow);
+        if (idx < 0) { FocusSettingsCell(0); return true; }
+        if (dx != 0)
+        {
+            int row = _settingsCellRow[idx];
+            int n = idx;
+            // 行内左右只挪一格：邻格在界内且同行才动（原 for+break 写法 i++ 不可达，告警即错）
+            if (dx > 0 && idx + 1 < _settingsCells.Count && _settingsCellRow[idx + 1] == row) n = idx + 1;
+            else if (dx < 0 && idx - 1 >= 0 && _settingsCellRow[idx - 1] == row) n = idx - 1;
+            if (n != idx) FocusSettingsCell(n);
+            return true;
+        }
+        int curRow = _settingsCellRow[idx];
+        int target = curRow + (dy > 0 ? 1 : -1);
+        int best = -1;
+        float curMid = _settingsCells[idx].Left + _settingsCells[idx].Width / 2f;
+        for (int i = 0; i < _settingsCells.Count; i++)
+        {
+            if (_settingsCellRow[i] != target) continue;
+            float mid = _settingsCells[i].Left + _settingsCells[i].Width / 2f;
+            if (best < 0 || Math.Abs(mid - curMid) < Math.Abs(_settingsCells[best].Left + _settingsCells[best].Width / 2f - curMid)) best = i;
+        }
+        if (best >= 0) FocusSettingsCell(best);
+        return true;
+    }
+
+    /// <summary>真开关滑块（v20 第 1 项）：透明轨描边绘色——开=绿描边绿钮、关=灰描边灰钮，自绘不引系统控件。</summary>
+    private sealed class SwitchView(Context c, bool on) : View(c)
+    {
+        private readonly bool _on = on;
+        protected override void OnDraw(Canvas? canvas)
+        {
+            if (canvas is null) return;
+            var paint = new Paint(PaintFlags.AntiAlias);
+            float w = Width, h = Height;
+            float inset = h * 0.10f;
+            float r = (h - inset * 2) / 2f;
+            int track = Color.ParseColor(_on ? "#7ED182" : "#77828F");
+            paint.SetStyle(Paint.Style.Stroke);
+            paint.StrokeWidth = Math.Max(2f, h * 0.09f);
+            paint.Color = new Color(track);
+            canvas.DrawRoundRect(new RectF(inset, inset, w - inset, h - inset), r, r, paint);
+            paint.SetStyle(Paint.Style.Fill); // 钮：开=靠右、关=靠左
+            float d = (h - inset * 2) * 0.92f;
+            float cy = h / 2f;
+            float cx = _on ? w - inset - d / 2f : inset + d / 2f;
+            canvas.DrawCircle(cx, cy, d / 2f, paint);
+        }
+    }
+
 
     /// <summary>⑤开机自启开关（方案书收口批②）：与 BootReceiver 同读一份偏好（默认开）。</summary>
     private void ToggleAutoStart()
@@ -674,113 +894,341 @@ public partial class MainActivity
             "统计范围：近期 1MB 台账（轮转两代封顶）";
     }
 
-    /// <summary>运行统计面板：只读聚合，无清理键防误操作；关闭键即回设置页。读盘解析走后台（#23）。</summary>
-    private void ShowRunStatsPanel()
+    // —— 诊断页（v20 改版 2026-12-13 老板令）：运行统计/崩溃日志/自诊断三面板并成一页三页签 ——
+    // 正文内容照手机真机截图；风格、操作按钮与逻辑照电视现状（页题＋页签＋滚动正文＋底部按钮行，
+    // 与进阶调优页同构）。运行台账只挂关闭；崩溃日志「一键清理」（朱砂）直接清＋关闭；自诊断「导出日志」＋关闭；
+    // 默认焦点落页签行（老板 2026-12-13 令）；页签左右键即时切换、OK=焦点下移进按钮行。
+
+    private void ShowDiagPage() => ShowDiagPageTab(0, focusTab: true); // 默认焦点落页签行（老板 2026-12-13 令：光标默认落点应在切换页签那一行）
+
+    private void ShowDiagPageTab(int tab, bool focusTab)
     {
         EnforceSingleWindow(); // #64 窗口唯一令：开新先关旧
         try
         {
-            var path = new Java.IO.File(FilesDir, "taolive_crash.log");
-            if (!path.Exists()) { ShowToast("暂无运行台账"); return; }
-            var (box, pad) = BuildOverlayPanel("运行统计（近期）", "统计中…", out var scroll);
+            _diagPageTab = tab;
+            var box = new LinearLayout(this) { Orientation = Orientation.Vertical };
+            int pad = Dp(24);
+            box.SetPadding(pad, pad, pad, pad);
+            box.SetBackgroundColor(InkTranslucency.PanelColorDeep(this)); // 全屏深底页（与进阶调优同构）
+
+            var title = new TextView(this) { Text = "诊 断", TextSize = UiScale.Title, Gravity = GravityFlags.Center };
+            title.SetTextColor(InkTranslucency.TextPrimary(this));
+            InkTranslucency.ApplyReadabilityShadow(title);
+            box.AddView(title, new LinearLayout.LayoutParams(-1, -2) { BottomMargin = Dp(8) });
+
+            // 页签行：三页签等宽对称，选中=白粗体＋纸白描边极淡底（同设置面板行焦点同构）
+            _diagTab0 = MakeDiagTab("运行台账", 0);
+            _diagTab1 = MakeDiagTab("崩溃日志", 1);
+            _diagTab2 = MakeDiagTab("自诊断", 2);
+            var tabs = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+            tabs.AddView(_diagTab0, new LinearLayout.LayoutParams(0, -2, 1f) { RightMargin = Dp(6) });
+            tabs.AddView(_diagTab1, new LinearLayout.LayoutParams(0, -2, 1f) { RightMargin = Dp(6) });
+            tabs.AddView(_diagTab2, new LinearLayout.LayoutParams(0, -2, 1f));
+            box.AddView(tabs, new LinearLayout.LayoutParams(-1, -2) { BottomMargin = Dp(8) });
+
+            var scroll = new ScrollView(this);
+            var body = new TextView(this) { Text = "读取中…", TextSize = UiScale.Caption };
+            body.SetTextIsSelectable(false);
+            body.Focusable = false; // 正文不抢焦点，焦点只在页签/按钮间转
+            body.SetTextColor(InkTranslucency.TextPrimary(this));
+            InkTranslucency.ApplyReadabilityShadow(body);
+            scroll.AddView(body);
+            box.AddView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f)); // 权重铺满
+            _diagPageScroll = scroll;
+
+            // 按钮行照各页签现状（60dp、宽度均分、危险/改动项朱砂焦点）
             var btns = new LinearLayout(this) { Orientation = Orientation.Horizontal };
-            var close = new TextView(this) { Text = "关闭", Gravity = GravityFlags.Center };
-            close.SetPadding(pad, Dp(14), pad, Dp(14));
-            close.Click += (_, _) => CloseCrashPanel();
-            StyleOverlayButton(close, InkTranslucency.FocusDrawable());
-            int btnH = Dp(60); // #70 口径归一后实值直出：52dp 装不下 22sp 文字+28dp 内边距，抬到 60dp 保字完整
-            btns.AddView(close, new LinearLayout.LayoutParams(-1, btnH));
-            box.AddView(btns, new LinearLayout.LayoutParams(-1, -2) { TopMargin = pad });
-
-            var overlay = new FrameLayout(this) { Clickable = true, LongClickable = true }; // 吃掉触摸防穿透
-            overlay.SetBackgroundColor(InkTranslucency.PanelColor(this));
-            overlay.AddView(box, new FrameLayout.LayoutParams(-1, -1));
-            _crashOverlay = overlay;
-            _crashScroll = scroll;
-            _crashCloseBtn = close;
-            _root.AddView(overlay, new FrameLayout.LayoutParams(-1, -1));
-            CloseSettingsPanel();
-            close.RequestFocus();
-            // 读盘+解析后台走（#23）：1MB 尾扫不占主线程，读前先判文件还在（可能被一键清理删掉）。
-            // 2026-12-12 日志瘦身令：统计只算必要日志（详级过滤）
-            LoadOverlayBodyAsync(scroll, () =>
-                BuildRunStats(DiagLog.FilterEssential(System.IO.File.Exists(path.AbsolutePath!) ? ReadLogTail(path.AbsolutePath!, 1024 * 1024) : "（暂无运行台账）")),
-                "统计中…", () => ReferenceEquals(_crashOverlay, overlay));
-        }
-        catch { ShowToast("统计读取失败"); }
-    }
-
-
-    private void ShowCrashLog()
-    {
-        EnforceSingleWindow(); // #64 窗口唯一令：开新先关旧
-        try
-        {
-            var path = new Java.IO.File(FilesDir, "taolive_crash.log");
-            if (!path.Exists()) { ShowToast("暂无崩溃日志"); return; } // 空态提示
-            var (box, pad) = BuildOverlayPanel($"崩溃日志（全屏）· {CrashNet.VersionTag()}", "读取中…", out var scroll);
-            var btns = new LinearLayout(this) { Orientation = Orientation.Horizontal };
-            var clean = new TextView(this) { Text = "一键清理", Gravity = GravityFlags.Center };
-            clean.SetPadding(pad, Dp(14), pad, Dp(14));
-            clean.Click += (_, _) =>
+            int btnH = Dp(60);
+            _diagPageBtnA = null;
+            _diagPageBtnB = null;
+            if (_diagPageTab == 0)
             {
-                // 直接清理（老板令 2026-12-07「询问框可以直接去掉 清理就直接清理即可」）：二次确认浮层拆除
-                try { System.IO.File.Delete(path.AbsolutePath!); ShowToast("崩溃日志已清空"); }
-                catch { ShowToast("清理失败，请重试"); }
-                CloseCrashPanel();
-            };
-            var close = new TextView(this) { Text = "关闭", Gravity = GravityFlags.Center };
-            close.SetPadding(pad, Dp(14), pad, Dp(14));
-            close.Click += (_, _) => CloseCrashPanel();
-            clean.Id = View.GenerateViewId();
-            close.Id = View.GenerateViewId();
-            clean.NextFocusRightId = close.Id; // 左右键显式互指，不靠焦点搜索
-            close.NextFocusLeftId = clean.Id;
-            StyleOverlayButton(clean, InkTranslucency.AccentFocusDrawable()); // 一键清理=朱砂（危险项）
-            StyleOverlayButton(close, InkTranslucency.FocusDrawable()); // 关闭=纸白
-            int btnH = Dp(60); // 按钮行固定底栏，不论日志多少行按钮始终在屏幕底部；#70 口径归一后实值直出，抬到 60dp 保字完整
-            btns.AddView(clean, new LinearLayout.LayoutParams(0, btnH, 1f));
-            btns.AddView(close, new LinearLayout.LayoutParams(0, btnH, 1f));
+                // 运行台账：只读聚合，无清理键防误操作，只挂「关闭」全宽
+                var close = MakeDiagButton("关闭", CloseDiagPage, danger: false);
+                btns.AddView(close, new LinearLayout.LayoutParams(-1, btnH));
+                _diagPageBtnA = close;
+            }
+            else if (_diagPageTab == 1)
+            {
+                // 崩溃日志：「一键清理」（朱砂）直接清空不二次确认（老板 12-07 令）＋「关闭」
+                var clean = MakeDiagButton("一键清理", CleanCrashLog, danger: true);
+                var close = MakeDiagButton("关闭", CloseDiagPage, danger: false);
+                clean.NextFocusRightId = close.Id; // 左右键显式互指，不靠焦点搜索
+                close.NextFocusLeftId = clean.Id;
+                btns.AddView(clean, new LinearLayout.LayoutParams(0, btnH, 1f));
+                btns.AddView(close, new LinearLayout.LayoutParams(0, btnH, 1f));
+                _diagPageBtnA = clean;
+                _diagPageBtnB = close;
+            }
+            else
+            {
+                // 自诊断：「导出日志」＋「关闭」
+                var export = MakeDiagButton("导出日志", ExportDiagLog, danger: false);
+                var close = MakeDiagButton("关闭", CloseDiagPage, danger: false);
+                export.NextFocusRightId = close.Id;
+                close.NextFocusLeftId = export.Id;
+                btns.AddView(export, new LinearLayout.LayoutParams(0, btnH, 1f));
+                btns.AddView(close, new LinearLayout.LayoutParams(0, btnH, 1f));
+                _diagPageBtnA = export;
+                _diagPageBtnB = close;
+            }
             box.AddView(btns, new LinearLayout.LayoutParams(-1, -2) { TopMargin = pad });
 
             var overlay = new FrameLayout(this) { Clickable = true, LongClickable = true }; // 吃掉触摸防穿透
-            overlay.SetBackgroundColor(InkTranslucency.PanelColor(this));
+            overlay.SetBackgroundColor(InkTranslucency.PanelColorDeep(this));
             overlay.AddView(box, new FrameLayout.LayoutParams(-1, -1));
-            _crashOverlay = overlay;
-            _crashScroll = scroll;
-            _crashCleanBtn = clean;
-            _crashCloseBtn = close;
+            _diagPageOverlay = overlay;
             _root.AddView(overlay, new FrameLayout.LayoutParams(-1, -1));
             CloseSettingsPanel(); // 打开日志页即收起设置页，两层页面不叠显
-            close.RequestFocus(); // 默认焦点落「关闭」——防误清日志
-            // 读盘后台走（#23）：64KB 尾扫+截断不占主线程。
-            // 2026-12-12 日志瘦身令：详级行（设计内降级/兜底）页面不显示，只显示必要；导出快照仍全量。
-            LoadOverlayBodyAsync(scroll, () =>
+            if (focusTab)
             {
-                var text = ReadLogTail(path.AbsolutePath!, 64 * 1024);
-                if (text.Length > 16000) text = "…\n" + text[^16000..];
-                return DiagLog.FilterEssential(text); // 详级过滤：页面只显示必要
-            }, "读取中…", () => ReferenceEquals(_crashOverlay, overlay));
+                (_diagPageTab switch
+                {
+                    1 => _diagTab1,
+                    2 => _diagTab2,
+                    _ => _diagTab0,
+                })?.RequestFocus();
+            }
+            else
+            {
+                _diagPageBtnB?.RequestFocus(); // 默认焦点落「关闭」防误清（照代码现状）
+            }
+            LoadDiagBody();
         }
-        catch { ShowToast("日志读取失败"); }
+        catch (Exception ex) { CrashNet.Record($"[诊断] 打开失败：{ex.Message}", detail: true); ShowToast("诊断打开失败"); }
     }
 
-    private void CloseCrashPanel()
+    /// <summary>页签视图：当前页签=金色加粗（不画框）；未选=次级字；光标=纸白描边加强皮；点按即切。</summary>
+    private TextView MakeDiagTab(string label, int idx)
     {
-        CloseCrashOverlayOnly();
+        var t = new TextView(this) { Text = label, TextSize = UiScale.Item, Gravity = GravityFlags.Center };
+        t.SetSingleLine(true);
+        t.Clickable = true;
+        t.Focusable = true;
+        t.Click += (_, _) => DiagTabSwitch(idx);
+        StyleDiagTab(t, idx);
+        return t;
+    }
+
+    private void StyleDiagTab(TextView t, int idx)
+    {
+        bool cur = _diagPageTab == idx;
+        var strong = StrongFocusDrawable(); // 光标系：纸白描边框
+        t.Background = null; // 当前页签=金色加粗文字标记，不画框（与光标框分开）
+        t.SetTextColor(Color.ParseColor(cur ? InkTranslucency.CurrentGold : InkTranslucency.TextSecondary));
+        t.SetTypeface(t.Typeface, cur ? TypefaceStyle.Bold : TypefaceStyle.Normal);
+        InkTranslucency.ApplyReadabilityShadow(t);
+        t.FocusChange += (_, e) =>
+        {
+            if (e.HasFocus) { t.Background = strong; t.SetTextColor(Color.ParseColor("#F7F5EE")); t.SetTypeface(t.Typeface, TypefaceStyle.Bold); }
+            else { StyleDiagTab(t, idx); }
+        };
+    }
+
+    /// <summary>页签左右键即时切换（到头即停）；切换即重建正文与按钮行，焦点保持在页签行。</summary>
+    private void DiagTabSwitch(int idx)
+    {
+        int next = Math.Min(2, Math.Max(0, idx));
+        if (next == _diagPageTab && _diagPageOverlay is not null) return;
+        ShowDiagPageTab(next, focusTab: true);
+    }
+
+    /// <summary>页签行左右键入口（MainActivity 键位分发调用）：当前焦点在页签上时切页签。</summary>
+    private void DiagTabMove(int dir) => DiagTabSwitch(_diagPageTab + dir);
+
+    private TextView MakeDiagButton(string label, Action onClick, bool danger)
+    {
+        int pad = Dp(24);
+        var b = new TextView(this) { Text = label, Gravity = GravityFlags.Center };
+        b.SetPadding(pad, Dp(14), pad, Dp(14));
+        b.Click += (_, _) => onClick();
+        b.Id = View.GenerateViewId();
+        StyleOverlayButton(b, danger ? InkTranslucency.AccentFocusDrawable() : InkTranslucency.FocusDrawable());
+        return b;
+    }
+
+    private void CleanCrashLog()
+    {
+        // 直接清理（老板令 2026-12-07「询问框可以直接去掉 清理就直接清理即可」）：不二次确认
+        try
+        {
+            var path = new Java.IO.File(FilesDir, "taolive_crash.log");
+            if (path.Exists()) System.IO.File.Delete(path.AbsolutePath!);
+            ShowToast("崩溃日志已清空");
+        }
+        catch { ShowToast("清理失败，请重试"); }
+        CloseDiagPage();
+    }
+
+    private void ExportDiagLog()
+    {
+        // 导出快照后台组装（#23 同条款：快照含 256KB 日志尾扫，不占主线程）
+        _ = Task.Run(() =>
+        {
+            var path = DiagLog.Export(ApplicationContext!, BuildDiagSnapshot());
+            CrashNet.Record(path is null ? "[诊断] 导出失败" : $"[诊断] 已导出：{path}");
+            _main.Post(() => ShowToast(path is null ? "导出失败，请重试" : "已导出到文件管理器可见目录"));
+        });
+    }
+
+    private void CloseDiagPage()
+    {
+        CloseDiagPageOverlayOnly();
         OpenSettingsPanel();
     }
 
-    /// <summary>#64 窗口唯一令：崩溃/运行统计面板纯关闭（不回设置页），供统一闸复用。</summary>
-    private void CloseCrashOverlayOnly()
+    /// <summary>#64 窗口唯一令：诊断页纯关闭（不回设置页），供统一闸复用。</summary>
+    private void CloseDiagPageOverlayOnly()
     {
-        if (_crashOverlay is null) return;
-        _root.RemoveView(_crashOverlay);
-        _crashOverlay.Dispose();
-        _crashOverlay = null;
-        _crashScroll = null;
-        _crashCleanBtn = null;
-        _crashCloseBtn = null;
+        if (_diagPageOverlay is null) return;
+        _root.RemoveView(_diagPageOverlay);
+        _diagPageOverlay.Dispose();
+        _diagPageOverlay = null;
+        _diagPageScroll = null;
+        _diagPageBtnA = null;
+        _diagPageBtnB = null;
+        _diagTab0 = null;
+        _diagTab1 = null;
+        _diagTab2 = null;
+    }
+
+    /// <summary>按页签装载正文（后台读盘解析 #23；面板先开先关：回帖前校验面板还开着，关了就丢弃结果）。</summary>
+    private void LoadDiagBody()
+    {
+        var scroll = _diagPageScroll;
+        if (scroll is null) return;
+        int tab = _diagPageTab;
+        if (tab == 0)
+        {
+            var path = new Java.IO.File(FilesDir, "taolive_crash.log");
+            string seed = path.Exists() ? "统计中…" : "（暂无运行台账）";
+            if (scroll.GetChildAt(0) is TextView tv0) tv0.Text = seed;
+            if (!path.Exists()) return;
+            _ = Task.Run(() =>
+            {
+                var stats = BuildRunStats(DiagLog.FilterEssential(
+                    System.IO.File.Exists(path.AbsolutePath!) ? ReadLogTail(path.AbsolutePath!, 1024 * 1024) : "（暂无运行台账）"));
+                Java.Lang.ICharSequence seq = new Java.Lang.String(stats);
+                _main.Post(() =>
+                {
+                    try { if (_diagPageOverlay != null && _diagPageTab == 0 && scroll.GetChildAt(0) is TextView tv) tv.TextFormatted = seq; }
+                    catch { /* 面板已关：结果丢弃 */ }
+                });
+            });
+        }
+        else if (tab == 1)
+        {
+            var path = new Java.IO.File(FilesDir, "taolive_crash.log");
+            if (!path.Exists()) { if (scroll.GetChildAt(0) is TextView tv1) tv1.Text = "（暂无崩溃日志）"; return; }
+            if (scroll.GetChildAt(0) is TextView tv1b) tv1b.Text = "读取中…";
+            _ = Task.Run(() =>
+            {
+                Java.Lang.ICharSequence? seq = null;
+                try
+                {
+                    var text = ReadLogTail(path.AbsolutePath!, 64 * 1024);
+                    if (text.Length > 16000) text = "…" + text[^16000..];
+                    seq = FormatCrashLogLines(DiagLog.FilterEssential(text)); // 详级过滤：页面只显示必要
+                }
+                catch (Exception ex) { seq = new Java.Lang.String("读取失败：" + ex.Message); }
+                var captured = seq;
+                _main.Post(() =>
+                {
+                    try { if (_diagPageOverlay != null && _diagPageTab == 1 && scroll.GetChildAt(0) is TextView tv) tv.TextFormatted = captured!; }
+                    catch { /* 面板已关：结果丢弃 */ }
+                });
+            });
+        }
+        else
+        {
+            if (scroll.GetChildAt(0) is TextView tv2) tv2.Text = "诊断中…";
+            _ = Task.Run(() =>
+            {
+                Java.Lang.ICharSequence seq;
+                try { seq = BuildDiagCheckLines(); }
+                catch (Exception ex) { seq = new Java.Lang.String("诊断失败：" + ex.Message); }
+                _main.Post(() =>
+                {
+                    try { if (_diagPageOverlay != null && _diagPageTab == 2 && scroll.GetChildAt(0) is TextView tv) tv.TextFormatted = seq; }
+                    catch { /* 面板已关：结果丢弃 */ }
+                });
+            });
+        }
+    }
+
+    /// <summary>崩溃日志级别着色（v20 第 2 项）：时间戳灰 #77828F，级别字母粗体着色——
+    /// I=蓝 #5E9EDE、W=金 #C9A86A、E=橙红 #E07856；级别按行内容现判（台账无级别标记，按既有打点词归类）。</summary>
+    private static Android.Text.ISpannable FormatCrashLogLines(string text)
+    {
+        var sb = new Android.Text.SpannableStringBuilder();
+        var spans = new List<(int Start, int End, Android.Graphics.Color Color)>();
+        foreach (var raw in text.Split('\n'))
+        {
+            var line = raw.TrimEnd();
+            if (line.Length == 0) { sb.Append('\n'); continue; }
+            // 行格式「yyyy-MM-dd HH:mm:ss  正文」：时间戳 19 位灰显
+            string ts = "", rest = line;
+            if (line.Length > 20 && line[19] == ' ')
+            {
+                ts = line[..19];
+                rest = line[19..].TrimStart();
+            }
+            char lv;
+            if (line.Contains("未捕获异常", StringComparison.Ordinal) || line.Contains("(player error", StringComparison.Ordinal)
+                || line.Contains("[ConnectFailure]", StringComparison.Ordinal) || line.Contains("失败", StringComparison.Ordinal)
+                || line.Contains("异常", StringComparison.Ordinal) || line.Contains("错误", StringComparison.Ordinal)) lv = 'E';
+            else if (line.Contains("退避", StringComparison.Ordinal) || line.Contains("停滞", StringComparison.Ordinal)
+                || line.Contains("黑屏", StringComparison.Ordinal) || line.Contains("疑点", StringComparison.Ordinal)
+                || line.Contains("暂缓", StringComparison.Ordinal) || line.Contains("未成", StringComparison.Ordinal)
+                || line.Contains("降级", StringComparison.Ordinal) || line.Contains("重试", StringComparison.Ordinal)
+                || line.Contains("跳过", StringComparison.Ordinal)) lv = 'W';
+            else lv = 'I';
+            int start = sb.Length();
+            if (ts.Length > 0)
+            {
+                sb.Append(ts);
+                spans.Add((start, sb.Length(), Android.Graphics.Color.ParseColor("#77828F")));
+                sb.Append("  ");
+            }
+            int lvStart = sb.Length();
+            sb.Append($"[{lv}]");
+            spans.Add((lvStart, sb.Length(), Android.Graphics.Color.ParseColor(lv switch { 'E' => "#E07856", 'W' => "#C9A86A", _ => "#5E9EDE" })));
+            sb.Append("  ");
+            sb.Append(rest);
+            sb.Append('\n');
+        }
+        foreach (var (s, e, c) in spans)
+            sb.SetSpan(new Android.Text.Style.ForegroundColorSpan(c), s, e, Android.Text.SpanTypes.ExclusiveInclusive);
+        return sb;
+    }
+
+    /// <summary>自诊断检查行（v20 第 5 项，内容照手机真机截图）：逐项 ✓=绿 #7ED182、!=金 #C9A86A。
+    /// 数据照旧全部经现有公开接口/公开成员取数（BuildDiagSnapshot 同源），只换呈现。</summary>
+    private Android.Text.ISpannable BuildDiagCheckLines()
+    {
+        var sb = new Android.Text.SpannableStringBuilder();
+        var spans = new List<(int Start, int End, Android.Graphics.Color Color)>();
+        foreach (var raw in BuildDiagSnapshot().Split('\n'))
+        {
+            var line = raw.Trim();
+            if (line.Length == 0 || line.StartsWith("══", StringComparison.Ordinal) || line.StartsWith("——", StringComparison.Ordinal)) continue;
+            string mark;
+            if (line.StartsWith("网络", StringComparison.Ordinal)) mark = line.Contains("就绪", StringComparison.Ordinal) ? "✓" : "!";
+            else if (line.StartsWith("播放", StringComparison.Ordinal)) mark = line.Contains("当前无会话", StringComparison.Ordinal) ? "!" : "✓";
+            else if (line.StartsWith("内核", StringComparison.Ordinal)) mark = line.Contains("红", StringComparison.Ordinal) || line.Contains("灰", StringComparison.Ordinal) ? "!" : "✓";
+            else if (line.StartsWith("运行日志", StringComparison.Ordinal)) mark = line.Contains("取流失败 0 条", StringComparison.Ordinal) && line.Contains("未捕获异常 0 条", StringComparison.Ordinal) ? "✓" : "!";
+            else mark = "✓"; // 版本/时钟/加工站账：读出即正常
+            int start = sb.Length();
+            sb.Append(mark);
+            spans.Add((start, sb.Length(), Android.Graphics.Color.ParseColor(mark == "✓" ? "#7ED182" : "#C9A86A")));
+            sb.Append(' ');
+            sb.Append(line);
+            sb.Append('\n');
+        }
+        foreach (var (s, e, c) in spans)
+            sb.SetSpan(new Android.Text.Style.ForegroundColorSpan(c), s, e, Android.Text.SpanTypes.ExclusiveInclusive);
+        return sb;
     }
 
     /// <summary>子页面板骨架：标题 + 权重铺满的滚动正文 + 统一内边距。按钮行由各页自挂（键位各不同）。</summary>
@@ -805,33 +1253,13 @@ public partial class MainActivity
         return (box, pad);
     }
 
-    /// <summary>
-    /// 日志正文后台装载（真机反馈批#23，老板令「一定不能卡线程」）：点开先出占位文案，
-    /// 读盘+解析全在后台线程，主线程只收结果刷新——运行统计/崩溃日志/自诊断三页共用。
-    /// 面板先开先关（读盘期间关闭）：回帖前校验面板还开着，关了就丢弃结果不碰已释放视图。
-    /// </summary>
-    private void LoadOverlayBodyAsync(ScrollView scroll, Func<string> build, string placeholder, Func<bool> panelOpen)
-    {
-        if (scroll.GetChildAt(0) is TextView bodyView) bodyView.Text = placeholder;
-        _ = Task.Run(() =>
-        {
-            string text;
-            try { text = build(); }
-            catch (Exception ex) { text = "读取失败：" + ex.Message; }
-            _main.Post(() =>
-            {
-                try { if (panelOpen() && scroll.GetChildAt(0) is TextView tv) tv.Text = text; }
-                catch { /* 面板已关：结果丢弃 */ }
-            });
-        });
-    }
-
     /// <summary>自管面板按钮统一描边（崩溃日志/自诊断/进阶调优共用，ui-remote 归一条款）。</summary>
     private void StyleOverlayButton(TextView b, GradientDrawable focusDrawable)
     {
         var idleBg = new ColorDrawable(Color.Argb(96, InkTranslucency.InkR, InkTranslucency.InkG, InkTranslucency.InkB));
         b.Focusable = true;
         b.Clickable = true;
+        b.TextSize = UiScale.SubTitle; // 按钮=小标题档（老板 2026-12-13 统一字阶令），覆盖创建处旧字号，全软件按钮一档
         b.Background = idleBg;
         b.SetTextColor(Color.ParseColor(InkTranslucency.TextSecondary));
         InkTranslucency.ApplyReadabilityShadow(b);
@@ -842,73 +1270,6 @@ public partial class MainActivity
         };
     }
 
-    // —— 自诊断（S3 口径）：五类现成数据只读一页 + 导出 ——
-
-    private void ShowDiagPanel()
-    {
-        EnforceSingleWindow(); // #64 窗口唯一令：开新先关旧
-        try
-        {
-            var (box, pad) = BuildOverlayPanel("自诊断（只读）", "诊断中…", out var scroll);
-            var btns = new LinearLayout(this) { Orientation = Orientation.Horizontal };
-            var export = new TextView(this) { Text = "导出日志", Gravity = GravityFlags.Center };
-            export.SetPadding(pad, Dp(14), pad, Dp(14));
-            export.Click += (_, _) =>
-            {
-                // 导出快照后台组装（#23 同条款：快照含 256KB 日志尾扫，不占主线程）
-                _ = Task.Run(() =>
-                {
-                    var path = DiagLog.Export(ApplicationContext!, BuildDiagSnapshot());
-                    CrashNet.Record(path is null ? "[诊断] 导出失败" : $"[诊断] 已导出：{path}");
-                    _main.Post(() => ShowToast(path is null ? "导出失败，请重试" : "已导出到文件管理器可见目录"));
-                });
-            };
-            var close = new TextView(this) { Text = "关闭", Gravity = GravityFlags.Center };
-            close.SetPadding(pad, Dp(14), pad, Dp(14));
-            close.Click += (_, _) => CloseDiagPanel();
-            export.Id = View.GenerateViewId();
-            close.Id = View.GenerateViewId();
-            export.NextFocusRightId = close.Id;
-            close.NextFocusLeftId = export.Id;
-            StyleOverlayButton(export, InkTranslucency.FocusDrawable());
-            StyleOverlayButton(close, InkTranslucency.FocusDrawable());
-            int btnH = Dp(60); // #70 口径归一后实值直出：52dp 装不下 22sp 文字+28dp 内边距，抬到 60dp 保字完整
-            btns.AddView(export, new LinearLayout.LayoutParams(0, btnH, 1f));
-            btns.AddView(close, new LinearLayout.LayoutParams(0, btnH, 1f));
-            box.AddView(btns, new LinearLayout.LayoutParams(-1, -2) { TopMargin = pad });
-            var overlay = new FrameLayout(this) { Clickable = true, LongClickable = true };
-            overlay.SetBackgroundColor(InkTranslucency.PanelColor(this));
-            overlay.AddView(box, new FrameLayout.LayoutParams(-1, -1));
-            _diagOverlay = overlay;
-            _diagScroll = scroll;
-            _diagExportBtn = export;
-            _diagCloseBtn = close;
-            _root.AddView(overlay, new FrameLayout.LayoutParams(-1, -1));
-            CloseSettingsPanel();
-            close.RequestFocus();
-            // 快照组装后台走（#23）：内存探测+256KB 日志尾扫+逐行统计不占主线程
-            LoadOverlayBodyAsync(scroll, BuildDiagSnapshot, "诊断中…", () => ReferenceEquals(_diagOverlay, overlay));
-        }
-        catch (Exception ex) { CrashNet.Record($"[诊断] 打开失败：{ex.Message}", detail: true); ShowToast("诊断打开失败"); }
-    }
-
-    private void CloseDiagPanel()
-    {
-        CloseDiagOverlayOnly();
-        OpenSettingsPanel();
-    }
-
-    /// <summary>#64 窗口唯一令：自诊断面板纯关闭（不回设置页），供统一闸复用。</summary>
-    private void CloseDiagOverlayOnly()
-    {
-        if (_diagOverlay is null) return;
-        _root.RemoveView(_diagOverlay);
-        _diagOverlay.Dispose();
-        _diagOverlay = null;
-        _diagScroll = null;
-        _diagExportBtn = null;
-        _diagCloseBtn = null;
-    }
 
     // —— 关于面板（v47 开源合规）：Apache-2.0 许可文本只读一页，来源随包 Assets/NOTICE.txt ——
 
@@ -1123,20 +1484,6 @@ public partial class MainActivity
         catch { /* 内核未就绪不挡改档存档 */ }
     }
 
-    private static int NextStep(int[] steps, int current, bool zeroAsUnlimited)
-    {
-        for (int i = 0; i < steps.Length; i++)
-            if (Rank(steps[i], zeroAsUnlimited) > Rank(current, zeroAsUnlimited)) return steps[i];
-        return steps[^1]; // 到最大档即停（边界限位，不回绕）
-    }
-
-    private static int PrevStep(int[] steps, int current, bool zeroAsUnlimited)
-    {
-        for (int i = steps.Length - 1; i >= 0; i--)
-            if (Rank(steps[i], zeroAsUnlimited) < Rank(current, zeroAsUnlimited)) return steps[i];
-        return steps[0]; // 到最小档即停
-    }
-
     private void ShowAdvancedTuningPanel()
     {
         EnforceSingleWindow(); // #64 窗口唯一令：开新先关旧
@@ -1146,146 +1493,170 @@ public partial class MainActivity
             int padAdv = Dp(24);
             box.SetPadding(padAdv, padAdv, padAdv, padAdv);
             box.SetBackgroundColor(InkTranslucency.PanelColorDeep(this)); // 底色加深一档，不跟画面亮度走
-            var title = new TextView(this) { Text = "进阶调优", TextSize = UiScale.Title };
+            var title = new TextView(this) { Text = "进阶调优", TextSize = UiScale.Title, Gravity = GravityFlags.Center };
             title.SetTextColor(InkTranslucency.TextPrimary(this));
             InkTranslucency.ApplyReadabilityShadow(title);
-            box.AddView(title, new LinearLayout.LayoutParams(-2, -2) { BottomMargin = Dp(10) });
+            box.AddView(title, new LinearLayout.LayoutParams(-1, -2) { BottomMargin = Dp(8) });
 
             var scroll = new ScrollView(this);
             var body = new LinearLayout(this) { Orientation = Orientation.Vertical };
             scroll.AddView(body);
             box.AddView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
             _advScroll = scroll;
-            _advCells.Clear(); // 重建面板即重建焦点序列（窗口唯一令，旧面板已随关随清）
-            _advCellSteps.Clear(); // 切档账同步清（与 _advCells 平行）
+            _advKnobs.Clear(); // 重建面板即重建焦点序列（窗口唯一令，旧面板已随关随清）
 
-            var refreshers = new List<Action>();
-            int rowCounter = 0; // 行号账：档位行/动作行各占一行，还原/关闭同行
-
-            // 档位选择交互（2026-12-08 老板令「操作模式都改成档位选择」）：每行=「名称（默认 X）：当前值」，
-            // 确认键/右键=下一档、左键=上一档（循环回绕，与画质档位行同口径）；上下键=跨行。
-            // 焦点态朱砂底（StyleOverlayButton），值即时刷新即时生效；单页压缩：说明与值同行，无独立说明行。
-            void AddPreset(string desc, int[] steps, Func<string> valueText, Action<int> set, Func<int> cur, bool zeroAsUnlimited = false)
+            // 一行式旋钮（v20 改版 2026-12-13 老板令）：每旋钮一行，左说明文本（名称＋默认值），
+            // 右侧全部档位平铺横排、当前档纸白描边高亮，不折叠不下拉不展开铺行；
+            // 左右键在行内选项间移动预览档（临时纸白预览、不落账、到头即停），OK 选中即生效落账；
+            // 上下键换行（未确认的预览回退到生效档）；进页焦点落「关闭」，按上键进旋钮区末行。
+            void AddKnob(string desc, int[] steps, Func<string> valueText, Action<int> set, Func<int> cur, bool zeroAsUnlimited = false)
             {
-                var cell = new TextView(this) { Gravity = GravityFlags.CenterVertical };
-                cell.TextSize = UiScale.Item;
-                cell.SetTextColor(Color.ParseColor("#F7F5EE"));
-                InkTranslucency.ApplyReadabilityShadow(cell);
-                cell.SetPadding(Dp(24), Dp(6), Dp(24), Dp(6)); // 12-11 分块令：行上下距 7→6，给分组标题腾空间保证一屏装下
-                StyleOverlayButton(cell, InkTranslucency.AccentFocusDrawable()); // 焦点态加重：朱砂底
+                var row = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+                row.SetGravity(GravityFlags.CenterVertical); // LinearLayout.Gravity 绑定只读，走 SetGravity
+                row.SetPadding(Dp(12), Dp(3), Dp(12), Dp(3));
+                row.Focusable = true;
+                row.Clickable = true;
 
-                void Step(int dir)
+                var name = new TextView(this) { Text = desc, TextSize = UiScale.Caption, Gravity = GravityFlags.CenterVertical };
+                name.SetTextColor(Color.ParseColor("#F7F5EE"));
+                InkTranslucency.ApplyReadabilityShadow(name);
+                name.SetSingleLine(true);
+                name.Ellipsize = Android.Text.TextUtils.TruncateAt.End; // 三档兼容令：名称单行不换行，超宽省略号不挤破档位区
+                row.AddView(name, new LinearLayout.LayoutParams(-2, -2));
+
+                var optsHost = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+                optsHost.SetGravity(GravityFlags.CenterVertical); // LinearLayout.Gravity 绑定只读，走 SetGravity
+                optsHost.SetPadding(Dp(8), 0, 0, 0);
+                row.AddView(optsHost, new LinearLayout.LayoutParams(0, -2, 1f)); // 右侧档位区占满余宽
+
+                var optViews = new List<TextView>();
+                var idleBg = new GradientDrawable();
+                idleBg.SetShape(ShapeType.Rectangle);
+                idleBg.SetCornerRadius(Dp(999));
+                idleBg.SetStroke(1, Color.Argb(56, InkTranslucency.PaperR, InkTranslucency.PaperG, InkTranslucency.PaperB));
+                var curBg = InkTranslucency.FocusDrawable(); // 当前档/预览档=纸白描边＋极淡底
+
+                for (int i = 0; i < steps.Length; i++)
+                {
+                    var o = new TextView(this) { Text = KnobOptionText(steps[i], zeroAsUnlimited), TextSize = UiScale.Caption, Gravity = GravityFlags.Center };
+                    o.SetSingleLine(true);
+                    o.Ellipsize = Android.Text.TextUtils.TruncateAt.End; // 三档兼容令：内容不换行，极端窄格走省略号不破版
+                    o.SetPadding(Dp(7), Dp(1), Dp(7), Dp(1));
+                    // 老板 2026-12-13 令：档位胶囊按实际空间自适应——均分剩余宽度铺满整行，大中小三档都铺满，不挤在右边
+                    optsHost.AddView(o, new LinearLayout.LayoutParams(0, -2, 1f) { LeftMargin = Dp(3), RightMargin = Dp(3) });
+                    optViews.Add(o);
+                }
+
+                var knob = new AdvKnobRow
+                {
+                    Row = row,
+                    Opts = optViews,
+                    Steps = steps,
+                    Cur = cur,
+                    Set = v => { set(v); SaveAdvancedTuning(); },
+                    ZeroAsUnlimited = zeroAsUnlimited,
+                    Preview = 0,
+                };
+                knob.Render = () =>
                 {
                     int ci = Array.FindIndex(steps, s => Rank(s, zeroAsUnlimited) == Rank(cur(), zeroAsUnlimited));
                     if (ci < 0) ci = 0;
-                    int ni = (ci + dir + steps.Length) % steps.Length; // 档位循环：到尾回首档（与画质档位行一致）
-                    set(steps[ni]);
-                    SaveAdvancedTuning();
-                    Refresh();
-                }
-                cell.Click += (_, _) => Step(1); // 确认键=下一档
-                cell.Text = $"{valueText()}（{desc}）";
-                body.AddView(cell, new LinearLayout.LayoutParams(-1, -2) { TopMargin = Dp(2) });
-                _advCells.Add(cell);
-                _advCellSteps.Add(Step); // 左右键切档由 AdvFocusMove 消费（UI 焦点不动；委托挂 C# 侧平行账，不挂 Tag）
-                _advCellRow.Add(rowCounter++);
-
-                void Refresh() => cell.Text = $"{valueText()}（{desc}）";
-                refreshers.Add(Refresh);
-                Refresh();
+                    for (int i = 0; i < optViews.Count; i++)
+                    {
+                        bool isCur = i == ci; // 当前档：金色加粗常驻标记（不画框，与光标框分开——老板 2026-12-13 令）
+                        bool isPreview = i == knob.Preview; // 预览档：光标系纸白描边框
+                        var o = optViews[i];
+                        o.Background = isPreview ? curBg : (Drawable)idleBg;
+                        o.SetTextColor(Color.ParseColor(isCur || isPreview ? InkTranslucency.CurrentGold : InkTranslucency.TextSecondary));
+                        o.SetTypeface(o.Typeface, isCur || isPreview ? TypefaceStyle.Bold : TypefaceStyle.Normal);
+                    }
+                };
+                knob.Preview = Math.Max(0, Array.FindIndex(steps, s => Rank(s, zeroAsUnlimited) == Rank(cur(), zeroAsUnlimited)));
+                row.Click += (_, _) => CommitKnob(knob); // OK=选中即生效并落账
+                body.AddView(row, new LinearLayout.LayoutParams(-1, -2) { TopMargin = Dp(2) });
+                _advKnobs.Add(knob);
+                knob.Render();
             }
 
-            // 12-11 老板令「进阶调优内的旋钮也应该做 按类分块 优化空间」（双线同步令，与手机端同口径）：
-            // 旋钮按类分组，轻量小标题；标题不进焦点序列（_advCells 不收），上下键跨行账不受影响。
-            void AddSectionHeader(string title)
+            // 旋钮账（vc12 死旋钮清理令「死的就去掉」）：现役十旋钮全量平铺，四组分类照现状。
+            // 预防换源灵敏度/防快切闸改档后 PushTuningToRuntime 下发 L3（老板 2026-12-02 令「没接线的全部接线」）。
+            void AddSectionHeader(string t)
             {
-                var head = new TextView(this) { Text = title, TextSize = UiScale.Caption };
-                head.SetTextColor(Color.ParseColor("#C9D6E2"));
+                var head = new TextView(this) { Text = t, TextSize = UiScale.SubTitle }; // 分类标题：小标题档（老板 2026-12-13 统一字阶令：标题＞小标题＞内容）
+                head.SetTextColor(InkTranslucency.TextPrimary(this));
+                head.SetTypeface(head.Typeface, TypefaceStyle.Bold);
                 InkTranslucency.ApplyReadabilityShadow(head);
-                head.SetPadding(Dp(24), Dp(6), Dp(24), Dp(2));
+                head.SetSingleLine(true); // 三档兼容令：内容不换行
+                head.Ellipsize = Android.Text.TextUtils.TruncateAt.End;
+                head.SetPadding(Dp(12), Dp(6), Dp(12), Dp(2));
                 body.AddView(head, new LinearLayout.LayoutParams(-1, -2) { TopMargin = Dp(2) });
             }
 
-            // 旋钮账（vc12 死旋钮清理令「死的就去掉」）：自愈门槛/自愈回探/重试节奏/预取库存四行拆除——
-            // 均无现役消费点（详见 vc12 交付单），属性保留仅作 Shim 编译依赖；现役旋钮如下。
-            // 预防换源灵敏度/防快切闸改档后 PushTuningToRuntime 下发 L3（老板 2026-12-02 令「没接线的全部接线」）。
-            // 旋钮⑥口径差修复（方案④，自决=改 UI 说明文案不动内核）：本旋钮实际只喂预防性换源
-            // 触发线（弱灌线=min(7s, 档位×0.5s)），起播定位由内核按源窗口自动取最深、
-            // 不随此档——原「播放落后」行名与说明误导口径，改「预防性换源灵敏度」如实告知。
             AddSectionHeader("换线调度");
-            AddPreset("默认 0",
+            AddKnob("预防换源灵敏度（默认 0）",
                 AdvLagSecSteps,
-                () => $"预防换源灵敏度：{AdvancedTuning.LiveLagSec}",
+                () => $"{AdvancedTuning.LiveLagSec}",
                 v => { AdvancedTuning.Apply(AdvancedTuning.SelfHealFailGate, AdvancedTuning.SelfHealReprobeMs, AdvancedTuning.ListCacheSec, AdvancedTuning.RetryBaseMs, AdvancedTuning.RetryMaxMs, AdvancedTuning.PrefetchWindowSec, v, AdvancedTuning.FailoverCapPerMin); PushTuningToRuntime(); },
                 () => AdvancedTuning.LiveLagSec);
-            AddPreset("默认 10 次/分",
+            AddKnob("防快切闸（默认 10 次/分）",
                 AdvFailoverCapSteps,
-                () => $"防快切闸：{AdvancedTuning.FailoverCapPerMin} 次/分钟",
+                () => $"{AdvancedTuning.FailoverCapPerMin}",
                 v => { AdvancedTuning.Apply(AdvancedTuning.SelfHealFailGate, AdvancedTuning.SelfHealReprobeMs, AdvancedTuning.ListCacheSec, AdvancedTuning.RetryBaseMs, AdvancedTuning.RetryMaxMs, AdvancedTuning.PrefetchWindowSec, AdvancedTuning.LiveLagSec, v); PushTuningToRuntime(); },
                 () => AdvancedTuning.FailoverCapPerMin);
-            // 断流重试次数（老板 12-03 令接回旋钮）：出画后连续致命错误判死档——判据（会话层停止重试收口）
-            // 与提示同吃这一个真实设置变量，不写死（vc12 拆的是死旋钮，本行有现役消费点）。
             AddSectionHeader("断流自救");
-            AddPreset("默认 不限制",
+            AddKnob("断流重试次数（默认 不限制）",
                 AdvFailGateSteps,
-                () => $"断流重试次数：{FailGateText(AdvancedTuning.SelfHealFailGate)}",
+                () => $"{AdvancedTuning.SelfHealFailGate}",
                 v => { AdvancedTuning.Apply(v, AdvancedTuning.SelfHealReprobeMs, AdvancedTuning.ListCacheSec, AdvancedTuning.RetryBaseMs, AdvancedTuning.RetryMaxMs, AdvancedTuning.PrefetchWindowSec, AdvancedTuning.LiveLagSec, AdvancedTuning.FailoverCapPerMin, AdvancedTuning.StarveProbeSec, AdvancedTuning.StarvePreheatSec); PushTuningToRuntime(); },
-                () => AdvancedTuning.SelfHealFailGate, zeroAsUnlimited: true); // 0=不限制哨兵（老板 12-04 令：加 30/不限制两档，默认不限制）
-            // 统一发令处饥饿阈值（老板 2026-12-02 拍板「60s/120s 同意且要加旋钮」）：
-            // 后台四车道（取票＞探活＞预热＞订阅）排队超过阈值即提到最高后台道插队，防高道常满饿死低道
-            AddPreset("默认 60 秒",
+                () => AdvancedTuning.SelfHealFailGate, zeroAsUnlimited: true); // 0=不限制哨兵（老板 12-04 令）
+            AddKnob("探活插队阈值（默认 60 秒）",
                 AdvStarveProbeSteps,
-                () => $"探活插队阈值：{AdvancedTuning.StarveProbeSec} 秒",
+                () => $"{AdvancedTuning.StarveProbeSec}",
                 v => { AdvancedTuning.Apply(AdvancedTuning.SelfHealFailGate, AdvancedTuning.SelfHealReprobeMs, AdvancedTuning.ListCacheSec, AdvancedTuning.RetryBaseMs, AdvancedTuning.RetryMaxMs, AdvancedTuning.PrefetchWindowSec, AdvancedTuning.LiveLagSec, AdvancedTuning.FailoverCapPerMin, v, AdvancedTuning.StarvePreheatSec); PushTuningToRuntime(); },
                 () => AdvancedTuning.StarveProbeSec);
-            AddPreset("默认 120 秒",
+            AddKnob("预热订阅插队阈值（默认 120 秒）",
                 AdvStarvePreheatSteps,
-                () => $"预热订阅插队阈值：{AdvancedTuning.StarvePreheatSec} 秒",
+                () => $"{AdvancedTuning.StarvePreheatSec}",
                 v => { AdvancedTuning.Apply(AdvancedTuning.SelfHealFailGate, AdvancedTuning.SelfHealReprobeMs, AdvancedTuning.ListCacheSec, AdvancedTuning.RetryBaseMs, AdvancedTuning.RetryMaxMs, AdvancedTuning.PrefetchWindowSec, AdvancedTuning.LiveLagSec, AdvancedTuning.FailoverCapPerMin, AdvancedTuning.StarveProbeSec, v); PushTuningToRuntime(); },
                 () => AdvancedTuning.StarvePreheatSec);
-            // 缓冲三档（老板 2026-12-02 定稿接旋钮）：下发走内核 SetBufferConfigAsync，出厂 7s/30s/120s（老板 12-04 令），上限档含不限制
             AddSectionHeader("缓冲水位");
-            AddPreset("默认 7 秒",
+            AddKnob("起播水位（默认 7 秒）",
                 AdvBufStartSteps,
-                () => $"起播水位：{MsSecText(AdvancedTuning.StartWatermarkMs)} 秒",
+                () => $"{MsSecText(AdvancedTuning.StartWatermarkMs)}",
                 v => { AdvancedTuning.ApplyBuffer(v, AdvancedTuning.OngoingWatermarkMs, AdvancedTuning.MaxBufferMs); PushBufferToKernel(); },
                 () => (int)AdvancedTuning.StartWatermarkMs);
-            AddPreset("默认 60 秒",
+            AddKnob("播放中水位（默认 60 秒）",
                 AdvBufOngoingSteps,
-                () => $"播放中水位：{MsSecText(AdvancedTuning.OngoingWatermarkMs)} 秒",
+                () => $"{MsSecText(AdvancedTuning.OngoingWatermarkMs)}",
                 v => { AdvancedTuning.ApplyBuffer(AdvancedTuning.StartWatermarkMs, v, AdvancedTuning.MaxBufferMs); PushBufferToKernel(); },
                 () => (int)AdvancedTuning.OngoingWatermarkMs);
-            AddPreset("默认 不限制",
+            AddKnob("缓冲上限（默认 不限制）",
                 AdvBufMaxSteps,
-                () => $"缓冲上限：{MaxBufText(AdvancedTuning.MaxBufferMs)}",
+                () => $"{AdvancedTuning.MaxBufferMs}",
                 v => { AdvancedTuning.ApplyBuffer(AdvancedTuning.StartWatermarkMs, AdvancedTuning.OngoingWatermarkMs, v); PushBufferToKernel(); },
                 () => (int)AdvancedTuning.MaxBufferMs,
-                zeroAsUnlimited: true); // 本旋钮 0=「不限制」哨兵当最大档（其余旋钮 0 是真实最小档）
-            // 状态循环两判据（老板 2026-12-11 令「状态＋循环判定」+「有旋钮的必须用旋钮值」+ 12-02 令「没接线的全部接线」；双线同步令与手机端同口径。
-            // 12-11 追令「首帧定胜负」：装载推进线数值判据整个摘除，界面与代码不再有此机制——
-            // 装载后见帧才算真赢，帧账零增长判假活切亚军，观察窗同吃帧停自愈线）：
-            // 循环每拍读真实状态统一判定——装载假活切亚军、白屏停太久自愈；改档即时生效，下一拍即吃新值
+                zeroAsUnlimited: true); // 本旋钮 0=「不限制」哨兵当最大档
             AddSectionHeader("状态循环");
-            AddPreset("默认 500 毫秒",
+            AddKnob("状态巡检间隔（默认 0.5 秒）",
                 AdvStateLoopSteps,
-                () => $"状态巡检间隔：{MsSecText(AdvancedTuning.StateLoopTickMs)} 秒",
+                () => $"{MsSecText(AdvancedTuning.StateLoopTickMs)}",
                 v => { AdvancedTuning.Apply(AdvancedTuning.SelfHealFailGate, AdvancedTuning.SelfHealReprobeMs, AdvancedTuning.ListCacheSec, AdvancedTuning.RetryBaseMs, AdvancedTuning.RetryMaxMs, AdvancedTuning.PrefetchWindowSec, AdvancedTuning.LiveLagSec, AdvancedTuning.FailoverCapPerMin, AdvancedTuning.StarveProbeSec, AdvancedTuning.StarvePreheatSec, v, AdvancedTuning.DrawnNoFrameHealMs); PushTuningToRuntime(); },
                 () => AdvancedTuning.StateLoopTickMs);
-            AddPreset("默认 4 秒",
+            AddKnob("帧停自愈线（默认 4 秒）",
                 AdvHealSteps,
-                () => $"帧停自愈线：{MsSecText(AdvancedTuning.DrawnNoFrameHealMs)} 秒",
+                () => $"{MsSecText(AdvancedTuning.DrawnNoFrameHealMs)}",
                 v => { AdvancedTuning.Apply(AdvancedTuning.SelfHealFailGate, AdvancedTuning.SelfHealReprobeMs, AdvancedTuning.ListCacheSec, AdvancedTuning.RetryBaseMs, AdvancedTuning.RetryMaxMs, AdvancedTuning.PrefetchWindowSec, AdvancedTuning.LiveLagSec, AdvancedTuning.FailoverCapPerMin, AdvancedTuning.StarveProbeSec, AdvancedTuning.StarvePreheatSec, AdvancedTuning.StateLoopTickMs, v); PushTuningToRuntime(); },
                 () => (int)AdvancedTuning.DrawnNoFrameHealMs);
 
             var tip = new TextView(this)
             {
-                // 单页压缩口径：操作说明一行收干（档位选择模式：左右/确认=切档，上下=换行）
-                Text = "左右键或确认键切档，上下键换行；改坏了点「一键还原默认」回出厂，全部即时生效。",
+                Text = "右侧全档平铺，左右键选档、OK 生效；上下键换行，返回键收起；改坏了点「一键还原默认」回出厂",
                 TextSize = UiScale.Caption,
+                Gravity = GravityFlags.Center,
             };
             tip.SetTextColor(Color.ParseColor(InkTranslucency.TextSecondary));
             InkTranslucency.ApplyReadabilityShadow(tip);
-            tip.SetPadding(Dp(24), Dp(6), Dp(24), Dp(10));
+            tip.SetPadding(Dp(12), Dp(6), Dp(12), Dp(4));
             body.AddView(tip);
 
             var btns = new LinearLayout(this) { Orientation = Orientation.Horizontal };
@@ -1297,7 +1668,7 @@ public partial class MainActivity
                 SaveAdvancedTuning();
                 PushBufferToKernel(); // 还原默认含缓冲三档，一并即时下发内核
                 PushTuningToRuntime();
-                foreach (var rf in refreshers) rf(); // 原位刷新值与灰显，不整页重建（焦点不丢）
+                foreach (var k in _advKnobs) { k.Preview = Math.Max(0, Array.FindIndex(k.Steps, s => Rank(s, k.ZeroAsUnlimited) == Rank(k.Cur(), k.ZeroAsUnlimited))); k.Render(); } // 原位刷新值与预览，不整页重建（焦点不丢）
                 ShowToast("进阶调优：已全部还原出厂默认");
             };
             var close = new TextView(this) { Text = "关闭", Gravity = GravityFlags.Center };
@@ -1307,13 +1678,9 @@ public partial class MainActivity
             close.Id = View.GenerateViewId();
             StyleOverlayButton(reset, InkTranslucency.AccentFocusDrawable()); // 还原=朱砂（改动性按钮）
             StyleOverlayButton(close, InkTranslucency.FocusDrawable());
-            _advCells.Add(reset); // 底部按钮行收进焦点序列末组（仍在滚动区外，滚入逻辑自动跳过）
-            _advCells.Add(close);
-            _advCellSteps.Add(null); // 按钮行无切档账，占位对齐（左右键=行内移焦点）
-            _advCellSteps.Add(null);
-            _advCellRow.Add(rowCounter); // 还原/关闭同行：左右键行内移焦点，上下键整行跨
-            _advCellRow.Add(rowCounter);
-            int btnH = Dp(60); // #70 口径归一后实值直出：52dp 装不下 22sp 文字+28dp 内边距，抬到 60dp 保字完整
+            _advResetBtn = reset;
+            _advCloseBtn = close;
+            int btnH = Dp(60); // #70 口径归一后实值直出，抬到 60dp 保字完整
             btns.AddView(reset, new LinearLayout.LayoutParams(0, btnH, 1f));
             btns.AddView(close, new LinearLayout.LayoutParams(0, btnH, 1f));
             box.AddView(btns, new LinearLayout.LayoutParams(-1, -2) { TopMargin = padAdv });
@@ -1324,9 +1691,26 @@ public partial class MainActivity
             _advOverlay = overlay;
             _root.AddView(overlay, new FrameLayout.LayoutParams(-1, -1));
             CloseSettingsPanel();
-            close.RequestFocus(); // 默认焦点落「关闭」，防误改
+            close.RequestFocus(); // 默认焦点落「关闭」，防误改（照代码现状）
         }
         catch (Exception ex) { CrashNet.Record($"[进阶调优] 打开失败：{ex.Message}", detail: true); ShowToast("进阶调优打开失败"); }
+    }
+
+    /// <summary>档位值纯数字文案：毫秒档按秒展示（0.6/1.2 口径），「不限制」哨兵直接平铺；单位由左侧说明携带。</summary>
+    private static string KnobOptionText(int v, bool zeroAsUnlimited)
+    {
+        if (zeroAsUnlimited && v == 0) return "不限制";
+        if (v >= 1000 && v % 1000 == 0) return $"{v / 1000}"; // 整秒
+        if (v >= 1000) return $"{v / 1000.0:0.#}"; // 非整秒（1.2 口径）
+        if (v >= 100 && v % 100 == 0) return $"{v / 100.0:0.#}"; // 0.6/0.8（毫秒存档按秒展示）
+        return v.ToString(System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>OK 确认：预览档落账生效（改档即时下发），原位重绘。</summary>
+    private void CommitKnob(AdvKnobRow knob)
+    {
+        knob.Set(knob.Steps[knob.Preview]);
+        knob.Render();
     }
 
     private void CloseAdvancedPanel()
@@ -1336,40 +1720,57 @@ public partial class MainActivity
     }
 
     /// <summary>焦点落到指定焦点位并滚入可视区（#61 同口径：焦点必须看得见）。
-    /// 滚入锚点取所在行（Top 相对滚动正文）；档位行/动作行 cell 直挂正文，锚 cell 自身。</summary>
+    /// 旋钮行/按钮行直挂滚动正文，锚取自身。</summary>
     private void FocusAdvCell(int idx)
     {
-        if (idx < 0 || idx >= _advCells.Count) return;
-        var cell = _advCells[idx];
-        cell.RequestFocus();
-        var anchor = cell.Parent is LinearLayout row && ReferenceEquals(row.Parent, _advScroll?.GetChildAt(0)) ? (Android.Views.View)row : cell;
-        if (ReferenceEquals(anchor.Parent, _advScroll?.GetChildAt(0)))
-            _advScroll?.Post(() => _advScroll.SmoothScrollTo(0, Math.Max(0, anchor.Top - anchor.Height)));
+        View? target = idx >= 0 && idx < _advKnobs.Count ? _advKnobs[idx].Row
+            : idx == _advKnobs.Count ? _advResetBtn
+            : idx == _advKnobs.Count + 1 ? _advCloseBtn
+            : null;
+        if (target is null) return;
+        target.RequestFocus();
+        if (ReferenceEquals(target.Parent, _advScroll?.GetChildAt(0))) // 按钮行在滚动区外，不参与滚入
+            _advScroll?.Post(() => _advScroll.SmoothScrollTo(0, Math.Max(0, target.Top - target.Height)));
     }
 
-    /// <summary>进阶调优显式焦点导航（2026-12-08 老板令改档位选择模式）：
-    /// 左右=当前行切档（循环回绕，焦点不动）；按钮行（无切档账）左右=序列内移焦点；
-    /// 上下=按行号账跨行（还原/关闭同行两位，整行跨）；焦点落位即滚入可视区。
+    /// <summary>进阶调优显式焦点导航（v20 改版一行式）：
+    /// 左右=旋钮行内移动预览档（到头即停不回绕；离开行回退生效档）；按钮行左右=两钮互移；
+    /// 上下=跨行（旋钮区 0..n-1，按钮行 n）；进页焦点落「关闭」，按上键进旋钮区末行。
     /// 封顶/到底停在原位不环绕；总是消费按键返回 true。</summary>
     private bool AdvFocusMove(int dx, int dy)
     {
-        if (_advCells.Count == 0) return true;
-        var cur = CurrentFocus as TextView;
-        int idx = cur is null ? -1 : _advCells.IndexOf(cur);
+        var cur = CurrentFocus;
+        int knobIdx = cur is null ? -1 : _advKnobs.FindIndex(k => ReferenceEquals(k.Row, cur));
         if (dx != 0)
         {
-            // 档位选择：左右键切档（切档账=平行列表）；动作/按钮行退化为序列内移焦点
-            var step = idx >= 0 && idx < _advCellSteps.Count ? _advCellSteps[idx] : null;
-            if (step != null) { step(dx); return true; }
-            int nxt = Math.Min(_advCells.Count - 1, Math.Max(0, idx + dx));
-            if (nxt != idx) FocusAdvCell(nxt);
+            if (knobIdx >= 0)
+            {
+                var k = _advKnobs[knobIdx];
+                int n = Math.Min(k.Opts.Count - 1, Math.Max(0, k.Preview + dx)); // 到头即停
+                if (n != k.Preview) { k.Preview = n; k.Render(); }
+                return true;
+            }
+            if (ReferenceEquals(cur, _advResetBtn) && dx > 0) _advCloseBtn?.RequestFocus();
+            else if (ReferenceEquals(cur, _advCloseBtn) && dx < 0) _advResetBtn?.RequestFocus();
             return true;
         }
-        if (idx < 0) { FocusAdvCell(0); return true; } // 焦点异常兜底：回首行
-        int row = _advCellRow[idx] + dy;               // 上下=跨行（行号账）
-        if (row < 0 || row > _advCellRow[^1]) return true; // 封顶/到底停原位
-        int next = _advCellRow.IndexOf(row);           // 目标行首位
-        if (next != idx) FocusAdvCell(next);
+        if (knobIdx >= 0)
+        {
+            // 离开旋钮行：未确认的预览回退到生效档
+            var k = _advKnobs[knobIdx];
+            k.Preview = Math.Max(0, Array.FindIndex(k.Steps, s => Rank(s, k.ZeroAsUnlimited) == Rank(k.Cur(), k.ZeroAsUnlimited)));
+            k.Render();
+            int next = knobIdx + dy;
+            if (next >= 0 && next < _advKnobs.Count) FocusAdvCell(next);
+            else if (next >= _advKnobs.Count) FocusAdvCell(_advKnobs.Count); // 末行下键进按钮行
+            return true;
+        }
+        if (ReferenceEquals(cur, _advResetBtn) || ReferenceEquals(cur, _advCloseBtn))
+        {
+            if (dy < 0) FocusAdvCell(_advKnobs.Count - 1); // 按上键进旋钮区末行
+            return true;
+        }
+        if (_advKnobs.Count > 0) FocusAdvCell(_advKnobs.Count - 1); // 焦点异常兜底：进旋钮区末行
         return true;
     }
 
@@ -1381,10 +1782,11 @@ public partial class MainActivity
         _advOverlay.Dispose();
         _advOverlay = null;
         _advScroll = null;
-        _advCells.Clear();
-        _advCellSteps.Clear(); // 切档账同步清
-        _advCellRow.Clear(); // 行号账同步清，重开面板不错位
+        _advKnobs.Clear();
+        _advResetBtn = null;
+        _advCloseBtn = null;
     }
+
 
     private void SaveAdvancedTuning() // 旋钮写偏好（跨启动记忆；Apply 即生效）
     {

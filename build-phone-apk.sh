@@ -20,10 +20,13 @@ export DOTNET_gcServer=0
 
 cd "$REPO"
 
-# —— 清残留：上次失败/中断的中间产物是脏账，必须全清 ——
+# —— 清残留：上次失败/中断的中间产物是脏账，必须清 ——
 # virtiofs 上 rm -rf 偶发 "Directory not empty"（目录项缓存竞态），重试即过；带重试防出包卡死在清理步
 clean_retry() { local i; for i in 1 2 3 4 5; do rm -rf "$1" 2>/dev/null && return 0; sleep 1; done; echo "[清理失败] $1"; return 1; }
-for d in src/*/; do clean_retry "${d}obj"; clean_retry "${d}bin"; done
+# 2026-12-13 根治（老板令「被清掉的问题解决一下」）：只清本端 TaoLive.Phone 的 obj/bin——
+# 原全清 src/*/ 把已出包的其他端产物一并删掉（手机包被电视脚本清掉实锤，反复发生）。
+# 脏账只来自同工程上次构建残留，跨端 obj/bin 互不污染，无需全清。
+clean_retry "src/TaoLive.Phone/obj"; clean_retry "src/TaoLive.Phone/bin"
 
 # —— 编译：唯一正确口径 = -r android-arm64（单数）。
 # 踩坑记录：-p:RuntimeIdentifiers=android-arm64 会让引用项目（Shim/Contracts）

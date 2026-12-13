@@ -1258,6 +1258,7 @@ public partial class MainActivity : Activity
         // 老板令 2026-11-16：共N路后面挂「实时水位」——内核当前攒着还没播的库存（BufferedMs 实时读数），
         // 1 秒独立泵跟刷，抽屉开着数字一直新鲜；vc85 施工包5 同行并入「画面时刻」（现在−水位换算，源头延迟可标定）
         _waterLevelText = new TextView(this) { TextSize = UiScale.Caption };
+        _waterLevelText.SetSingleLine(true); // 老板令 2026-12-13：水位读数两位也不许折行——面板估宽按本行最坏读数算足（见 ApplyListWidth）
         _waterLevelText.SetTextColor(Color.ParseColor(InkTranslucency.TextSecondary));
         InkTranslucency.ApplyReadabilityShadow(_waterLevelText);
         UpdateWaterLevel();
@@ -2636,7 +2637,7 @@ public partial class MainActivity : Activity
                     CloseAdvancedPanel();
                     return true;
                 case Keycode.DpadCenter or Keycode.Enter:
-                    (CurrentFocus as TextView)?.PerformClick();
+                    (CurrentFocus as View)?.PerformClick();
                     return true;
                 case Keycode.DpadLeft or Keycode.DpadRight:
                     AdvFocusMove(keyCode == Keycode.DpadLeft ? -1 : 1, 0);
@@ -2649,57 +2650,49 @@ public partial class MainActivity : Activity
             }
         }
 
-        // 自诊断面板：返回/菜单=关闭；上下=滚动（单按近一屏、长按连滚）；左右=两钮移焦点；确认=点当前钮
-        if (_diagOverlay != null)
+        // 诊断页（三页签合并）：返回/菜单=关闭；左右=页签行内切页签（焦点在页签上）或两钮移焦点；
+        // 上下=页签行与按钮行之间移焦点（其余滚动正文）；确认=点当前位；其余吞掉防误触
+        if (_diagPageOverlay != null)
         {
             switch (keyCode)
             {
                 case Keycode.Back or Keycode.Menu:
-                    CloseDiagPanel();
+                    CloseDiagPage();
                     return true;
-                case Keycode.DpadUp or Keycode.DpadDown when _diagScroll != null:
+                case Keycode.DpadUp or Keycode.DpadDown:
                 {
-                    int dir = keyCode == Keycode.DpadUp ? -1 : 1;
-                    if (e is { RepeatCount: 0 })
-                        _diagScroll.SmoothScrollBy(0, dir * (int)(_diagScroll.Height * 0.8f));
-                    else
-                        _diagScroll.ScrollBy(0, dir * Dp(56));
+                    var focus = CurrentFocus;
+                    bool onTabs = focus == _diagTab0 || focus == _diagTab1 || focus == _diagTab2;
+                    if (keyCode == Keycode.DpadDown && onTabs) { (_diagPageBtnB ?? _diagPageBtnA)?.RequestFocus(); return true; } // 焦点下移进按钮行（单钮页签回退 BtnA）
+                    if (keyCode == Keycode.DpadUp && !onTabs) { _diagTab0?.RequestFocus(); return true; } // 按上键回页签行
+                    if (_diagPageScroll != null)
+                    {
+                        int dir = keyCode == Keycode.DpadUp ? -1 : 1;
+                        if (e is { RepeatCount: 0 })
+                            _diagPageScroll.SmoothScrollBy(0, dir * (int)(_diagPageScroll.Height * 0.8f));
+                        else
+                            _diagPageScroll.ScrollBy(0, dir * Dp(56));
+                    }
                     return true;
                 }
-                case Keycode.DpadLeft or Keycode.DpadRight when _diagExportBtn != null && _diagCloseBtn != null:
-                    (CurrentFocus == _diagExportBtn ? _diagCloseBtn : _diagExportBtn).RequestFocus();
-                    return true;
-                case Keycode.DpadCenter or Keycode.Enter:
-                    (CurrentFocus as TextView)?.PerformClick();
-                    return true;
-                default:
-                    return true; // 不穿透，防误触底层键位
-            }
-        }
-
-        // 崩溃日志面板（自管全屏）：键位同自诊断——上下滚日志、左右移两钮、确认点当前钮、其余吞掉
-        if (_crashOverlay != null)
-        {
-            switch (keyCode)
-            {
-                case Keycode.Back or Keycode.Menu:
-                    CloseCrashPanel();
-                    return true;
-                case Keycode.DpadUp or Keycode.DpadDown when _crashScroll != null:
+                case Keycode.DpadLeft or Keycode.DpadRight:
                 {
-                    int dir = keyCode == Keycode.DpadUp ? -1 : 1;
-                    if (e is { RepeatCount: 0 })
-                        _crashScroll.SmoothScrollBy(0, dir * (int)(_crashScroll.Height * 0.8f));
-                    else
-                        _crashScroll.ScrollBy(0, dir * Dp(56));
+                    var focus = CurrentFocus;
+                    bool onTabs = focus == _diagTab0 || focus == _diagTab1 || focus == _diagTab2;
+                    if (onTabs) { DiagTabMove(keyCode == Keycode.DpadRight ? 1 : -1); return true; } // 页签行内即时切换
+                    if (_diagPageBtnA != null && _diagPageBtnB != null)
+                        (focus == _diagPageBtnA ? _diagPageBtnB : _diagPageBtnA).RequestFocus();
                     return true;
                 }
-                case Keycode.DpadLeft or Keycode.DpadRight when _crashCleanBtn != null && _crashCloseBtn != null:
-                    (CurrentFocus == _crashCleanBtn ? _crashCloseBtn : _crashCleanBtn).RequestFocus();
-                    return true;
                 case Keycode.DpadCenter or Keycode.Enter:
-                    (CurrentFocus as TextView)?.PerformClick();
+                {
+                    // 页签上按 OK=焦点下移进按钮行（v20 操作逻辑账：页签已随左右键即时切换，OK 不重按页签）
+                    var focusOk = CurrentFocus;
+                    if (focusOk == _diagTab0 || focusOk == _diagTab1 || focusOk == _diagTab2)
+                    { (_diagPageBtnB ?? _diagPageBtnA)?.RequestFocus(); return true; }
+                    focusOk?.PerformClick();
                     return true;
+                }
                 default:
                     return true; // 不穿透，防误触底层键位
             }
@@ -2723,21 +2716,22 @@ public partial class MainActivity : Activity
                     return true;
                 }
                 case Keycode.DpadCenter or Keycode.Enter:
-                    (CurrentFocus as TextView)?.PerformClick();
+                    (CurrentFocus as View)?.PerformClick();
                     return true;
                 default:
                     return true; // 不穿透，防误触底层键位
             }
         }
 
-        // 设置面板开着：返回/菜单收起；#61 真机实锤——面板改流式一行多项后系统焦点搜索失灵，
-        // 方向键改显式焦点导航（SettingsFocusMove），确认键显式点当前行；不再依赖系统焦点导航
+        // 设置面板开着：返回/菜单收起（展开态先收选项再收面板，v20 操作逻辑账）；
+        // #61 真机实锤——系统焦点搜索在自实现布局上失灵，方向键改显式焦点导航（SettingsFocusMove），
+        // 确认键显式点当前格；不再依赖系统焦点导航
         if (_settingsPanelOpen)
         {
             switch (keyCode)
             {
                 case Keycode.Back or Keycode.Menu:
-                    CloseSettingsPanel();
+                    if (!HandleSettingsBack()) CloseSettingsPanel();
                     return true;
                 case Keycode.DpadLeft:
                     SettingsFocusMove(-1, 0);
@@ -2752,7 +2746,7 @@ public partial class MainActivity : Activity
                     SettingsFocusMove(0, 1);
                     return true;
                 case Keycode.DpadCenter or Keycode.Enter:
-                    (CurrentFocus as TextView)?.PerformClick();
+                    (CurrentFocus as View)?.PerformClick();
                     return true;
                 default:
                     return true; // 其余键不穿透，防误触底层键位
@@ -2841,8 +2835,8 @@ public partial class MainActivity : Activity
         {
             // 铁律：任何时刻最多一个层——设置面板开着才允许收起；列表/弹窗/其他面板开着时设置键不生效
             if (_settingsPanelOpen) ToggleSettingsPanel();
-            else if (_exitDialog == null && !_listOpen && _advOverlay == null && _diagOverlay == null
-                     && _crashOverlay == null && _licenseOverlay == null)
+            else if (_exitDialog == null && !_listOpen && _advOverlay == null && _diagPageOverlay == null
+                     && _licenseOverlay == null)
                 ToggleSettingsPanel();
             return true;
         }
@@ -2903,10 +2897,10 @@ public partial class MainActivity : Activity
         var buttons = new LinearLayout(this) { Orientation = Orientation.Horizontal };
         var lp = new LinearLayout.LayoutParams(0, -2, 1f) { TopMargin = pad, LeftMargin = pad / 2, RightMargin = pad / 2 };
         // vc22 第 11 项：按钮改 TextView 自绘——ROM Material 按钮的焦点高亮/系统着色从根上去掉
-        var no = new TextView(this) { Text = "取消（继续看）", Gravity = GravityFlags.Center, TextSize = UiScale.Item }; // #68 语义字号令：弹窗按钮此前漏设字号吃系统默认
+        var no = new TextView(this) { Text = "取消（继续看）", Gravity = GravityFlags.Center, TextSize = UiScale.SubTitle }; // 按钮=小标题档（老板 2026-12-13 统一字阶令）
         no.SetPadding(pad / 2, UiScale.Px(8 * density), pad / 2, UiScale.Px(8 * density)); // #71 重定基：旧观感 14÷1.8
         no.Click += (_, _) => { _exitDialog?.Dismiss(); _exitDialog = null; };
-        var yes = new TextView(this) { Text = "退出", Gravity = GravityFlags.Center, TextSize = UiScale.Item };
+        var yes = new TextView(this) { Text = "退出", Gravity = GravityFlags.Center, TextSize = UiScale.SubTitle }; // 按钮=小标题档（老板 2026-12-13 统一字阶令）
         yes.SetPadding(pad / 2, UiScale.Px(8 * density), pad / 2, UiScale.Px(8 * density)); // #71 重定基：旧观感 14÷1.8
         yes.Click += (_, _) => { _exitDialog?.Dismiss(); _exitDialog = null; Finish(); };
         // v1.0.10 修复④：左右键在「退出」与「取消（继续看）」间切换——显式指路，不靠焦点搜索碰运气
@@ -3236,6 +3230,12 @@ public partial class MainActivity : Activity
         }
         // 空态提示行同为恒定文案，取最长一并兜进（单行不换行口径下不被截断）
         max = Math.Max(max, 96 * scale + Estimate("收藏夹是空的，对着频道按确认可收藏", UiScale.Caption));
+        // 页头水位行单行不折行（老板 2026-12-13 令：读数两位也不许折行）——
+        // 行宽=左右 padding(48×2)+圆点+画质读数+实时水位+画面时刻，按最坏读数估进下限再留一成余量，
+        // 读数涨到几位面板跟着宽，宁宽不截
+        max = Math.Max(max, (96 * scale
+                             + Estimate("● 8K·60FPS  ", UiScale.Caption)
+                             + Estimate("实时水位：8888秒 · 画面时刻：00:00:00", UiScale.Caption)) * 1.1f);
         // 页签行最小宽兜底（vc65：面板窄于页签行时末签被挤换行）——
         // 老板 2026-12-04 真机照片令：估宽口径与真实渲染有偏差（间距吃掉「海外」末签），
         // 改为实测页签行：Unspecified 量一遍真实宽度（文本+每签内边距+签间距+行 padding 全在内），
@@ -3616,7 +3616,7 @@ public partial class MainActivity : Activity
             h.Line.AddView(h.Num, new LinearLayout.LayoutParams(-2, -2) { Gravity = GravityFlags.CenterVertical });
 
             h.Star = new TextView(ctx);
-            Style(h.Star, "#F0C563", UiScale.Item);
+            Style(h.Star, InkTranslucency.CurrentGold, UiScale.Item); // 收藏星同金（令牌归一）
             InkTranslucency.ApplyReadabilityShadow(h.Star);
             h.Star.SetPadding(0, 0, UiScale.Px(24), 0);
             // 2026-12-04 老板令：所有端所有页面全部排查——行内文字元素补垂直居中（LayoutParams 缺 Gravity 默认顶对齐，与手机设置页行高错位同病）；手机端同构 RowHolder 已在 vc120 修过（Phone MainActivity.cs），电视端漏同步，此处补齐
@@ -3726,17 +3726,12 @@ public partial class MainActivity : Activity
             Style(cell.Name, InkTranslucency.TextSecondary, UiScale.Caption);
             cell.Name.Typeface = Typeface.Default!; // 复用件显式回置，防上一行粗体残留
             cell.Ord.Text = epCur ? $"正播 · 第 {ordinal} 路" : $"第 {ordinal} 路";
-            Style(cell.Ord, epCur ? "#F0C563" : InkTranslucency.TextSecondary, UiScale.Caption);
+            Style(cell.Ord, epCur ? InkTranslucency.CurrentGold : InkTranslucency.TextSecondary, UiScale.Caption); // 当前选中统一金（老板 2026-12-13 令）
             cell.Ord.Typeface = epCur ? Typeface.DefaultBold! : Typeface.Default!; // 复用件显式回置
             if (cursor)
             {
-                // 格光标框（半宽）：细边框+极淡底（与整行 Selector 同视觉语言，只画当前格）
-                var curBg = new Android.Graphics.Drawables.GradientDrawable();
-                curBg.SetShape(Android.Graphics.Drawables.ShapeType.Rectangle);
-                curBg.SetColor(Color.Argb(24, 255, 255, 255));
-                curBg.SetStroke(UiScale.Px(1), Color.ParseColor("#A9CFEC"));
-                curBg.SetCornerRadius(UiScale.Px(12));
-                cell.Root.Background = curBg;
+                // 格光标框（半宽）：统一选中效果层（老板 2026-12-13 令：当前选中全软件一色——纸白描边＋极淡底）
+                cell.Root.Background = InkTranslucency.FocusDrawable();
             }
             else
             {
@@ -3829,14 +3824,14 @@ public partial class MainActivity : Activity
             // 显示该台实际可用源路数=主源+备援注册表候选（与播放备援队列 FallbackQueueSource 同口径）；0 路（异常态）不显
             var srcCount = ch.SourceEndpoints.Count + FallbackQueueSource.FromRegistry(ch).Count;
             h.Name.Text = ch.Name;
-            Style(h.Name, isCur ? "#FFFFFF" : InkTranslucency.TextSecondary, UiScale.Item);
+            Style(h.Name, isCur ? InkTranslucency.CurrentGold : InkTranslucency.TextSecondary, UiScale.Item); // 当前选中统一金（老板 2026-12-13 令）
             h.Name.Typeface = isCur ? Typeface.DefaultBold! : Typeface.Default!; // 复用件必须显式回置，防上一行粗体残留
             // 当前台标记改文字口径（老板 2026-12-04 令，与源行「正播」同分层）：撤整行强调底——
             // 光标框（Selector）是唯一框，「正在看」金字表意，光标走到当前台行不再叠框
             h.Line.SetBackgroundColor(Color.Transparent);
             h.Pill.Text = isCur ? $"正在看 · {srcCount}路" : $"{srcCount}路";
             h.Pill.Visibility = srcCount > 0 || isCur ? ViewStates.Visible : ViewStates.Gone;
-            Style(h.Pill, isCur ? "#F0C563" : InkTranslucency.TextSecondary, UiScale.Caption);
+            Style(h.Pill, isCur ? InkTranslucency.CurrentGold : InkTranslucency.TextSecondary, UiScale.Caption); // 当前选中统一金（老板 2026-12-13 令）
             h.Pill.Typeface = isCur ? Typeface.DefaultBold! : Typeface.Default!; // 复用件显式回置
             h.Name.Visibility = ViewStates.Visible;
 

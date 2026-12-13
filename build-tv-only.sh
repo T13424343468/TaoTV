@@ -14,7 +14,7 @@ export DOTNET_gcServer=0
 cd "$REPO"
 OUT=/root/workspace/taolive-deliveries
 mkdir -p "$OUT"
-SHORT=63fd5a3d
+SHORT=78b88d5d
 AAPT="$ANDROID_SDK/build-tools/34.0.0/aapt"
 
 build_tv() { # $1=rid(android-arm|android-arm64) $2=标签 $3=期望ABI(armeabi-v7a|arm64-v8a)
@@ -22,7 +22,10 @@ build_tv() { # $1=rid(android-arm|android-arm64) $2=标签 $3=期望ABI(armeabi-
   if [ "$RID" = "android-arm64" ]; then export TAOLIVE_TV_RIDS=android-arm64; else unset TAOLIVE_TV_RIDS || true; fi
   echo "=== 电视 $LABEL（全量裁剪 AOT，RID=$RID） $(date +%T) ==="
   local d
-  for d in src/*/; do
+  # 2026-12-13 根治（老板令「被清掉的问题解决一下」）：只清本端 TaoLive.Tv 的 obj/bin——
+  # 原全清 src/*/ 把已出包的其他端产物一并删掉（手机包被电视脚本清掉实锤，反复发生）。
+  # 脏账只来自同工程上次构建残留，跨端 obj/bin 互不污染，无需全清。
+  for d in src/TaoLive.Tv; do
     local i
     for i in 1 2 3 4 5; do rm -rf "${d}obj" "${d}bin" 2>/dev/null && break; sleep 1; done
   done
