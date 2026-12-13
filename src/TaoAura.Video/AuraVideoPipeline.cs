@@ -103,6 +103,15 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
     private Android.Views.Choreographer? _choreographer;
     private MetaFrameCallback? _vsyncCallback;
 
+    // ②单道直出黑屏定因探针（2026-12-13 老板令「出包一轮定」）：直出路径自动轮换四项排除，
+    // 每变体 4 秒，切换后第 2 帧渲 64x64 离屏读回算均亮落日志——黑/不黑当场定案，真机一轮拿全。
+    private int _probeVariant;   // 0=基线 1=摘历史帧 2=摘网格权重 3=恒等矩阵 4=关HDR
+    private long _probeVariantMs;
+    private int _probeLumDue;
+    private int _probeLumTex, _probeLumFbo;
+    private readonly byte[] _probeLumBuf = new byte[64 * 64 * 4];
+    private readonly Java.Nio.ByteBuffer _probeLumBb = Java.Nio.ByteBuffer.AllocateDirect(64 * 64 * 4)!.Order(Java.Nio.ByteOrder.NativeOrder()!)!;
+
     private Surface? _pendingTarget;   // 输出面变更（渲染线程应用）
     private bool _pendingDirty;        // 换面请求旗（vc166 刀①）：区分「无请求」与「显式摘面(null)」——
                                        // 原判据把「无请求」当「摘面」，第二轮起每轮 RecreateOutSurface(null)
@@ -636,6 +645,10 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
                     _lastDrawMs = Environment.TickCount64; // ⑮：实际出画才记账
                     if (newFrame) _realFramePending = false; // ③节拍器：真出画才清真帧账（held/pacing 拦截帧保持，补画仍算真帧）
                 }
+
+                // ②探针：单道直出路径自动轮换变体 + 判黑落账（一轮定根因，2026-12-13 老板令）
+                if (!fxFrame && !blendFrame && !_oesTwoStage && !_directOnlyMode)
+                    ProbeVariantTick(nowMs);
 
                 // 真机 P0 五修：出画之后再懒建 MEMC 程序（编译持驱动锁，绝不挡出画）
                 if (mcBuildDue) EnsureMcProgramsSafe();
@@ -1450,7 +1463,10 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
             GLES20.GlBindTexture(GLES20.GlTexture2d, _statsTex);
             GLES20.GlUniform1i(_locLocalTex, 1);
             GLES20.GlActiveTexture(GLES20.GlTexture0);
-            UploadTexMatrix(_locTexMatrix); // vc167 刀④：套变换矩阵，画面正立
+            // ②探针变体3（2026-12-13 老板令「出包一轮定」）：恒等矩阵替换 SurfaceTexture 矩阵
+            // （画面翻转属预期，只看画没画——出画=矩阵嫌疑定罪，仍黑=矩阵豁免）
+            if (!fxPath && _probeVariant == 3) UploadMatrix(_locTexMatrix, _fxIdentity);
+            else UploadTexMatrix(_locTexMatrix); // vc167 刀④：套变换矩阵，画面正立
         }
         int locExposure = fxPath ? _fxLocExposure : _locExposure;
         int locContrast = fxPath ? _fxLocContrast : _locContrast;
@@ -1464,7 +1480,7 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
         GLES20.GlUniform1f(locContrast, _uniforms.Contrast);
         GLES20.GlUniform1f(locSaturation, _uniforms.Saturation);
         GLES20.GlUniform1f(locPeak, _uniforms.PeakNits);
-        GLES20.GlUniform1f(locLocal, _uniforms.LocalStrength);
+        GLES20.GlUniform1f(locLocal, !fxPath && _probeVariant == 2 ? 0f : _uniforms.LocalStrength); // ②探针变体2：网格权重归零（摘局部网格嫌疑）
         GLES20.GlUniform1f(locStd, _uniforms.Standard);
         GLES20.GlUniform1f(locGamma, _uniforms.Gamma);
         GLES20.GlUniform1f(locShoulder, _uniforms.Shoulder);   // 逐通道高光软肩（2026-12-08 肉眼调教令）
@@ -1475,10 +1491,10 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
         int locTexel = fxPath ? _fxLocTexel : _locTexel;
         // ⑳超分映射链：texel 按调用方指定尺寸（源尺寸），未指定=出口尺寸（原口径）
         GLES20.GlUniform2f(locTexel, 1f / Math.Max(texelW > 0 ? texelW : _outW, 1), 1f / Math.Max(texelH > 0 ? texelH : _outH, 1));
-        GLES20.GlUniform1f(fxPath ? _fxLocDenoise : _locDenoise, denoiseOff ? 0f : (_dnValid ? ep.Denoise : 0f)); // 历史无效首帧不混（落史帧）；denoiseOff=映射链降噪后置
+        GLES20.GlUniform1f(fxPath ? _fxLocDenoise : _locDenoise, denoiseOff || (!fxPath && _probeVariant == 1) ? 0f : (_dnValid ? ep.Denoise : 0f)); // 历史无效首帧不混（落史帧）；denoiseOff=映射链降噪后置；②探针变体1=摘历史帧
         // ⑬真 HDR 通路：输入解码开关跟源色彩传输走（PQ/HLG=标准 EOTF），输出编码开关跟 BT2020_PQ 面走
-        GLES20.GlUniform1f(fxPath ? _fxLocHdrIn : _locHdrIn, AuraAdaptivePolicy.IsHdrSource(AuraVideoEngine.SourceColorTransfer) ? 1f : 0f);
-        GLES20.GlUniform1f(fxPath ? _fxLocHdrOut : _locHdrOut, _hdrOutActive ? 1f : 0f);
+        GLES20.GlUniform1f(fxPath ? _fxLocHdrIn : _locHdrIn, !fxPath && _probeVariant == 4 ? 0f : AuraAdaptivePolicy.IsHdrSource(AuraVideoEngine.SourceColorTransfer) ? 1f : 0f); // ②探针变体4：关HDR输入分支
+        GLES20.GlUniform1f(fxPath ? _fxLocHdrOut : _locHdrOut, !fxPath && _probeVariant == 4 ? 0f : _hdrOutActive ? 1f : 0f); // ②探针变体4：关HDR输出分支
         GLES20.GlUniform1f(fxPath ? _fxLocSpatial : _locSpatial, ep.Spatial);
         // ⑤呼吸感对齐：直出帧轻锐化补偿收窄与加工帧的清晰度差距（仅直出路径生效）
         GLES20.GlUniform1f(fxPath ? _fxLocSharpen : _locSharpen, ep.Sharpen * (!fxPath && _breathAlignActive ? BreathAlignSharpenLift : 1f));
@@ -1486,7 +1502,7 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
         GLES20.GlUniform1f(fxPath ? _fxLocSkinProt : _locSkinProt, ep.SkinProt);
         GLES20.GlUniform1f(fxPath ? _fxLocBlack : _locBlack, ep.Black);
         GLES20.GlUniform1f(fxPath ? _fxLocTemp : _locTemp, ep.TempShift);
-        if (!denoiseOff && ep.Denoise > 0f && _dnValid)
+        if (!denoiseOff && _probeVariant != 1 && ep.Denoise > 0f && _dnValid)
         {
             // 历史帧挂 texture2（uPrevTex）；未绑纹理采样=未定义，历史无效帧上方已置 Denoise=0 不采样
             GLES20.GlActiveTexture(GLES20.GlTexture2);
@@ -1989,6 +2005,50 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
     /// A=引擎加工全链路（音画质映射+画质档位），B=中性直出（无映射拷贝）——全分辨率读回逐像素比对，
     /// 均差/最大差/PSNR/变化占比落诊断日志；DumpDir 非空时另存 PNG 成对取证。渲染线程串行调用，
     /// 任何异常一次性收摊（Remaining 清零），播放永不被挡。</summary>
+    /// <summary>②探针轮换（2026-12-13 老板令「出包一轮定」）：直出路径每 4 秒切下一变体，
+    /// 切换后第 2 帧离屏判黑落日志。变体：0=基线（预期黑）1=摘历史帧 2=摘网格权重 3=恒等矩阵 4=关HDR。
+    /// 哪个变体均亮&gt;5=该嫌疑定罪（摘掉就出画），全黑=病根在程序体/绑定层（下一轮换着色器体）。</summary>
+    private void ProbeVariantTick(long nowMs)
+    {
+        if (_probeVariantMs == 0) { _probeVariantMs = nowMs; return; }
+        if (nowMs - _probeVariantMs >= 4000)
+        {
+            _probeVariant = (_probeVariant + 1) % 5;
+            _probeVariantMs = nowMs;
+            _probeLumDue = 2; // 变体生效留一帧，第 2 帧判黑
+            AuraLog.Sink?.Invoke($"[Aura] 探针切变体{_probeVariant}（0=基线 1=摘历史帧 2=摘网格权重 3=恒等矩阵 4=关HDR）");
+        }
+        if (_probeLumDue > 0 && --_probeLumDue == 0) ProbeLuminance();
+    }
+
+    private void ProbeLuminance()
+    {
+        try
+        {
+            if (_probeLumFbo == 0)
+                (_probeLumTex, _probeLumFbo) = CreateAbTarget(64, 64, halfFloat: false);
+            int[] vp = _vpScratch;
+            GLES20.GlGetIntegerv(GlViewportConst, vp, 0);
+            GLES20.GlBindFramebuffer(GlFramebuffer, _probeLumFbo);
+            GLES20.GlViewport(0, 0, 64, 64);
+            DrawFrame(false, 0); // 当前变体口径渲一帧（与出口同路径同参数）
+            _probeLumBb.Clear();
+            GLES20.GlReadPixels(0, 0, 64, 64, GlRgba, GlUnsignedByte, _probeLumBb);
+            _probeLumBb.Rewind(); _probeLumBb.Get(_probeLumBuf);
+            double sum = 0;
+            for (int i = 0; i + 3 < _probeLumBuf.Length; i += 4)
+                sum += (_probeLumBuf[i] + _probeLumBuf[i + 1] + _probeLumBuf[i + 2]) / 3.0;
+            double lum = sum / (64 * 64);
+            GLES20.GlBindFramebuffer(GlFramebuffer, 0);
+            GLES20.GlViewport(vp[0], vp[1], vp[2], vp[3]);
+            AuraLog.Sink?.Invoke($"[Aura] 探针判黑：变体{_probeVariant} 均亮 {lum:F2}/255（≈0=黑，>5=出画）");
+        }
+        catch (Exception ex)
+        {
+            AuraLog.Sink?.Invoke($"[Aura] 探针判黑异常：{ex.Message}");
+        }
+    }
+
     private void CapturePixelAb(bool fxPath, int tex)
     {
         try
@@ -2220,6 +2280,8 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
             DestroySplitTargets(); // v22 拆分管中间目标退场（幂等）
             DestroySrResources();  // ⑳超分链目标退场（设备自适应批，幂等）
             DestroyMcResources();  // ㉑MEMC 资源退场（设备自适应批，幂等）
+            if (_probeLumTex != 0) { GLES20.GlDeleteTextures(1, new int[] { _probeLumTex }, 0); _probeLumTex = 0; } // ②探针判黑目标退场
+            if (_probeLumFbo != 0) { GLES20.GlDeleteFramebuffers(1, new int[] { _probeLumFbo }, 0); _probeLumFbo = 0; }
             if (_dpy is null) return;
             if (_outSurface is not null) EGL14.EglDestroySurface(_dpy, _outSurface);
             if (_ctx is not null) EGL14.EglDestroyContext(_dpy, _ctx);
