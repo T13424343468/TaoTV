@@ -244,6 +244,15 @@ public interface ITicketGate
     Task<string?> ResolveAsync(SourceInfo source, long channelId, CancellationToken ct);
     /// <summary>坏票轮换：按最近喂内核的播放地址反查换新票；null=换不到（上抛会话自救）。</summary>
     Task<string?> ReissueAsync(string failingUrl, CancellationToken ct);
+    /// <summary>共享水代理别名登记（12-13 真机实锤 502 撞墙根因）：主装载改指本地代理后，内核报错
+    /// 地址是代理地址（127.0.0.1），坏票轮换按票址反查必落空＝坏票永远换不出去。装载沿登记
+    /// 「代理地址→端点」别名，轮换按别名反查换新票。</summary>
+    void RegisterProxyAlias(string proxyUrl, string ticketUrl);
+    /// <summary>竞速路独立取票（三备6路铁律 2026-12-13 老板令「没一路从头到尾都是单独的」）：
+    /// 每路各取各的票——不读共享票缓存、不回写共享账，一张票只喂一路；坏票该路自己重取，
+    /// 死一路不牵连别路。默认退化为共享口径（测试桩兼容），组合根实现覆盖。</summary>
+    Task<string?> ResolveIndependentAsync(SourceInfo source, long channelId, CancellationToken ct)
+        => ResolveAsync(source, channelId, ct);
 }
 
 // ============ L4 契约层接口（三端唯一调用面） ============

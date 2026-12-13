@@ -33,9 +33,23 @@ public sealed class TicketGateAdapter : ITicketGate
             await ChannelNameOfAsync(channelId, ct).ConfigureAwait(false)).ConfigureAwait(false);
     }
 
+    /// <summary>竞速路独立取票（三备6路铁律 2026-12-13 老板令）：各取各的票，不读不写共享票账——
+    /// 一张票只喂一路，坏票该路自己重取，死一路不牵连别路。</summary>
+    public async Task<string?> ResolveIndependentAsync(SourceInfo source, long channelId, CancellationToken ct)
+    {
+        var endpoint = new global::TaoLive.Model.SourceEndpoint(
+            source.Url, global::TaoLive.Model.SourceKind.Web, 0, ParseTicketKind(source.TicketKind));
+        return await _resolver.ResolveIndependentAsync(endpoint, channelId.ToString(),
+            await ChannelNameOfAsync(channelId, ct).ConfigureAwait(false)).ConfigureAwait(false);
+    }
+
     /// <summary>坏票轮换：按 playurl 反查端点，作废旧票并重取（清单 403 换新票口径，频控由供给侧自管）。</summary>
     public Task<string?> ReissueAsync(string failingUrl, CancellationToken ct)
         => _resolver.ReissueAsync(failingUrl);
+
+    /// <summary>共享水代理别名登记（12-13 真机实锤 502 撞墙根因）：装载沿转供给侧别名账。</summary>
+    public void RegisterProxyAlias(string proxyUrl, string ticketUrl)
+        => _resolver.RegisterProxyAlias(proxyUrl, ticketUrl);
 
     /// <summary>整表源（内蒙古/广西）按频道名定位流，频道名惰性查库缓存。
     /// 全量审核 2026-12-08：查库失败也缓存兜底值（channelId 文本），防库抖动期反复打库。</summary>
