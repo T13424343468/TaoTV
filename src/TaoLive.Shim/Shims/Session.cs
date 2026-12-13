@@ -441,16 +441,22 @@ public class FrameStopJudge
     public void Reset(string channelKey, int lineIndex) { _lastFrame = DateTimeOffset.UtcNow; _stopLatched = false; }
     public void RecordFrame(DateTimeOffset atUtc) { _lastFrame = atUtc; _stopLatched = false; } // 帧到即解锁：下次真停帧再坐实
 
-    /// <summary>评估一拍（水位泵 250ms 拍驱动）：返回本次新坐实的结论；状态未变返回 None（闩锁不刷屏）。</summary>
+    /// <summary>评估一拍（水位泵 250ms 拍驱动）：返回本次新坐实的结论；状态未变返回 None（闩锁不刷屏）。
+    /// 2026-12-13 卡死定因修复（老板令「全修」）：坐实不再就地落闩——闩改由介入方在真正介入后落
+    /// （Latch()）。原实现先闩后查水位，水位不够/状态不对被拦时结论被白吃且闩永不解锁
+    /// （无帧来解锁）=冻结到底不再救。被拦不落闩，下拍重评：水位涨到够即介入，防风暴语义不变
+    /// （介入后落闩，一次坐实只介入一次）。</summary>
     public Verdict Evaluate()
     {
         if (Suspended) return Verdict.None;
-        if (_stopLatched) return Verdict.None; // 已坐实未解锁：不重复介入（重连风暴根治）
+        if (_stopLatched) return Verdict.None; // 已介入未解锁：不重复介入（重连风暴根治）
         bool frameStop = (DateTimeOffset.UtcNow - _lastFrame).TotalMilliseconds >= FrameStopThresholdMs(null);
         if (!frameStop) return Verdict.None;
-        _stopLatched = true;
-        return Verdict.FrameStop;
+        return Verdict.FrameStop; // 不就地落闩：闩归介入方（介入被拦不白吃结论）
     }
+
+    /// <summary>介入真正执行后落闩（2026-12-13 卡死定因修复）：一次坐实只介入一次，防重连风暴。</summary>
+    public void Latch() => _stopLatched = true;
 
     /// <summary>帧停阈值：max(1 秒, 3×该台基线帧间隔) 按台自适应。</summary>
     public static long FrameStopThresholdMs(BaselineAccount? baseline)

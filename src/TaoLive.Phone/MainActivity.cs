@@ -3399,6 +3399,7 @@ public partial class MainActivity : Activity
             if (!FrameStopJudge.WaterOk(water, FrameStopJudge.ProcessingMs)) return;
             CrashNet.Record($"[帧判] 帧停坐实（水位 {water / 1000}s 够介入），停滞记账+唤醒灌水器补货（{cur.CurrentChannel?.Name ?? "?"}）");
             cur.NotifyVideoStall(); // 复用预防性介入通道：窗内满 2 次预防换线
+            judge.Latch(); // 2026-12-13 卡死定因修复：介入真正执行才落闩（被水位闸拦下不闩，下拍重评）
             // 补货唤醒口随旧缓存器退役（M3 删码）：灌水节奏归缓存层 CacheFiller 自主调度
         }
         else // Stutter：慢帧流记账（90 秒窗满 3 次预防换线，既有口径）
