@@ -136,6 +136,9 @@ public static class BuiltinSeed
             foreach (var ss in sc.Sources)
             {
                 if (string.IsNullOrWhiteSpace(ss.Url)) continue;
+                // URL 合法性兜底（12-13 老板拍板）：种子整编只挡脏数据（控制字符/非 http(s)），
+                // 不加单主机配额——内置种子是人工整编结果，不受订阅清单配额约束。
+                if (!SourceIntakePolicy.IsLegalUrl(ss.Url)) continue;
                 var src = await sources.FindByUrlAsync(ss.Url, ct);
                 long sourceId;
                 if (src is not null)
