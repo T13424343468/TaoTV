@@ -89,17 +89,32 @@ public sealed class HlsRecorder
 
         // 单片原地重试（不允许丢口径）：退避重试到拿上为止；分片被直播窗口滑出（404/410）
         // 或重试超窗返回 true——调用方记缺口继续录（断流不限制次数：不停录），拿上返回 false
+        // 空壳/半截分片即删（Run#49014121953 实锤：分片先建文件后抓取，抓取失败留下的空壳不入账，
+        // 留盘即成「盘上有 rec_*.ts 账面已录=0」的账实脱节，ModernMediaScanner 扫空壳报噪音）
+        void DeleteSegFile(string fileName)
+        {
+            try { if (_storage.FindFileHandle(_albumHandle, fileName) is { } fh) _storage.DeleteFile(fh); }
+            catch { /* 删除失败不阻断录制：未入账文件不进产物，留盘无害 */ }
+        }
+
         async Task<bool> RetrySegmentAsync(MediaSeg seg, Exception first, CancellationToken rct)
         {
             var segSw = System.Diagnostics.Stopwatch.StartNew();
             var delay = TimeSpan.FromSeconds(2);
             var ex = first;
+            var segFile = $"{sessionTag}_{seg.Seq:D6}.ts";
             while (true)
             {
                 if (ex is HttpRequestException hre && hre.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Gone)
+                {
+                    DeleteSegFile(segFile);   // 滑出窗口：半截文件不入账，即删防账实脱节
                     return true;   // 分片已被服务器滑出直播窗口，等不来
+                }
                 if (segSw.Elapsed > RecConst.ReconnectWindow)
+                {
+                    DeleteSegFile(segFile);   // 超窗同口径
                     return true;   // 超窗：分片必然已滑出窗口，永久丢失
+                }
                 _trace($"[录制] 分片 {seg.Seq} 原地重试（不允许丢）：{ex.Message}");
                 await Task.Delay(delay, rct).ConfigureAwait(false);
                 delay = TimeSpan.FromMilliseconds(Math.Min(delay.TotalMilliseconds * 2, 10_000));
@@ -167,6 +182,9 @@ public sealed class HlsRecorder
                     catch (OperationCanceledException) { throw; }
                     catch (Exception ex)
                     {
+                        // 空壳即删（Run#49014121953 实锤）：先建文件后抓取，失败留下的空壳不入账，
+                        // 留盘即成账实脱节——盘上分片连续编号、账面已录=0
+                        DeleteSegFile(file);
                         // 首片失败打一次全量取证（Run#48745273065 实锤：分片全 404 但清单 200，
                         // 需媒体清单地址与分片地址定位是鉴权、域名还是窗口旋转问题）
                         if (!_urlDiagDone)
