@@ -190,6 +190,7 @@ public partial class MainActivity
         CloseDiagPageOverlayOnly();
         CloseLicenseOverlayOnly();
         CloseAdvancedOverlayOnly();
+        UpdateEpgVisibility(); // 跑马灯显隐单点（原型09：全屏页收起后按当前状态恢复）
     }
 
     private void OpenSettingsPanel()
@@ -980,6 +981,7 @@ public partial class MainActivity
             overlay.AddView(box, new FrameLayout.LayoutParams(-1, -1));
             _diagPageOverlay = overlay;
             _root.AddView(overlay, new FrameLayout.LayoutParams(-1, -1));
+            UpdateEpgVisibility(); // 全屏页打开收跑马灯（原型09）
             CloseSettingsPanel(); // 打开日志页即收起设置页，两层页面不叠显
             if (focusTab)
             {
@@ -1091,6 +1093,7 @@ public partial class MainActivity
         _diagTab0 = null;
         _diagTab1 = null;
         _diagTab2 = null;
+        UpdateEpgVisibility(); // 全屏页关闭恢复跑马灯（原型09）
     }
 
     /// <summary>按页签装载正文（后台读盘解析 #23；面板先开先关：回帖前校验面板还开着，关了就丢弃结果）。</summary>
@@ -1307,6 +1310,7 @@ public partial class MainActivity
             _licenseScroll = scroll;
             _licenseCloseBtn = close;
             _root.AddView(overlay, new FrameLayout.LayoutParams(-1, -1));
+            UpdateEpgVisibility(); // 全屏页打开收跑马灯（原型09）
             CloseSettingsPanel();
             close.RequestFocus();
         }
@@ -1328,6 +1332,7 @@ public partial class MainActivity
         _licenseOverlay = null;
         _licenseScroll = null;
         _licenseCloseBtn = null;
+        UpdateEpgVisibility(); // 全屏页关闭恢复跑马灯（原型09）
     }
 
     /// <summary>五类摘要组装：全部经现有公开接口/公开成员取数，不落设备标识、不新增采集。</summary>
@@ -1509,7 +1514,7 @@ public partial class MainActivity
             // 右侧全部档位平铺横排、当前档纸白描边高亮，不折叠不下拉不展开铺行；
             // 左右键在行内选项间移动预览档（临时纸白预览、不落账、到头即停），OK 选中即生效落账；
             // 上下键换行（未确认的预览回退到生效档）；进页焦点落「关闭」，按上键进旋钮区末行。
-            void AddKnob(string desc, int[] steps, Func<string> valueText, Action<int> set, Func<int> cur, bool zeroAsUnlimited = false)
+            void AddKnob(string desc, int[] steps, Func<string> valueText, Action<int> set, Func<int> cur, bool zeroAsUnlimited = false, bool seconds = false)
             {
                 var row = new LinearLayout(this) { Orientation = Orientation.Horizontal };
                 row.SetGravity(GravityFlags.CenterVertical); // LinearLayout.Gravity 绑定只读，走 SetGravity
@@ -1538,7 +1543,7 @@ public partial class MainActivity
 
                 for (int i = 0; i < steps.Length; i++)
                 {
-                    var o = new TextView(this) { Text = KnobOptionText(steps[i], zeroAsUnlimited), TextSize = UiScale.Caption, Gravity = GravityFlags.Center };
+                    var o = new TextView(this) { Text = KnobOptionText(steps[i], zeroAsUnlimited, seconds), TextSize = UiScale.Caption, Gravity = GravityFlags.Center };
                     o.SetSingleLine(true);
                     o.Ellipsize = Android.Text.TextUtils.TruncateAt.End; // 三档兼容令：内容不换行，极端窄格走省略号不破版
                     o.SetPadding(Dp(7), Dp(1), Dp(7), Dp(1));
@@ -1597,28 +1602,28 @@ public partial class MainActivity
                 AdvLagSecSteps,
                 () => $"{AdvancedTuning.LiveLagSec}",
                 v => { AdvancedTuning.Apply(AdvancedTuning.SelfHealFailGate, AdvancedTuning.SelfHealReprobeMs, AdvancedTuning.ListCacheSec, AdvancedTuning.RetryBaseMs, AdvancedTuning.RetryMaxMs, AdvancedTuning.PrefetchWindowSec, v, AdvancedTuning.FailoverCapPerMin); PushTuningToRuntime(); },
-                () => AdvancedTuning.LiveLagSec);
+                () => AdvancedTuning.LiveLagSec, seconds: true); // 秒存档直显
             AddKnob("防快切闸（默认 10 次/分）",
                 AdvFailoverCapSteps,
                 () => $"{AdvancedTuning.FailoverCapPerMin}",
                 v => { AdvancedTuning.Apply(AdvancedTuning.SelfHealFailGate, AdvancedTuning.SelfHealReprobeMs, AdvancedTuning.ListCacheSec, AdvancedTuning.RetryBaseMs, AdvancedTuning.RetryMaxMs, AdvancedTuning.PrefetchWindowSec, AdvancedTuning.LiveLagSec, v); PushTuningToRuntime(); },
-                () => AdvancedTuning.FailoverCapPerMin);
+                () => AdvancedTuning.FailoverCapPerMin, seconds: true); // 次数存档直显
             AddSectionHeader("断流自救");
             AddKnob("断流重试次数（默认 不限制）",
                 AdvFailGateSteps,
                 () => $"{AdvancedTuning.SelfHealFailGate}",
                 v => { AdvancedTuning.Apply(v, AdvancedTuning.SelfHealReprobeMs, AdvancedTuning.ListCacheSec, AdvancedTuning.RetryBaseMs, AdvancedTuning.RetryMaxMs, AdvancedTuning.PrefetchWindowSec, AdvancedTuning.LiveLagSec, AdvancedTuning.FailoverCapPerMin, AdvancedTuning.StarveProbeSec, AdvancedTuning.StarvePreheatSec); PushTuningToRuntime(); },
-                () => AdvancedTuning.SelfHealFailGate, zeroAsUnlimited: true); // 0=不限制哨兵（老板 12-04 令）
+                () => AdvancedTuning.SelfHealFailGate, zeroAsUnlimited: true, seconds: true); // 0=不限制哨兵（老板 12-04 令）；次数存档直显
             AddKnob("探活插队阈值（默认 60 秒）",
                 AdvStarveProbeSteps,
                 () => $"{AdvancedTuning.StarveProbeSec}",
                 v => { AdvancedTuning.Apply(AdvancedTuning.SelfHealFailGate, AdvancedTuning.SelfHealReprobeMs, AdvancedTuning.ListCacheSec, AdvancedTuning.RetryBaseMs, AdvancedTuning.RetryMaxMs, AdvancedTuning.PrefetchWindowSec, AdvancedTuning.LiveLagSec, AdvancedTuning.FailoverCapPerMin, v, AdvancedTuning.StarvePreheatSec); PushTuningToRuntime(); },
-                () => AdvancedTuning.StarveProbeSec);
+                () => AdvancedTuning.StarveProbeSec, seconds: true); // 秒存档直显（300 不再被误显成 3）
             AddKnob("预热订阅插队阈值（默认 120 秒）",
                 AdvStarvePreheatSteps,
                 () => $"{AdvancedTuning.StarvePreheatSec}",
                 v => { AdvancedTuning.Apply(AdvancedTuning.SelfHealFailGate, AdvancedTuning.SelfHealReprobeMs, AdvancedTuning.ListCacheSec, AdvancedTuning.RetryBaseMs, AdvancedTuning.RetryMaxMs, AdvancedTuning.PrefetchWindowSec, AdvancedTuning.LiveLagSec, AdvancedTuning.FailoverCapPerMin, AdvancedTuning.StarveProbeSec, v); PushTuningToRuntime(); },
-                () => AdvancedTuning.StarvePreheatSec);
+                () => AdvancedTuning.StarvePreheatSec, seconds: true); // 秒存档直显（600 不再被误显成 6）
             AddSectionHeader("缓冲水位");
             AddKnob("起播水位（默认 7 秒）",
                 AdvBufStartSteps,
@@ -1690,20 +1695,20 @@ public partial class MainActivity
             overlay.AddView(box, new FrameLayout.LayoutParams(-1, -1));
             _advOverlay = overlay;
             _root.AddView(overlay, new FrameLayout.LayoutParams(-1, -1));
+            UpdateEpgVisibility(); // 全屏页打开收跑马灯（原型09）
             CloseSettingsPanel();
             close.RequestFocus(); // 默认焦点落「关闭」，防误改（照代码现状）
         }
         catch (Exception ex) { CrashNet.Record($"[进阶调优] 打开失败：{ex.Message}", detail: true); ShowToast("进阶调优打开失败"); }
     }
 
-    /// <summary>档位值纯数字文案：毫秒档按秒展示（0.6/1.2 口径），「不限制」哨兵直接平铺；单位由左侧说明携带。</summary>
-    private static string KnobOptionText(int v, bool zeroAsUnlimited)
+    /// <summary>档位值文案：毫秒存档按秒展示（0.6/1.2 口径）；秒/次数存档（seconds=true）直显——
+    /// 2026-12-13 老板真机令修：秒存档 300 被旧「毫秒按秒」分支误除 100 显成「3」，按单位分道根治。</summary>
+    private static string KnobOptionText(int v, bool zeroAsUnlimited, bool seconds = false)
     {
         if (zeroAsUnlimited && v == 0) return "不限制";
-        if (v >= 1000 && v % 1000 == 0) return $"{v / 1000}"; // 整秒
-        if (v >= 1000) return $"{v / 1000.0:0.#}"; // 非整秒（1.2 口径）
-        if (v >= 100 && v % 100 == 0) return $"{v / 100.0:0.#}"; // 0.6/0.8（毫秒存档按秒展示）
-        return v.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        if (seconds) return v.ToString(System.Globalization.CultureInfo.InvariantCulture); // 秒/次数存档直显（30/60/120/300）
+        return MsSecText(v); // 毫秒存档按秒展示：整秒不带小数，非整秒保留一位（0.6/1.2 口径）
     }
 
     /// <summary>OK 确认：预览档落账生效（改档即时下发），原位重绘。</summary>
@@ -1785,6 +1790,7 @@ public partial class MainActivity
         _advKnobs.Clear();
         _advResetBtn = null;
         _advCloseBtn = null;
+        UpdateEpgVisibility(); // 全屏页关闭恢复跑马灯（原型09）
     }
 
 

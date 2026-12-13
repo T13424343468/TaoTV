@@ -153,15 +153,21 @@ public partial class MainActivity : Activity
     private long _switchAtMs;                // #16：本台切换起点（出画耗时账起点）
     private static double RevealEtaMs = 3000; // #16：出画耗时指数均值（进程级自校准，倒计时基准）
     private LinearLayout? _epgPanel;
-    private TextView? _epgNow;
-    private TextView? _epgNext;
-    private TextView? _epgWater; // 老板令 2026-11-17：节目单条挂实时水位（上下排列），与画面时刻同源同拍
+    private TextView? _epgMarquee;   // 顶部单行跑马灯（2026-12-13 老板令·原型09：节目单条挪顶部）
+    private string? _epgNextText;    // 接下来一档文案（HH:mm 节目名，原型09 改一档）
+    private string? _epgChannelName; // 行首台名（换台台名顶条闪现退役并入行首）
     private TextView? _waterLevelText;       // 老板令 2026-11-16：列表页头「实时水位:XX秒」——当前会话内核攒着还没播的量
     private TextView? _countText;            // 库灌换表批（老板 2026-12-04 令）：页头「共N路」随换表刷新（初始表→库灌全量表）
     private bool _epgHasData;                // 当前台拉到过节目单（抽屉收起后据此重新亮出）
-    private Action? _epgHidePending;         // 7 秒自动收起任务
+    private bool _epgBarActive;              // 跑马灯内容在班（换台清场置 false，数据到沿 ShowEpgBar 置 true）
     private int _epgSeq;                     // 节目单代数：换台即作废旧拉取
-    private const int EpgAutoHideMs = 7000;
+    private bool _epgMarqueeRunning;         // 滚动泵在班
+    private float _epgScrollX;               // 当前滚动偏移（文本更新不动它=不重置滚动位置）
+    private long _epgScrollLastMs;           // 滚动泵上一拍时刻
+    private Action? _epgScrollTick;          // 16ms 滚动泵任务
+    private const int EpgMarqueeTickMs = 16;
+    private const float EpgMarqueeSpeedDp = 72f; // 匀速滚动速度（dp/秒）
+    private const float EpgMarqueeGapDp = 48f;   // 滚出左边到从右边重进的间歇
     private AlertDialog? _exitDialog;        // 退出确认（v1.0.9 用户拍板，vc22 水墨浮层样式）
     private TextView? _exitNo;
     private TextView? _exitYes;
@@ -1191,7 +1197,25 @@ public partial class MainActivity : Activity
         _root.AddView(_playerPage, new FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
 
-        // 2. 切台信息条（vc53：顶部居中，自动隐藏；亮度自适应水墨底）
+        // 2. 顶部节目单跑马灯（2026-12-13 老板令·原型09：节目单条挪顶部单行跑马灯——
+        //    台名+正播节目名｜实时水位+画面时刻｜接下来一档；超宽匀速滚动、水位秒泵跟刷不重置滚动位置；
+        //    设置面板打开保留，抽屉与全屏页打开照旧收起；换台台名顶条闪现退役并入行首。
+        //    先入根布局，切台信息条压在其上不叠字）
+        _epgPanel = new LinearLayout(this) { Orientation = Orientation.Vertical };
+        _epgPanel.SetBackgroundColor(InkTranslucency.PanelColor(this));
+        _epgPanel.SetPadding(UiScale.Px(36), UiScale.Px(14), UiScale.Px(36), UiScale.Px(14)); // #15 尺寸令
+        _epgPanel.Visibility = ViewStates.Gone;
+        _epgMarquee = new TextView(this) { TextSize = UiScale.Item };
+        _epgMarquee.SetSingleLine(true); // 超宽靠自管滚动泵，不折行不省略号
+        _epgMarquee.SetTextColor(InkTranslucency.TextPrimary(this));
+        InkTranslucency.ApplyReadabilityShadow(_epgMarquee);
+        _epgPanel.AddView(_epgMarquee);
+        _root.AddView(_epgPanel, new FrameLayout.LayoutParams(-1, -2)
+        {
+            Gravity = GravityFlags.Top | GravityFlags.Left,
+        });
+
+        // 3. 切台信息条（vc53：顶部居中，自动隐藏；亮度自适应水墨底；z 序压跑马灯条之上）
         _toast = new TextView(this)
         {
             Gravity = GravityFlags.Center,
@@ -1206,31 +1230,6 @@ public partial class MainActivity : Activity
         {
             Gravity = GravityFlags.Top | GravityFlags.CenterHorizontal,
             TopMargin = UiScale.Px(48),
-        });
-
-        // 3. 底部节目单（vc53：官方接口有数据才显示，没数据不硬造；
-        // v22 第 13 项·z 序修正：节目单条先入根布局，抽屉盖板永远压在其上，绝不叠字）
-        _epgPanel = new LinearLayout(this) { Orientation = Orientation.Vertical };
-        _epgPanel.SetBackgroundColor(InkTranslucency.PanelColor(this));
-        _epgPanel.SetPadding(UiScale.Px(36), UiScale.Px(18), UiScale.Px(36), UiScale.Px(22)); // #15 尺寸令
-        _epgPanel.Visibility = ViewStates.Gone;
-        _epgNow = new TextView(this) { TextSize = UiScale.Item };
-        _epgNow.SetTextColor(InkTranslucency.TextPrimary(this));
-        InkTranslucency.ApplyReadabilityShadow(_epgNow);
-        // 老板令 2026-11-17：节目单条挂实时水位——上下排列（节目名+画面时刻 / 实时水位 / 接下来），
-        // 与抽屉页头同源同拍（同一 FaithfulAheadMs 保真读数，vc157 对齐手机 vc152 两截相加），秒泵跟刷
-        _epgWater = new TextView(this) { TextSize = UiScale.Caption };
-        _epgWater.SetTextColor(Color.ParseColor(InkTranslucency.TextSecondary));
-        InkTranslucency.ApplyReadabilityShadow(_epgWater);
-        _epgNext = new TextView(this) { TextSize = UiScale.Caption };
-        _epgNext.SetTextColor(Color.ParseColor(InkTranslucency.TextSecondary));
-        InkTranslucency.ApplyReadabilityShadow(_epgNext);
-        _epgPanel.AddView(_epgNow);
-        _epgPanel.AddView(_epgWater);
-        _epgPanel.AddView(_epgNext);
-        _root.AddView(_epgPanel, new FrameLayout.LayoutParams(-2, -2)
-        {
-            Gravity = GravityFlags.Bottom | GravityFlags.Left,
         });
 
         // 4. 频道抽屉（vc53：半透明水墨面板盖画面，宽度随内容、左贴、上下全高）
@@ -1770,8 +1769,7 @@ public partial class MainActivity : Activity
             _manager.SwitchTo(ch, pinUrl, OnSwitchRejected); // 静默丢弃补信号（老板令 12-04）：端壳对账回写
         }
         ShowLoading(ch);    // 亮牌（雷二·延迟亮）：0.8 秒没出首帧才亮，首帧落地即撤
-        ShowToast(ch.Name); // 信息条：台名顶条闪现（vc53 口径；节目单走底部节目条）
-        RefreshEpg(ch);     // 底部节目单：换台先清场再拉，有数据才亮
+        RefreshEpg(ch);     // 顶部跑马灯：换台先清场再拉，台名并入行首（台名顶条闪现退役·原型09）
     }
 
     /// <summary>切台被静默丢弃的端壳对账（老板令 12-04）：索引回实播台+刷列表+信息条如实告知，
@@ -1875,15 +1873,16 @@ public partial class MainActivity : Activity
     {
         int seq = ++_epgSeq;
         _epgHasData = false;
-        CancelEpgAutoHide();
+        _epgBarActive = false;
         if (_epgPanel != null)
         {
-            _epgNow!.Text = "";
-            _epgWater!.Text = ""; // 老板令 2026-11-17：换台清节目单条，水位行一并清
-            _epgNext!.Text = "";
+            _epgMarquee!.Text = "";
             _epgPanel.Visibility = ViewStates.Gone;
         }
+        StopEpgMarquee();
         _epgNowTitle = null;
+        _epgChannelName = ch.Name; // 台名并入行首（换台台名顶条闪现退役）
+        _epgNextText = null;
         _lastEpgClock = "";
         _ = Task.Run(() =>
         {
@@ -1907,44 +1906,77 @@ public partial class MainActivity : Activity
                 // 老板令 2026-11-17 EPG 播放页联动：节目单条改显「当前节目名 + 画面时刻」，画面时刻随水位秒泵跟刷
                 _epgNowTitle = now.Title;
                 _epgHasData = true;
+                _epgNextText = next.Count > 0 ? $"{Clock(next[0].Start)} {next[0].Title}" : null; // 接下来一档（原型09）
                 UpdateEpgClock();
-                var upcoming = next.Take(2).ToList();
-                _epgNext!.Text = upcoming.Count > 0
-                    ? string.Join("   ", upcoming.Select(p => $"{Clock(p.Start)} {p.Title}"))
-                    : "";
-                _epgNext.Visibility = upcoming.Count > 0 ? ViewStates.Visible : ViewStates.Gone;
                 ShowEpgBar();
             });
         });
     }
 
-    /// <summary>v22 第 12 项：节目单条亮出并按 7 秒无操作计时自动收起（换台刷新即重计）。</summary>
+    /// <summary>跑马灯亮出（2026-12-13 老板令·原型09：改常驻，7 秒自动收起退役）。</summary>
     private void ShowEpgBar()
     {
+        _epgBarActive = true;
+        UpdateEpgVisibility();
+    }
+
+    /// <summary>跑马灯显隐单点：内容在班且无遮挡页才亮——抽屉与全屏页（诊断/进阶/退出弹窗）打开收起，
+    /// 设置面板打开保留（2026-12-13 老板令·原型09）。</summary>
+    private void UpdateEpgVisibility()
+    {
         if (_epgPanel is null) return;
-        _epgPanel.Visibility = ViewStates.Visible;
-        CancelEpgAutoHide();
-        _epgHidePending = () =>
-        {
-            if (_epgPanel != null && !_listOpen) _epgPanel.Visibility = ViewStates.Gone;
-        };
-        _main.PostDelayed(_epgHidePending, EpgAutoHideMs);
+        bool covered = _listOpen || _diagPageOverlay != null || _advOverlay != null
+            || _licenseOverlay != null || _exitDialog != null;
+        bool show = _epgBarActive && !covered;
+        _epgPanel.Visibility = show ? ViewStates.Visible : ViewStates.Gone;
+        if (show) StartEpgMarquee(); else StopEpgMarquee();
     }
 
-    private void CancelEpgAutoHide()
+    /// <summary>v22 第 13 项：抽屉打开收跑马灯（隐藏+停滚动泵），节目单条压在抽屉下且不叠字。</summary>
+    private void SuppressEpgForDrawer() => UpdateEpgVisibility();
+
+    // —— 顶部跑马灯滚动泵（2026-12-13 老板令·原型09）：16ms 自管 tick 改 translationX 匀速滚动，
+    //    文本更新只换字不动偏移（水位秒泵跟刷不重置滚动位置）；放得下不滚。 ——
+
+    private void StartEpgMarquee()
     {
-        if (_epgHidePending != null)
+        if (_epgMarqueeRunning || _epgMarquee is null) return;
+        _epgMarqueeRunning = true;
+        _epgScrollLastMs = System.Environment.TickCount64;
+        _epgScrollTick ??= EpgMarqueeTick;
+        _main.PostDelayed(_epgScrollTick, EpgMarqueeTickMs);
+    }
+
+    private void StopEpgMarquee()
+    {
+        if (!_epgMarqueeRunning) return;
+        _epgMarqueeRunning = false;
+        if (_epgScrollTick != null) _main.RemoveCallbacks(_epgScrollTick);
+    }
+
+    private void EpgMarqueeTick()
+    {
+        if (!_epgMarqueeRunning || _epgMarquee is null) return;
+        long now = System.Environment.TickCount64;
+        float dt = (now - _epgScrollLastMs) / 1000f;
+        _epgScrollLastMs = now;
+        if (dt > 0)
         {
-            _main.RemoveCallbacks(_epgHidePending);
-            _epgHidePending = null;
+            var text = _epgMarquee.Text?.ToString() ?? "";
+            float textW = _epgMarquee.Paint?.MeasureText(text) ?? 0f;
+            int viewW = _epgMarquee.Width;
+            if (viewW <= 0 || textW <= viewW)
+            {
+                if (_epgScrollX != 0) { _epgScrollX = 0; _epgMarquee.TranslationX = 0f; } // 放得下不滚
+            }
+            else
+            {
+                _epgScrollX -= UiScale.Px(EpgMarqueeSpeedDp) * dt;
+                if (_epgScrollX < -(textW + UiScale.Px(EpgMarqueeGapDp))) _epgScrollX = viewW; // 滚出左边从右边重进
+                _epgMarquee.TranslationX = _epgScrollX;
+            }
         }
-    }
-
-    /// <summary>v22 第 13 项：抽屉打开先收节目单条（隐藏+停计时），节目单条压在抽屉下且不叠字。</summary>
-    private void SuppressEpgForDrawer()
-    {
-        CancelEpgAutoHide();
-        if (_epgPanel != null) _epgPanel.Visibility = ViewStates.Gone;
+        _main.PostDelayed(_epgScrollTick!, EpgMarqueeTickMs);
     }
 
     private void AttachSurfaceIfShown()
@@ -2323,35 +2355,38 @@ public partial class MainActivity : Activity
     private static string HeadlineLine(long bufferedMs) =>
         $"实时水位：{(int)Math.Round(bufferedMs / 1000.0)}秒 · 画面时刻：{PictureClock(bufferedMs)}";
 
-    /// <summary>播放页节目单条跟刷（老板令 2026-11-17 EPG 播放页联动）：当前节目名+画面时刻，
-    /// 官方缺表降级只显时刻；两读数与抽屉页头同源同拍，不错位。
-    /// 老板令 2026-11-17：节目单条再挂实时水位（上下排列），同一读数同拍跟刷。</summary>
+    /// <summary>播放页跑马灯跟刷（老板令 2026-11-17 EPG 播放页联动 + 2026-12-13 原型09）：
+    /// 台名+正播节目名｜实时水位+画面时刻｜接下来一档，两读数与抽屉页头同源同拍，不错位；
+    /// 官方缺表降级行首只留台名。文本更新不动滚动偏移（不重置滚动位置）。</summary>
     private void UpdateEpgClock()
     {
-        if (_epgNow is null) return;
+        if (_epgMarquee is null) return;
         long? aheadMs = FaithfulAheadMs(); // 保真读数单点（vc157 对齐手机 vc152 两截相加）
         if (aheadMs is { } a) _lastEpgAheadMs = a;
-        // 读不出≠没货：保持上一拍数值继续刷（画面时刻跟钟走、圆点跟当前闸色）——与页头同口径
-        // （vc3 手机真机实锤：中断态整行冻结错位）
-        // 性能刀⑦扩容（2026-12-11 令）：节目单条「没变不刷」——文案与圆点色全没变才落。
+        // 读不出≠没货：保持上一拍数值继续刷（画面时刻跟钟走）——与页头同口径
+        //（vc3 手机真机实锤：中断态整行冻结错位）
+        // 性能刀⑦扩容（2026-12-11 令）：没变不刷——换字不动 _epgScrollX，滚动位置不重置
         _lastEpgClock = PictureClock(_lastEpgAheadMs ?? 0);
-        var epgLine = EpgNowLine(_lastEpgClock);
-        var epgDot = GateDotColor();
-        if (epgLine != _lastEpgDrawn || epgDot != _lastEpgDot)
-        {
-            _lastEpgDrawn = epgLine;
-            _lastEpgDot = epgDot;
-            _epgNow.Text = epgLine;
-            if (_epgWater is { } water) water.TextFormatted = GateDotLine($"实时水位：{(int)Math.Round((_lastEpgAheadMs ?? 0) / 1000.0)}秒");
-        }
+        var line = EpgMarqueeLine();
+        if (line == _lastEpgDrawn) return;
+        _lastEpgDrawn = line;
+        _epgMarquee.Text = line;
     }
 
-    private string? _lastEpgDrawn; // 性能刀⑦扩容：节目单条上一拍文案（没变不刷）
-    private string? _lastEpgDot;   // 性能刀⑦扩容：节目单条上一拍圆点色
+    private string? _lastEpgDrawn; // 性能刀⑦扩容：跑马灯上一拍文案（没变不刷）
 
-    private long? _lastEpgAheadMs; // 节目单条读数上一拍（读不出续刷不归零）
+    private long? _lastEpgAheadMs; // 跑马灯读数上一拍（读不出续刷不归零）
 
-    private string EpgNowLine(string clock) => (_epgNowTitle is { } title ? $"{title}  ·  " : "") + $"画面时刻：{clock}";
+    /// <summary>跑马灯整行文案单点（2026-12-13 原型09）：台名+正播节目名｜实时水位+画面时刻｜接下来一档。</summary>
+    private string EpgMarqueeLine()
+    {
+        var parts = new List<string>();
+        if (_epgNowTitle is { } title) parts.Add($"{_epgChannelName}  {title}");
+        else if (!string.IsNullOrEmpty(_epgChannelName)) parts.Add(_epgChannelName); // 缺表降级：行首只留台名
+        parts.Add($"实时水位：{(int)Math.Round((_lastEpgAheadMs ?? 0) / 1000.0)}秒 · 画面时刻：{_lastEpgClock}");
+        if (_epgNextText is { } n && n.Length > 0) parts.Add($"接下来 {n}");
+        return string.Join("  ｜  ", parts);
+    }
 
     private bool _waterPumpRunning;
     private long? _stableSinceMs; // 水位连续高于 15 秒线的起算点（TickCount64 口径）
@@ -2966,6 +3001,7 @@ public partial class MainActivity : Activity
         var dialog = builder.Create();
         if (dialog is null) return;
         _exitDialog = dialog;
+        UpdateEpgVisibility(); // 全屏页打开收跑马灯（原型09）
         dialog.Show();
         // vc22 第 11 项：全屏自管——窗底透明+内容铺满，露出的是播放画面，与抽屉浮在画面上观感一致
         var win = dialog.Window!;
@@ -2973,8 +3009,8 @@ public partial class MainActivity : Activity
         win.SetLayout(-1, -1);
         win.SetFlags(WindowManagerFlags.LayoutInScreen, WindowManagerFlags.LayoutInScreen);
         no.RequestFocus(); // 默认焦点落「取消（继续看）」——防误退更稳
-        dialog.SetOnCancelListener(new DialogActionPeer(() => { _exitDialog = null; _exitNo = null; _exitYes = null; }));
-        dialog.SetOnDismissListener(new DismissActionPeer(() => { _exitDialog = null; _exitNo = null; _exitYes = null; }));
+        dialog.SetOnCancelListener(new DialogActionPeer(() => { _exitDialog = null; _exitNo = null; _exitYes = null; UpdateEpgVisibility(); }));
+        dialog.SetOnDismissListener(new DismissActionPeer(() => { _exitDialog = null; _exitNo = null; _exitYes = null; UpdateEpgVisibility(); }));
     }
 
     /// <summary>标准监听器适配（vc53 v1.0.9）：把 Android 弹窗回调接成普通 C# 动作，避免匿名监听类散落。</summary>
