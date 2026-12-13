@@ -88,10 +88,10 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
     private readonly object _disposeLock = new();
 
     // ③出画节拍器（2026-12-13 老板令「出画跟屏刷新锁死、每帧固定占拍严格循环」，兼容做法不挑屏不插帧）：
-    // Choreographer 独立线程每 vsync 置 _vsyncTick 并记拍点；渲染循环 WaitAny(帧沿, vsync 拍)，
-    // 出画判据改 PTS 槽位——同槽重复帧不出画（屏保持），新槽才真出画；PTS 不可用/无 vsync 退回原帧沿直出。
+    // Choreographer 独立线程每 vsync 置 _vsyncTick 并记拍点；vsync 在班时渲染循环只等 vsync 拍出画
+    // （帧沿只置账不唤醒渲染，出画时刻锁死到屏刷新沿），出画判据改 PTS 槽位——同槽重复帧不出画（屏保持），
+    // 新槽才真出画；PTS 不可用/无 vsync 退回原帧沿直出。
     private readonly AutoResetEvent _vsyncTick = new(false);
-    private readonly WaitHandle[] _metaWaits;              // WaitAny 复用数组（免每帧分配）
     private long _lastVsyncNs;                             // 最近 vsync 拍点（Choreographer frameTimeNanos）
     private bool _vsyncSeen;                               // 收到过 vsync 才启用槽位判据
     private long _metaAnchorPts;                           // PTS 锚点（ns）
@@ -292,7 +292,6 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
 
         _thread = new Thread(RenderLoop) { Name = "AuraVideoPipeline", IsBackground = true };
         _thread.Start();
-        _metaWaits = new WaitHandle[] { _frameEvent, _vsyncTick };
         StartMetronome(); // ③出画节拍器：vsync 拍源（起不来自动退回帧沿直出）
         // 档位即时生效订阅（2026-12-08 老板令）：切档广播只置旗（UI 线程不碰 GL），渲染线程下一帧消费
         AuraVideoEngine.PresetChanged += OnPresetChanged;
@@ -318,7 +317,7 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
     {
         if (_disposed) return;
         lock (_faceLock) { _pendingTarget = target; _pendingDirty = true; }
-        try { _frameEvent.Set(); } // 唤醒渲染线程应用换面（释放竞态兜底，同 FrameListener 收口）
+        try { _frameEvent.Set(); _vsyncTick.Set(); } // 唤醒渲染线程应用换面（vsync 在班时等拍，须同时给拍防滞留）
         catch (ObjectDisposedException) { }
     }
 
@@ -446,11 +445,12 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
 
             while (!_disposed)
             {
-                // ⑮/㉑：MEMC 在班时按显示帧拍等（超时=无新帧，渲插值帧顶拍），否则 100ms 兜底
-                // ③节拍器：等待源加 vsync 拍——帧沿或 vsync 谁先到醒谁，出画跟屏刷新锁死
+                // ③节拍器收口（2026-12-13 老板令「每帧固定占拍严格循环」）：vsync 在班=只等 vsync 拍出画——
+                // 帧沿只置账不唤醒渲染（帧到达时刻随机，跟着它渲=出画时刻抖动=随机微卡顿），
+                // 出画严格锁到屏刷新沿，帧到达抖动被拍量化吸收；无 vsync 设备退回帧沿唤醒
                 bool memcEngaged = MemcEngaged();
                 int waitMs = memcEngaged ? AuraAdaptivePolicy.WaitBudgetMs(AuraVideoEngine.DisplayRefresh) : 100;
-                WaitHandle.WaitAny(_metaWaits, waitMs);
+                if (_vsyncSeen) _vsyncTick.WaitOne(waitMs); else _frameEvent.WaitOne(waitMs);
                 if (_disposed) break;
                 Volatile.Write(ref _lastHeartbeatMs, Environment.TickCount64); // 心跳：每轮必刷（R1）
 
@@ -505,13 +505,17 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
 
                 // ③出画节拍器 PTS 槽位判据：同槽重复帧不出画（屏保持），新槽才真出画；
                 // PTS 不可用（0）或无 vsync（_vsyncSeen=false）=退回原帧沿直出（兼容保底）。
+                // 2026-12-13 卡死定因修复（老板令「全修」）：加时间兜底——真帧压着 500ms 没出画=判据病了
+                // （PTS 停走/重复时间戳会把所有真帧永判同槽，加工档插旧帧冻画面且帧停判官失明），
+                // 强制重锚出画，画面最坏 500ms 一跳不再冻死。
                 long ptsNs = _texture.Timestamp;
                 bool metronomeActive = _vsyncSeen && Volatile.Read(ref _lastVsyncNs) != 0 && ptsNs > 0;
                 if (metronomeActive && newFrame)
                 {
-                    if (_metaLastPts == 0 || ptsNs < _metaAnchorPts)
+                    bool slotStall = Environment.TickCount64 - _lastDrawMs > 500; // 真帧压着 500ms 没出画=兜底线
+                    if (_metaLastPts == 0 || ptsNs < _metaAnchorPts || slotStall)
                     {
-                        // 首帧/PTS 回退（换源、seek）：重锚，本帧直接出画
+                        // 首帧/PTS 回退（换源、seek）/判据病兜底：重锚，本帧直接出画
                         _metaAnchorPts = ptsNs;
                         _metaLastPts = ptsNs;
                         _metaLastDrawnSlot = -1;
@@ -520,7 +524,13 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
                     if (slot > _metaLastDrawnSlot)
                     {
                         if (ptsNs > _metaLastPts)
-                            _metaFrameNs = _metaFrameNs * 0.9 + (ptsNs - _metaLastPts) * 0.1; // 帧时长平滑（0.9/0.1）
+                        {
+                            long deltaNs = ptsNs - _metaLastPts;
+                            // 异常值护栏（2026-12-13 对齐 MEMC 间隔账口径）：≥1s 跳变不入账——
+                            // 原实现 0.1 权重直接吃进跳变，帧时长被毒化到几百 ms=槽位长时间不推进
+                            if (deltaNs < 1_000_000_000)
+                                _metaFrameNs = _metaFrameNs * 0.9 + deltaNs * 0.1; // 帧时长平滑（0.9/0.1）
+                        }
                         _metaLastPts = ptsNs;
                         _metaLastDrawnSlot = slot;
                     }
@@ -2180,6 +2190,7 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
             _disposed = true;
             AuraVideoEngine.PresetChanged -= OnPresetChanged; // 静态事件退订（防泄漏）
             _frameEvent.Set();
+            _vsyncTick.Set(); // vsync 在班时渲染线程只等拍，退场须同时给拍防 Join 超时
             bool exited = false;
             try { exited = _thread.Join(1000); } catch { }
             // 真机 P0 修（同构造函数竞态）：线程没退场绝不在别的线程碰 SurfaceTexture/GL——
