@@ -25,9 +25,10 @@ public static class UiScale
 
     public static float T(float f) => f * BaseSize * Factor * ScreenScale;
 
-    /// <summary>#68 语义字号令：标题/项/说明三类，同角色同字号，列表/设置/弹窗观感一致。</summary>
-    public static float Title => T(1.4f);   // 标题：23.8sp@中档17（抽屉页头/设置面板标题/退出弹窗标题）
-    public static float Item => T(1.1f);    // 项：18.7sp@中档17（频道行/页签/设置行/按钮/当前节目）
+    /// <summary>#68 语义字号令（老板 2026-12-13 统一字阶令扩为四档）：标题＞小标题＞项＞说明，同角色同字号，列表/设置/弹窗观感一致。</summary>
+    public static float Title => T(1.4f);   // 标题：23.8sp@中档17（抽屉页头/设置面板标题/各整页页头/退出弹窗标题）
+    public static float SubTitle => T(1.2f); // 小标题：20.4sp@中档17（页内分区头如进阶调优分类头/按钮）
+    public static float Item => T(1.1f);    // 项：18.7sp@中档17（频道行/页签/设置行/当前节目）
     public static float Caption => T(0.9f); // 说明：15.3sp@中档17（台数/帮助行/次要说明/下档节目）
 
     /// <summary>

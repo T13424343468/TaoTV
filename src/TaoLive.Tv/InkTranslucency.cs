@@ -21,6 +21,10 @@ public static class InkTranslucency
     // 强调色（水墨 Accent #8A5C3D）：当前台高亮底、可读性兜底共用
     public const byte AccentR = 0x8A, AccentG = 0x5C, AccentB = 0x3D;
 
+    /// <summary>当前选中统一色（老板 2026-12-13 令「就用列表页那个金色」）：正在看/当前档/当前项常驻标记一律此金色；
+    /// 与光标（纸白描边框）两套体系分开——当前选中和光标选中不是一个东西。</summary>
+    public const string CurrentGold = "#F0C563";
+
     /// <summary>面板/列表底色透明度：v1.0.9 第③项调深（56→76），亮画面上文字仍清晰可读，保持半透明水墨质感。</summary>
     public const int PanelAlpha = 76;
 
