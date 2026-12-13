@@ -870,6 +870,7 @@ public partial class MainActivity
         int smoothStall = 0;
         int videoIdle = 0, failover = 0; string lastFailover = "";
         int connFail = 0, playerErr = 0, ticketFail = 0, uncaught = 0;
+        int switches = 0; string lastSwitch = "";
         foreach (var raw in log.Split('\n'))
         {
             var line = raw.TrimEnd();
@@ -877,14 +878,16 @@ public partial class MainActivity
             else if (line.Contains("[画面平稳]")) smoothStall++; // 同令：正常帧间隔行不落账，此行只剩疑似卡顿的
             else if (line.Contains("[视频停滞]")) videoIdle++;
             else if (line.Contains("[换源黑屏]")) { failover++; lastFailover = line[(line.IndexOf("[换源黑屏]", StringComparison.Ordinal) + 6)..].Trim(); }
+            else if (line.Contains("[换台]")) { switches++; lastSwitch = line; } // 换台落账（12-13 深夜令）：台账有活气
             else if (line.Contains("(player error", StringComparison.Ordinal)) playerErr++;
             else if (line.Contains("[ConnectFailure]")) connFail++;
             else if (line.Contains("[取票]")) ticketFail++; // 同令：取票成功行不落账，此行只剩失败/退避/坏票
             else if (line.Contains("未捕获异常")) uncaught++;
         }
-        // 日志瘦身令 2026-12-06：正常行不落账，统计只出异常读数
+        // 日志瘦身令 2026-12-06：正常行不落账，统计只出异常读数；换台行 12-13 深夜令恢复落账
         return
             "—— 播放流畅（近期台账）——\n" +
+            $"换台：{switches} 次（最近：{lastSwitch}）\n" +
             $"起播窗卡顿：{startupStall} 次 · 平稳轮询疑点：{smoothStall} 轮\n" +
             $"视频停滞（白屏只出声排查锚点）：{videoIdle} 次\n" +
             $"换源恢复出画：{failover} 次（{lastFailover}）\n\n" +
@@ -1567,25 +1570,29 @@ public partial class MainActivity
                 {
                     int ci = Array.FindIndex(steps, s => Rank(s, zeroAsUnlimited) == Rank(cur(), zeroAsUnlimited));
                     if (ci < 0) ci = 0;
+                    bool rowFocused = row.HasFocus; // 光标皮只在行聚焦时上（老板 2026-12-13 令「你自己看代码什么问题」定因修：
+                    // 原实现 Preview 常驻=生效档，未聚焦行也画光标加强皮=每行选中档都被墨底皮盖住、金色选中标记整面板看不见、光标在哪行分不出）
                     for (int i = 0; i < optViews.Count; i++)
                     {
                         bool isCur = i == ci; // 默认选中档：金色加粗＋纸白描边框（老板 2026-12-13 令：现在这个效果作默认选中）
-                        bool isPreview = i == knob.Preview; // 光标档：设置页同款加强皮（2px 描边＋墨底加深，与选中分开）
+                        bool isCursor = rowFocused && i == knob.Preview; // 光标档：仅行聚焦时上加强皮（2px 描边＋墨底加深，与选中分开）
                         var o = optViews[i];
-                        o.Background = isPreview ? strongBg : (isCur ? curBg : (Drawable)idleBg);
-                        if (isPreview)
+                        o.Background = isCursor ? strongBg : (isCur ? curBg : (Drawable)idleBg);
+                        if (isCursor && !isCur)
                         {
                             o.SetTextColor(Color.ParseColor("#F7F5EE")); // 光标文字=设置页焦点口径（纸白加粗）
                             o.SetTypeface(o.Typeface, TypefaceStyle.Bold);
                         }
                         else
                         {
+                            // 光标与选中同格：框跟光标（加强皮）、字跟选中（金色加粗）——两个标记都看得见
                             o.SetTextColor(Color.ParseColor(isCur ? InkTranslucency.CurrentGold : InkTranslucency.TextSecondary));
                             o.SetTypeface(o.Typeface, isCur ? TypefaceStyle.Bold : TypefaceStyle.Normal);
                         }
                     }
                 };
                 knob.Preview = Math.Max(0, Array.FindIndex(steps, s => Rank(s, zeroAsUnlimited) == Rank(cur(), zeroAsUnlimited)));
+                row.FocusChange += (_, _) => knob.Render(); // 行焦点进出即重绘：光标皮跟行走，不滞留
                 row.Click += (_, _) => CommitKnob(knob); // OK=选中即生效并落账
                 body.AddView(row, new LinearLayout.LayoutParams(-1, -2) { TopMargin = Dp(2) });
                 _advKnobs.Add(knob);

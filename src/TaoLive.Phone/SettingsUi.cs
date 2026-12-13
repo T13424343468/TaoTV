@@ -1155,6 +1155,7 @@ public partial class MainActivity
         int smoothStall = 0;
         int videoIdle = 0, failover = 0; string lastFailover = "";
         int connFail = 0, playerErr = 0, ticketFail = 0, uncaught = 0;
+        int switches = 0; string lastSwitch = "";
         foreach (var raw in log.Split('\n'))
         {
             var line = raw.TrimEnd();
@@ -1162,14 +1163,16 @@ public partial class MainActivity
             else if (line.Contains("[画面平稳]")) smoothStall++; // 同令：正常帧间隔行不落账，此行只剩疑似卡顿的
             else if (line.Contains("[视频停滞]")) videoIdle++;
             else if (line.Contains("[换源黑屏]")) { failover++; lastFailover = line[(line.IndexOf("[换源黑屏]", StringComparison.Ordinal) + 6)..].Trim(); }
+            else if (line.Contains("[换台]")) { switches++; lastSwitch = line; } // 换台落账（12-13 深夜令）：台账有活气
             else if (line.Contains("(player error", StringComparison.Ordinal)) playerErr++;
             else if (line.Contains("[ConnectFailure]")) connFail++;
             else if (line.Contains("[取票]")) ticketFail++; // 同令：取票成功行不落账，此行只剩失败/退避/坏票
             else if (line.Contains("未捕获异常")) uncaught++;
         }
-        // 日志瘦身令 2026-12-06：正常行不落账，统计只出异常读数
+        // 日志瘦身令 2026-12-06：正常行不落账，统计只出异常读数；换台行 12-13 深夜令恢复落账
         return
             "—— 播放流畅（近期台账）——\n" +
+            $"换台：{switches} 次（最近：{lastSwitch}）\n" +
             $"起播窗卡顿：{startupStall} 次 · 平稳轮询疑点：{smoothStall} 轮\n" +
             $"视频停滞（白屏只出声排查锚点）：{videoIdle} 次\n" +
             $"换源恢复出画：{failover} 次（{lastFailover}）\n\n" +
