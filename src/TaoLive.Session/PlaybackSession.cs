@@ -596,8 +596,13 @@ public sealed class PlaybackSession : IPlaybackSession
     {
         _sources.Clear();
         var list = await _sourceReader.GetSourcesAsync(ChannelId, ct).ConfigureAwait(false);
-        // 按优先级+质量分排序：主源在前，质量分高在前
-        foreach (var s in list.OrderByDescending(s => s.QualityScore).ThenBy(s => s.Priority))
+        // 排序口径对齐服务层三键（老板令 12-02）＋质量分：死源/不支持源沉底（12-13 排查令——
+        // 原排序只看质量分+优先级，死源与未探测源同分时按优先级插队，真机实锤死备源反复被换线选中撞墙），
+        // 活源之间质量分高在前、优先级在前
+        foreach (var s in list
+                     .OrderByDescending(s => s.Status is SourceStatus.Dead or SourceStatus.Unsupported ? 0 : 1)
+                     .ThenByDescending(s => s.QualityScore)
+                     .ThenBy(s => s.Priority))
             _sources.Add(s);
         _sourceIndex = 0;
         _retryCountOnCurrentSource = 0;
@@ -1126,9 +1131,21 @@ public sealed class PlaybackSession : IPlaybackSession
         }
         if (_sourceIndex + 1 < _sources.Count)
         {
+            // 死源跳过（12-13 排查令「不撞墙」）：探活判死/不支持的源不再当换线候选——
+            // 会话队列是启动时快照，探活判死后原地跳过（队列刷新只补新源不重排），
+            // 剩余全死才走收口，不让换线在已知死源上反复空转
+            var next = _sourceIndex + 1;
+            while (next < _sources.Count
+                   && (_sources[next].Status is SourceStatus.Dead or SourceStatus.Unsupported))
+                next++;
+            if (next >= _sources.Count)
+            {
+                await FailAllSourcesAsync(reason).ConfigureAwait(false);
+                return;
+            }
             var from = _currentSource;
             var alignBackMs = CaptureAlignBackMs();   // 对帧对准（对帧精度批）：换线前记旧播放深度
-            _sourceIndex++;
+            _sourceIndex = next;
             _retryCountOnCurrentSource = 0;
             _failoverCount++;
             lock (_failoverTickMs) { _failoverTickMs.Enqueue(nowMs); }   // 只记真实换线，被闸按住的尝试不占额度

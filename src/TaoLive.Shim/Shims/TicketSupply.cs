@@ -590,15 +590,34 @@ public sealed class WebTicketDesk
         // 已校偏差直接按服务器时间签发；未校时首次被拒后按响应 svrtick（服务器 unix 秒）重签一次并记账。
         long mintTs = now + Interlocked.Read(ref ServerClockSkewSec);
         var (url1, life1, code1, tick1) = await MintYspTicketAsync(cnlid, livepid, defn ?? "hd", mintTs).ConfigureAwait(false);
-        if (url1 is not null) return (url1, life1);
-        if (code1 == 32 && tick1 is { } svr && svr > 1_000_000_000)
+        // 坏票校时（老板 2026-12-13 令「票有问题第一时间换」）：取票成功也可能带坏时间——设备钟不准时
+        // 票内时间戳旧，CDN 拒分片 403；坏票轮换重取若仍按设备钟签发＝换汤不换药，撞墙循环
+        // （真机实锤：票址鉴权参数全空 ?from=&svrtime=&pid=&cdn= → 403 → 轮换重取同款坏票）。
+        // 成功应答带 svrtick（服务器 unix 秒，沙箱实锤），偏差>120s 即记账并按服务器时间重签一次，
+        // 换出的票直接是对的；记账后后续签发天然走校后时间，不重复重签。
+        if (url1 is not null)
         {
-            var skew = svr - now;
+            if (tick1 is { } svr && svr > 1_000_000_000)
+            {
+                var skew = svr - now;
+                if (Math.Abs(skew) > 120)
+                {
+                    Interlocked.Exchange(ref ServerClockSkewSec, skew);
+                    Reporter?.Invoke($"[取票] ysp 设备时钟偏差 {skew}s（成功票校时），按服务器时间重签");
+                    var (url2, life2, _, _) = await MintYspTicketAsync(cnlid, livepid, defn ?? "hd", svr).ConfigureAwait(false);
+                    if (url2 is not null) return (url2, life2);
+                }
+            }
+            return (url1, life1);
+        }
+        if (code1 == 32 && tick1 is { } svr2 && svr2 > 1_000_000_000)
+        {
+            var skew = svr2 - now;
             if (Math.Abs(skew) > 120)
             {
                 Interlocked.Exchange(ref ServerClockSkewSec, skew);
                 Reporter?.Invoke($"[取票] ysp 设备时钟偏差 {skew}s，按服务器时间重签");
-                var (url2, life2, _, _) = await MintYspTicketAsync(cnlid, livepid, defn ?? "hd", svr).ConfigureAwait(false);
+                var (url2, life2, _, _) = await MintYspTicketAsync(cnlid, livepid, defn ?? "hd", svr2).ConfigureAwait(false);
                 if (url2 is not null) return (url2, life2);
             }
         }
@@ -667,7 +686,9 @@ public sealed class WebTicketDesk
         if (urls.Count == 0) return null;
         var pick = urls.FirstOrDefault(u => u.Contains("1080")) ?? urls[0];
         pick = UpgradeHttps(pick);
-        return CztvSign.SignPlayUrl(pick, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), RandomToken());
+        // 设备钟偏差账同源（12-13 排查令）：auth_key 签名内嵌时间戳，钟不准=签名票被拒同款坑，
+        // 按进程级偏差账（ysp svrtick 校得）签发
+        return CztvSign.SignPlayUrl(pick, DateTimeOffset.UtcNow.ToUnixTimeSeconds() + Interlocked.Read(ref ServerClockSkewSec), RandomToken());
     }
 
     // ---- 贵州 gzstv：Referer 防盗链取票 → 首个 m3u8（旧线逐字移植） ------------------
@@ -688,7 +709,8 @@ public sealed class WebTicketDesk
         if (string.IsNullOrEmpty(channelId)) return null;
 
         var nonce = RandomToken();
-        var ts = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString();
+        // 设备钟偏差账同源（12-13 排查令）：签名内嵌 timestamp，钟不准=签名被拒同款坑
+        var ts = (DateTimeOffset.UtcNow.ToUnixTimeSeconds() + Interlocked.Read(ref ServerClockSkewSec)).ToString();
         var pars = new SortedDictionary<string, string>
         {
             ["platform"] = "mobile", ["version"] = "2.46.0", ["nonce"] = nonce,
@@ -721,7 +743,8 @@ public sealed class WebTicketDesk
     {
         var m = Regex.Match(url, "lived\\.jstv\\.com/([a-z0-9]+)pro\\.m3u8", RegexOptions.IgnoreCase);
         if (!m.Success) return url;
-        var signed = JstvSign.PlayUrl(m.Groups[1].Value, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        // 设备钟偏差账同源（12-13 排查令）：txTime 防盗链按设备钟算有效期，钟不准=票过早过期同款坑
+        var signed = JstvSign.PlayUrl(m.Groups[1].Value, DateTimeOffset.UtcNow.ToUnixTimeSeconds() + Interlocked.Read(ref ServerClockSkewSec));
         // 日志瘦身令 2026-12-06：签名补链属正常进展，不落账
         return signed;
     }
