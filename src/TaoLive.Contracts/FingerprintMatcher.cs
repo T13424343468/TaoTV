@@ -7,9 +7,9 @@
 /// </summary>
 public static class FingerprintMatcher
 {
-    private const int MinBlocks = 32;        // 最少比对块数（~170ms）：太短不可信
+    private const int MinBlocks = 128;       // 最少比对块数（~170ms@48k，块钟1.33ms）：太短不可信
     private const double BitDiffGate = 0.30; // 块位差门槛：超过视为不匹配
-    private const int MatchRun = 8;          // 连续匹配块数门槛
+    private const int MatchRun = 32;         // 连续匹配块数门槛（~42ms@48k）
     private const int FingerprintBits = 64;  // 块指纹位宽
 
     /// <summary>块位差率（0=全同，1=全反）。</summary>

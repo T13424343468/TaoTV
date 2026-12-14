@@ -882,9 +882,9 @@ public sealed class ExoPlayerKernel : KernelBase, IPlayerKernel, IPlayerKernelEx
             var main = _mainFp;
             var pre = _preFp;
             if (main is null || pre is null) return false;
-            if (!main.HasEnough(32) || !pre.HasEnough(32)) return false;
-            mainAudio = main.SnapshotRecent(128);
-            preAudio = pre.SnapshotRecent(128);
+            if (!main.HasEnough(128) || !pre.HasEnough(128)) return false;
+            mainAudio = main.SnapshotRecent(512);
+            preAudio = pre.SnapshotRecent(512);
             audioBlockMs = pre.BlockMs;
             var frame = _preFrameFp;
             preFrame = frame is { } f && f.HasEnough(8) ? f.SnapshotRecent(64) : Array.Empty<long>();
