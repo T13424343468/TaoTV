@@ -229,8 +229,11 @@ type_dialog S3 "CloudAlbum"
 wait_txt "CloudAlbum" 5 || red S3 "建合集失败"
 # 种子文件灌进合集目录（2026-12-14 老板令文件管理器口径：合集页只显示文件夹+MP4 成品视频；
 # 回放链路验页面与句柄，解码不判红）
-adb shell mkdir -p /sdcard/Download/TaoTVRoot/CloudAlbum
-adb shell dd if=/dev/urandom of=/sdcard/Download/TaoTVRoot/CloudAlbum/seed.mp4 bs=1024 count=512 2>/dev/null
+# Run#49280381441 实锤：应用合集页 SAF 树=primary:TaoTVRoot（根级），录制落盘在 Download/TaoTVRoot——
+# 两处都种，避免种子写错目录判「种子文件不可见」假红
+adb shell mkdir -p /sdcard/TaoTVRoot/CloudAlbum /sdcard/Download/TaoTVRoot/CloudAlbum
+adb shell dd if=/dev/urandom of=/sdcard/TaoTVRoot/CloudAlbum/seed.mp4 bs=1024 count=512 || red S3 "种子写入根级目录失败"
+adb shell dd if=/dev/urandom of=/sdcard/Download/TaoTVRoot/CloudAlbum/seed.mp4 bs=1024 count=512 || red S3 "种子写入Download目录失败"
 # 重进合集页刷新实扫
 adb shell input keyevent 4; sleep 2; tap S3 "合集"
 tapo S3 "CloudAlbum" 1
