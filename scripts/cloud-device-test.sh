@@ -514,7 +514,10 @@ book_short_or_first S6
 sleep 5
 # 首次预约可能弹电池白名单系统弹窗，先允许回应用（大小写变体兜底见 battery_allow）
 battery_allow S6 || true
-tapo S6 "已预约" 2; shot 07b-guide-booked
+# Run#49313726262 实锤：626b000a 起节目单预约钮=开关式（已预约=取消，点击即取消预约无确认框），
+# 老验证点击会误取消预约（账本 FailReason=用户取消预约 实锤）——改只验不点：可见「已预约」即落账 UI 实锤
+dump; if python3 scripts/tapfind.py "已预约" >/dev/null 2>&1; then grn S6 "节目单「已预约」可见（UI 实锤，不点击防误取消）"; fi
+shot 07b-guide-booked
 # Run#48 实锤：「录制任务」入口在主页顶栏，当前停在节目单页 → MISS。先返回主页再进录制任务
 # Run#49238506135 实锤：单次返回可能仍在节目单或应用被回收——拉起应用+返回主页+多轮重试
 for nav in 1 2 3; do

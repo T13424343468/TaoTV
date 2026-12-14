@@ -69,9 +69,15 @@ public sealed class HlsRecorder
         // 录制锁域对账（Run#49223586240 实锤：同一冠军票址竞速验证可达、起录 7 秒起连续 403——
         // 域名池每请求轮取换域＋UA 每请求轮换，签名票疑绑域/绑指纹。录制会话锁冠军域名与单一 UA，
         // 403 时探另一池域自愈并切换锁域；池外域名原样放行不锁）。
-        _pinnedHost = Uri.TryCreate(playlistUrl, UriKind.Absolute, out var champUri)
-            && Array.IndexOf(global::TaoLive.Catalog.CdnHostPool.Hosts, champUri.Host) >= 0 ? champUri.Host : null;
-        _pinnedUa = _headers is not null && _headers.ContainsKey("User-Agent") ? null : global::TaoLive.Catalog.CdnHostPool.RandomUa();
+        var champInPool = Uri.TryCreate(playlistUrl, UriKind.Absolute, out var champUri)
+            && Array.IndexOf(global::TaoLive.Catalog.CdnHostPool.Hosts, champUri.Host) >= 0;
+        _pinnedHost = champInPool ? champUri.Host : null;
+        // 会话 UA 与探针对齐（Run#49313726262 实锤：池外票绑 UA 的 CDN——outlivecloud-cdn.ysp.cctv.cn
+        // 探针走 ApplyFallbackUa=取票 ClientUserAgent 抓分片 200，录制会话注入 RandomUa 同票同分片全 403。
+        // 池外冠军源会话 UA 改用 FallbackUserAgent（与探针/取票同口径）；池内保持 RandomUa（与播放侧同口径不变）；
+        // 源头自带 UA 仍原样优先。
+        _pinnedUa = _headers is not null && _headers.ContainsKey("User-Agent") ? null
+            : champInPool ? global::TaoLive.Catalog.CdnHostPool.RandomUa() : FallbackUserAgent;
         _trace($"[录制] 对账锚定：冠军票址={playlistUrl}｜锁域={_pinnedHost ?? "池外原样"}｜锁UA={(_pinnedUa is null ? "源头自带" : "会话单一")}");
         // 测试码率参数（老板令 2026-12-11：云真机带宽受限，选合适码率做测试参数，出包恢复满档）
         if (RecTestParams.BitrateBps is long tb)
