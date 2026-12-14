@@ -167,6 +167,21 @@ if [ -n "$FB" ]; then adb shell input tap $FB; sleep 2; else red S0 "选择器�
 # Run#43 实锤：选完文件夹弹系统授权框（Allow TaoLive 2.0 to access files in TaoTVRoot?），点 ALLOW
 dump; AB=$(python3 scripts/tapfind.py "ALLOW" 2>/dev/null || true)
 if [ -n "$AB" ]; then adb shell input tap $AB; sleep 2; echo "TAP[S0]: ALLOW"; fi
+# Run#49321361428 实锤：开箱即用启动期 MainActivity 重建一次（窗口 df5296f 15:28:54.763 销毁→964e369 15:28:55.210），
+# EnsureRootOrPrompt 的 _rootPrompted 是实例字段随重建清零 → SAF 选择器叠两层（两条 OPEN_DOCUMENT_TREE from uid
+# 10192，15:28:54.147/15:28:55.089，numActivities 1→2→3）。顶层授权完成后（onFinished tree/primary:TaoTVRoot
+# 15:29:39.835），底层残留选择器回前台挡住壳，授权结果排队不落账 → content:///录制任务 全查无 = S0 假红级联。
+# 授权后选择器仍在前台即系统返回逐层收残留层，壳回前台补收排队结果（TakePersistableUriPermission 照常生效）。
+for _pi in 1 2 3; do
+  dump
+  if python3 scripts/tapfind.py "Can't use this folder" >/dev/null 2>&1 \
+     || python3 scripts/tapfind.py "USE THIS FOLDER" >/dev/null 2>&1 \
+     || python3 scripts/tapfind.py "CREATE NEW FOLDER" >/dev/null 2>&1; then
+    adb shell input keyevent 4; sleep 2; echo "BACK[S0]: 收残留选择器#$_pi"
+  else
+    break
+  fi
+done
 dump; if python3 scripts/tapfind.py "content://" >/dev/null 2>&1; then grn S0 "录制总目录已授权"; fi
 # Run#49272432991 实锤：开箱即用授权后应用自动回主页，content:// 只在设置页可见——主页标记（录制任务）可见即授权闸已过；
 # 此时按返回键会把应用退到桌面（主页返回=退出），S1-S7 全对桌面点=级联假红。仅在设置页才按返回。
