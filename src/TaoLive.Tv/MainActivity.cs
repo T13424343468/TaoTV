@@ -19,6 +19,7 @@ using TaoLive.Model;
 using TaoLive.Players;
 using TaoLive.Session;
 using TaoLive.Session.Standby;
+using TaoAura.Video;
 
 namespace TaoLive.Tv;
 
@@ -2251,6 +2252,7 @@ public partial class MainActivity : Activity
                     var lp = Window!.Attributes!;
                     lp.PreferredDisplayModeId = m.ModeId;
                     Window.Attributes = lp;
+                    AuraVideoEngine.SetDisplayTarget(AuraVideoEngine.DisplayW, AuraVideoEngine.DisplayH, best); // 刷新率账跟切走（整倍匹配判据吃真值，老板 12-14 拍板）
                     _alignedModeId = m.ModeId;
                     _alignedForFps = fps;
                     _lastAlignAtMs = now;

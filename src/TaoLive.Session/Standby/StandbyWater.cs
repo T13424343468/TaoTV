@@ -60,6 +60,7 @@ public sealed class StandbyWater : IAsyncDisposable
     private int _variantIndex;                          // 当前变体档（令 3：0=最低码率；RampUp 逐档升，不清缓冲）
     private List<string> _variantUrls = [];             // 主清单变体按带宽升序（令 3）
     private string? _currentResolution;                 // 当前档画面参数账（清单 RESOLUTION，老板 12-11 令「参数兼容闸」）：入池段随账
+    private long _currentBandwidth = -1;                // 当前档码率账（清单 BANDWIDTH，老板 12-14 令「共享水必须同一码率」）：入池段随账；-1=未入账
     private bool _depositChecked;                       // 共享水认证账：本路由是否已过源级认证闸（一源一验）
     private bool _depositBlocked;                       // 认证未过：该路由终身不 Deposit（只准自播）
     private readonly List<BufferedSegment> _window = new();  // 喂水滑动窗口（拍板 B）：暴露给内核的分片账
@@ -206,6 +207,9 @@ public sealed class StandbyWater : IAsyncDisposable
 
     private async Task RunLoopAsync(CancellationToken ct)
     {
+        // 备路全线降优先级（老板 2026-12-14 拍板）：备路线程压到低优先级，主路解码渲染永远先跑——
+        // 就算 CPU 真忙，卡的也是备路，不是画面
+        try { Thread.CurrentThread.Priority = ThreadPriority.BelowNormal; } catch { }
         // 攒水自适应轮询（老板 2026-12-06 04:4x 令「同意」）：有新片→马上拉下一轮（追头不停）；
         // 无新片→空转间隔 500ms 起步逐次翻倍、封顶 8 秒（性能刀④ 2026-12-11 令：追头封顶 2 秒→8 秒降频，
         // 防 CDN 风控，最坏每路每 8 秒 1 次清单请求）。封顶取 PollIntervalMs 与 8 秒的较小值：测试注入短窗照常生效。
@@ -351,7 +355,10 @@ public sealed class StandbyWater : IAsyncDisposable
                     SessionTrace.Emit($"[共享水] 源级认证未过，该路由只准自播不入共享库：{_source.Url}");
             }
             if (_library is not null && !_depositBlocked)
-                _library.Deposit(seg.OriginUrl, data, seg.DurationMs, seg.PdtSec, Volatile.Read(ref _currentResolution));   // 共享段库（定稿条 6；令 3 按源分池；12-11 令参数账随段）：备道进水喂主画面
+            {
+                var bw = Interlocked.Read(ref _currentBandwidth);
+                _library.Deposit(seg.OriginUrl, data, seg.DurationMs, seg.PdtSec, Volatile.Read(ref _currentResolution), bw < 0 ? null : bw);   // 共享段库（定稿条 6；令 3 按源分池；12-11 令参数账随段；12-14 令码率账随段）：备道进水喂主画面
+            }
             lock (_lock)
             {
                 if (!_segmentBytes.TryAdd(seg.ProxyId, data)) continue;
@@ -459,6 +466,8 @@ public sealed class StandbyWater : IAsyncDisposable
 
     private async Task AcceptLoopAsync(CancellationToken ct)
     {
+        // 备路降优先级（老板 2026-12-14 拍板）：本地水服务同压低，主路解码渲染永远先跑
+        try { Thread.CurrentThread.Priority = ThreadPriority.BelowNormal; } catch { }
         var listener = _listener;
         if (listener is null) return;
         while (!ct.IsCancellationRequested)
@@ -605,6 +614,7 @@ public sealed class StandbyWater : IAsyncDisposable
         var idx = Math.Clamp(Volatile.Read(ref _variantIndex), 0, variants.Count - 1);
         var variantUrl = variants[idx].Url;
         Volatile.Write(ref _currentResolution, variants[idx].Resolution);   // 当前档分辨率账（参数兼容闸）
+        Interlocked.Exchange(ref _currentBandwidth, variants[idx].Bandwidth);     // 当前档码率账（同码率闸，老板 12-14 令）
         var body = await FetchTextAsync(new Uri(variantUrl), ct).ConfigureAwait(false);
         return (body, new Uri(variantUrl));
     }
