@@ -73,8 +73,10 @@ public class MainActivity : Activity
         // CacheDirPath 落盘（票缓存+设备身份跨启动续用，null=不落盘退化为随机）
         TaoLive.Catalog.TicketResolver.Reporter = m => CrashNet.Record(m);
         TaoLive.Catalog.TicketResolver.CacheDirPath = FilesDir!.AbsolutePath;
-        // 录制引擎就绪：账本装配 + 重启恢复扫描 + 前台服务同步（App 启动即接管预约录制）
-        _ledger = new RecLedger(FilesDir!.AbsolutePath!);
+        // 录制引擎就绪：账本装配 + 重启恢复扫描 + 前台服务同步（App 启动即接管预约录制）。
+        // 账本走 Open 共享单例（Run#49217868424 实锤：此处曾 new 独立实例，任务页永远显示
+        // 预约时旧状态——录制中不亮、已录恒 0、停止钮变取消预约；共享后调度器状态沿经 Changed 直达）
+        _ledger = RecLedger.Open(FilesDir!.AbsolutePath!);
         _ledger.Changed += OnLedgerChanged;
         RecScheduler.I.EnsureStarted(this, _ledger);
         RecForegroundService.Sync(this, _ledger);

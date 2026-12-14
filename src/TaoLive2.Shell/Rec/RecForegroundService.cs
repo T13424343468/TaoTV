@@ -32,8 +32,9 @@ public class RecForegroundService : Service
         var text = intent?.GetStringExtra(ExtraText) ?? "";
         StartForeground(NotifyId, BuildNotification(title, text, progress: -1));
         _fgStarted = true;
-        // 开机/服务点火即装配调度器（账本+恢复扫描）；壳启动路径经壳 OnCreate 同款装配，幂等
-        RecScheduler.I.EnsureStarted(this, new RecLedger(FilesDir!.AbsolutePath));
+        // 开机/服务点火即装配调度器（账本+恢复扫描）；壳启动路径经壳 OnCreate 同款装配，幂等。
+        // 账本走 Open 共享单例（Run#49217868424 实锤：此处曾 new 独立实例，调度器状态机与界面层账实两本）
+        RecScheduler.I.EnsureStarted(this, RecLedger.Open(FilesDir!.AbsolutePath));
         return StartCommandResult.NotSticky;
     }
 

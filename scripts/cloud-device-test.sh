@@ -326,12 +326,9 @@ evd S5
 seg_S6(){
 seg S6 "节目单：EPG·预约"
 # Run#45 实锤：跑测时刻（UTC 16:05=北京 00:05）当日档全播完，Bookable=EndEpoch>now 全 false，无可预约档。
-# EPG epoch 是绝对时间（unix 秒往返还原），拨时区无效；拨设备时钟到当天 08:00（首档 09:37 前），保证有未播档可预约。
-# google_apis 镜像支持 adb root；若网络授时回拨导致仍无可预约档，按红上报（下轮实锤）
-D=$(adb shell date +%m%d%Y | tr -d '\r')
-adb root >/dev/null 2>&1; sleep 3; adb wait-for-device
-adb shell date "${D:0:2}${D:2:2}0800${D:4:4}.00" >/dev/null 2>&1 || adb shell su 0 date "${D:0:2}${D:2:2}0800${D:4:4}.00" >/dev/null 2>&1 || true
-echo "CLOCK[S6]: $(adb shell date | tr -d '\r')"
+# Run#49217868424 实锤：拨钟后壳进程被系统缓存冻结（logcat「freezing com.taotv.shell」实锤），
+# S7 点台输入不进进程=全段假死——拨钟独立致坑坐实，老板令改「临近到点档+真实等待」：
+# 先按真实时间找档（白天跑测必有未播档，首个可预约档=最近到点档），无可预约档才拨钟兜底。
 dump; tapo S6 "☰" 6; shot 07-guide
 # 可预约档在列表下方（正播/已播档无预约钮），滚动查找
 BOOKED=0
@@ -340,6 +337,19 @@ for i in 1 2 3 4 5 6 7 8 9 10; do
   if [ -n "$BB" ]; then adb shell input tap $BB; sleep 2; BOOKED=1; echo "TAP[S6]: 预约录制"; break; fi
   swipe_up; sleep 1
 done
+if [ "$BOOKED" != "1" ]; then
+  # 兜底：真实时间无可预约档（UTC 深夜当日档全播完），拨钟到 08:00 保可预约档（Run#45 口径）
+  D=$(adb shell date +%m%d%Y | tr -d '\r')
+  adb root >/dev/null 2>&1; sleep 3; adb wait-for-device
+  adb shell date "${D:0:2}${D:2:2}0800${D:4:4}.00" >/dev/null 2>&1 || adb shell su 0 date "${D:0:2}${D:2:2}0800${D:4:4}.00" >/dev/null 2>&1 || true
+  echo "CLOCK[S6]: $(adb shell date | tr -d '\r')（真实时间无档，兜底拨钟）"
+  dump; tapo S6 "☰" 6
+  for i in 1 2 3 4 5 6 7 8 9 10; do
+    dump; BB=$(python3 scripts/tapfind.py "预约录制" 2>/dev/null || true)
+    if [ -n "$BB" ]; then adb shell input tap $BB; sleep 2; BOOKED=1; echo "TAP[S6]: 预约录制（拨钟兜底）"; break; fi
+    swipe_up; sleep 1
+  done
+fi
 [ "$BOOKED" = "1" ] || red S6 "无可预约档"
 # Run#47 实锤：预约点击生效（截图见已预约）但随后 dump 全陈旧——预约落账走账本+前台服务，UI 线程忙时 a11y 树滞后，先等稳再验
 sleep 5
@@ -438,14 +448,15 @@ fi
 evd S7
 }
 
-# ---------- S8 实弹录制：预约→拨钟到点→真录一集（老板令 2026-12-11「找个台真录一集看效果」） ----------
+# ---------- S8 实弹录制：预约→到点→真录一集（老板令 2026-12-11「找个台真录一集看效果」） ----------
 seg_S8(){
-seg S8 "实弹录制：预约→拨钟到点→真录一集"
+seg S8 "实弹录制：预约→到点→真录一集"
 # 2026-12-11 沙箱实锤：海外出口取票 iretcode=0（cnlid=2024078201/livepid=600001859，
 # vkey_renew_interval=14400，HLS 分片 2.6MB 真实 TS）——Run#57「海外无票」系 livepid 用错
 # （2000247901 是测试向量值，非频道表真值），「有EPG的台连不上流」两难不存在，实弹录制云测可验。
-# 链路：节目单预约 → 读任务卡起时刻 → 关自动授时拨钟过起录线（StartEpoch-90s 提前量）→
-# 调度泵（10s 一拍）起录 → 验「录制中＋已录分钟数增长」（真分片落 SAF）→ 停止录制验已录保留。
+# 链路：节目单预约（临近到点档）→ 读账本起时刻 → 临近档真实等待过起录线（StartEpoch-90s 提前量，
+# 长档保留拨钟快进兜底）→ 调度泵（10s 一拍）起录 → 验「录制中＋已录分钟数增长」（真分片落 SAF）
+# → 停止录制验已录保留。Run#49217868424 实锤：大幅拨钟独立致坑（进程冻结/主线程卡死），能不拨就不拨。
 # 不造假口径：绿=真录到分片（已录≥1 分钟）；红=到点未起录或起录即败（logcat 取证）。
 # Run#48720645075 实锤：S8 重复执行 am set-debug-app 会 Force stopping 强杀壳（S0 已设过，勿重设）；
 # 强杀重启后任务页账本空（rec_tasks.json 存疑），故本段加账本文件诊断取证。
@@ -506,20 +517,8 @@ G=$(adb shell su 0 stat -c %g /data/user/0/com.taotv.shell/files 2>/dev/null | t
 [ -n "$U" ] && adb shell su 0 chown "$U:$G" /data/user/0/com.taotv.shell/files/test_bitrate.txt 2>/dev/null
 adb shell su 0 chmod 660 /data/user/0/com.taotv.shell/files/test_bitrate.txt 2>/dev/null
 echo "TESTBR[S8]: 测试码率=${TEST_BR}bps（$((TEST_BR / 1000000))Mbps 档）注入 files/test_bitrate.txt：$(adb shell su 0 cat /data/user/0/com.taotv.shell/files/test_bitrate.txt 2>/dev/null | tr -d '\r')"
-# 先拨钟再进页（同 S6 已验证顺序；Run#48725919820 实锤进页后回拨钟 EPG 页渲染成 5KB 空页）
-D=$(adb shell date +%m%d%Y | tr -d '\r')
-adb shell settings put global auto_time 0 >/dev/null 2>&1 || true
-adb root >/dev/null 2>&1; sleep 3; adb wait-for-device
-adb shell date "${D:0:2}${D:2:2}0800${D:4:4}.00" >/dev/null 2>&1 || adb shell su 0 date "${D:0:2}${D:2:2}0800${D:4:4}.00" >/dev/null 2>&1 || true
-echo "CLOCK[S8]: $(adb shell date | tr -d '\r')（拨 08:00 保可预约档）"
-# 主路径：S6 已预约落账（每趟必绿）——直接进录制任务页读预约卡起时刻，拨钟到点真录；
-# Run#495522b/5275aa5 实锤 S8 重进节目单找档两轮全败（EPG 页 4-5KB 空态，找档链路 flaky），不再依赖二次找档。
-adb shell input keyevent 4; sleep 2
-tap S8 "录制任务" 2 || true
-sleep 2
-dump
-# 账本优先（Run#48760759185 实锤：「录制任务」入口 tap 不稳 MISS 致误走节目单兜底，账本实有 S6 预约）：
-# 账本有「预约中」直接走主路径，不再依赖任务页 UI 卡
+# 先读账本再决定拨不拨钟（Run#49217868424 实锤：拨钟独立致坑——进程冻结/主线程卡死 219s，
+# S6 已按真实时间预约落账时全程不拨钟；无预约才进兜底找档，找档需可预约档时才拨 08:00）
 S8_LEDGER=$(adb shell su 0 cat /data/user/0/com.taotv.shell/files/rec_tasks.json 2>/dev/null | tr -d '\r')
 S8_HAS=$(printf '%s' "$S8_LEDGER" | python3 -c "
 import sys, json
@@ -528,6 +527,24 @@ try:
     print('yes' if any(t.get('State') == '预约中' for t in d) else 'no')
 except Exception:
     print('no')" 2>/dev/null || echo no)
+if [ "$S8_HAS" != "yes" ]; then
+  # 兜底找档需可预约档：真实时间无档时拨 08:00（Run#45 口径；Run#48725919820 实锤先拨钟再进页）
+  D=$(adb shell date +%m%d%Y | tr -d '\r')
+  adb shell settings put global auto_time 0 >/dev/null 2>&1 || true
+  adb root >/dev/null 2>&1; sleep 3; adb wait-for-device
+  adb shell date "${D:0:2}${D:2:2}0800${D:4:4}.00" >/dev/null 2>&1 || adb shell su 0 date "${D:0:2}${D:2:2}0800${D:4:4}.00" >/dev/null 2>&1 || true
+  echo "CLOCK[S8]: $(adb shell date | tr -d '\r')（账本无预约，兜底拨 08:00 保可预约档）"
+else
+  echo "CLOCK[S8]: $(adb shell date | tr -d '\r')（S6 已预约，真实时间等待不拨钟）"
+fi
+# 主路径：S6 已预约落账（每趟必绿）——直接进录制任务页读预约卡起时刻，拨钟到点真录；
+# Run#495522b/5275aa5 实锤 S8 重进节目单找档两轮全败（EPG 页 4-5KB 空态，找档链路 flaky），不再依赖二次找档。
+adb shell input keyevent 4; sleep 2
+tap S8 "录制任务" 2 || true
+sleep 2
+dump
+# 账本优先（Run#48760759185 实锤：「录制任务」入口 tap 不稳 MISS 致误走节目单兜底，账本实有 S6 预约）：
+# 账本有「预约中」直接走主路径，不再依赖任务页 UI 卡（S8_LEDGER/S8_HAS 已在拨钟判定处读取）
 STIME=""
 if [ "$S8_HAS" != "yes" ]; then
   STIME=$(grep -oE '[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}-' ui.xml 2>/dev/null | head -1 | grep -oE '[0-9]{2}:[0-9]{2}' | head -1)
@@ -611,8 +628,7 @@ try:
 except Exception:
     print('')" 2>/dev/null || echo "")
 if [ -n "$START_EPOCH" ]; then
-  read -r TH TM TS <<< "$(python3 -c "import datetime; dt=datetime.datetime.fromtimestamp($START_EPOCH-180, tz=datetime.timezone.utc); print(f'{dt:%H} {dt:%M} {dt:%S}')")"
-  grn S8 "预约起时刻账本实锤（StartEpoch=$START_EPOCH，拨钟 $(printf '%02d:%02d:%02d' $((10#$TH)) $((10#$TM)) $((10#$TS)))）"
+  grn S8 "预约起时刻账本实锤（StartEpoch=$START_EPOCH）"
 else
   # 兜底：任务卡 UI 读 MM-dd HH:mm-
   STIME=$(grep -oE '[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}-' ui.xml 2>/dev/null | head -1 | grep -oE '[0-9]{2}:[0-9]{2}' | head -1)
@@ -622,11 +638,21 @@ else
   echo "S8: 预约起时刻=$STIME（任务卡）"
 fi
 shot 09-task-booked
-# 拨钟到起录线：StartEpoch-90s 提前量再留 3 分钟余量；auto_time 已关防授时回拨
-# Run#48787644762 实锤：拨钟按分钟截断丢秒（10:17:55→10:17:00），120s 判定窗在闹钟
-# 触发（起录线-5s=StartEpoch-95s）前 20s 收口误报红——拨钟带准确秒数，判定窗加长到 200s
-adb shell date "${D:0:2}${D:2:2}${TH}${TM}${D:4:4}.${TS}" >/dev/null 2>&1 || adb shell su 0 date "${D:0:2}${D:2:2}${TH}${TM}${D:4:4}.${TS}" >/dev/null 2>&1 || true
-echo "CLOCK[S8]: $(adb shell date | tr -d '\r')（起录线 ${TH}:${TM}）"
+# 到点方式（Run#49217868424 实锤拨钟独立致坑：进程冻结/主线程卡死 219s，老板令改「临近到点档+真实等待」）：
+# 距起录线（StartEpoch-90s 提前量）≤12 分钟=临近档，真实等待不拨钟；长档或兜底路径保留拨钟快进。
+# Run#48787644762 实锤：拨钟须带准确秒数（按分钟截断丢秒致判定窗误报红）
+NOW_EPOCH=$(adb shell date +%s | tr -d '\r')
+WAITSEC=$(( START_EPOCH - 90 - NOW_EPOCH ))
+if [ -n "$START_EPOCH" ] && [ "$WAITSEC" -gt 0 ] && [ "$WAITSEC" -le 720 ]; then
+  grn S8 "临近到点档真实等待（${WAITSEC}s 后到起录线，不拨钟）"
+  for i in $(seq 1 $(( WAITSEC / 10 + 1 ))); do sleep 10; done
+elif [ -n "$START_EPOCH" ] && [ "$WAITSEC" -gt 720 ]; then
+  read -r TH TM TS <<< "$(python3 -c "import datetime; dt=datetime.datetime.fromtimestamp($START_EPOCH-180, tz=datetime.timezone.utc); print(f'{dt:%H} {dt:%M} {dt:%S}')")"
+  D=$(adb shell date +%m%d%Y | tr -d '\r')
+  adb shell settings put global auto_time 0 >/dev/null 2>&1 || true
+  adb shell date "${D:0:2}${D:2:2}${TH}${TM}${D:4:4}.${TS}" >/dev/null 2>&1 || adb shell su 0 date "${D:0:2}${D:2:2}${TH}${TM}${D:4:4}.${TS}" >/dev/null 2>&1 || true
+  echo "CLOCK[S8]: $(adb shell date | tr -d '\r')（长档拨钟到起录线 ${TH}:${TM}）"
+fi
 # 等调度泵起录：轮询任务页「录制中」或 logcat「[录制] 测试码率参数生效」（起录即有，免 UI 依赖）
 adb logcat -c 2>/dev/null || true
 RECORDING=0

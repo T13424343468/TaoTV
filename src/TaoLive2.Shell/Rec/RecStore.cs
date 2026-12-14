@@ -60,6 +60,16 @@ public sealed class RecLedger
     private List<RecTaskEntity> _tasks = [];
     private readonly List<RecTaskEntity> _live = [];   // 进程内活对象（调度器直接改状态用）
 
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, RecLedger> _shared =
+        new(StringComparer.Ordinal);
+
+    /// <summary>按数据目录取共享账本（Run#49217868424 实锤：界面层与前台服务各 new 一份，
+    /// 调度器状态机改的是自己那份活对象并落盘，界面页签永远显示预约时的旧状态——
+    /// 录制中不亮、已录恒 0、「停止录制」钮变「取消预约」。按路径单例收口：全进程一份账，
+    /// 调度器状态沿经 Changed 事件直达界面层，任务页实时反映录制中与已录进度。</summary>
+    public static RecLedger Open(string dataDir)
+        => _shared.GetOrAdd(Path.GetFullPath(dataDir), _ => new RecLedger(dataDir));
+
     public RecLedger(string dataDir)
     {
         Directory.CreateDirectory(dataDir);

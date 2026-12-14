@@ -23,6 +23,8 @@ public sealed class RecScheduler
     private RecLedger? _ledger;
     private Context _ctx = null!;
     private readonly Dictionary<string, CancellationTokenSource> _active = new();   // 任务 id → 会话取消账
+    private int _recovered;   // 重启恢复扫描每进程一次（Run#49217868424 实锤：前台服务每次 OnStartCommand
+                              // 都重入恢复扫描，扫描期录制已起会话被误判「进程被杀」回退预约中）
 
     private RecScheduler()
     {
@@ -35,7 +37,10 @@ public sealed class RecScheduler
     {
         _ctx = ctx;
         _ledger = ledger;
-        _ = RecoverAsync();
+        // 恢复扫描每进程一次：前台服务每次点火（泵拍 Sync 刷通知也会重入 OnStartCommand）
+        // 都重跑扫描会误伤本进程活会话（Run#49217868424 实锤）
+        if (Interlocked.CompareExchange(ref _recovered, 1, 0) == 0)
+            _ = RecoverAsync();
     }
 
     /// <summary>外部唤醒拍泵（闹钟到点进程解冻后立即起录，不等下一拍；Run#48770084754 实锤补）。</summary>
@@ -71,6 +76,9 @@ public sealed class RecScheduler
         {
             if (t.State == RecTaskEntity.Recording)
             {
+                // 本进程会话还活着（EnsureStarted 与起录竞态：扫描跑在起录后）不回退，
+                // 只回退真被杀的会话（Run#49217868424 实锤：无差别回退把活会话打回预约中）
+                if (_active.ContainsKey(t.Id)) continue;
                 t.State = RecTaskEntity.Booked;   // 进程被杀：会话已不在，回预约中待重调度
                 ledger.Persist();
             }
@@ -91,6 +99,9 @@ public sealed class RecScheduler
             }
         }
         RecForegroundService.Sync(_ctx, ledger);
+        // 闹钟跟随账本重排（Run#49217868424 补）：进程重启恢复后精确闹钟须重新武装，
+        // 否则到点起录只靠 10 秒泵——进程被缓存冻结时泵不跑（Run#48770084754 同款风险）
+        try { RecAlarm.Reschedule(_ctx, ledger); } catch { /* 闹钟失败不挡恢复 */ }
     }
 
     /// <summary>泵拍：到点起录、录中推进、到点停录（单飞护栏防重入）。</summary>
@@ -179,6 +190,7 @@ public sealed class RecScheduler
                         {
                             var headers = ParseHeaders(winner.Source.Headers);
                             var recorder = new HlsRecorder(storage, albumHandle, headers, Trace);
+                            var lastPersistedMin = -1L;   // 实时进度落账节流游标（显示分钟粒度）
                             var (manifest, bitrate, recordedSec) = await recorder.RecordAsync(winner.MediaUrl, t.StartEpoch, t.EndEpoch, cts.Token,
                                 onTrimStart: () =>
                                 {
@@ -191,6 +203,18 @@ public sealed class RecScheduler
                                     // MP4 重封装进度（PRD 4.4 老板令修订）：任务页进度条随片推进
                                     t.TrimProgressSec = sec;
                                     ledger.Persist();
+                                },
+                                onProgress: sec =>
+                                {
+                                    // 录制中实时已录落账（Run#49217868424 实锤：RecordedSec 停录才写，
+                                    // 任务页录制中恒显「已录 0 分钟」，云测「已录分片>0」断言永假）。
+                                    // 按显示分钟粒度节流：逐片改内存，跨分钟才落盘——账实同步又不逐片重设精确闹钟
+                                    t.RecordedSec = sec;
+                                    if (sec / 60 != lastPersistedMin)
+                                    {
+                                        lastPersistedMin = sec / 60;
+                                        ledger.Persist();
+                                    }
                                 }).ConfigureAwait(false);
                             t.State = RecTaskEntity.Done;
                             t.FilePath = manifest;

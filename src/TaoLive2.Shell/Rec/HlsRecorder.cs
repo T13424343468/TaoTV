@@ -59,7 +59,7 @@ public sealed class HlsRecorder
     /// </summary>
     public async Task<(string ManifestHandle, long BitrateBps, long RecordedSec)> RecordAsync(
         string playlistUrl, long startEpoch, long endEpoch, CancellationToken ct, Action? onTrimStart = null,
-        Action<long>? onRemuxProgress = null)
+        Action<long>? onRemuxProgress = null, Action<long>? onProgress = null)
     {
         var sessionTag = $"rec_{DateTime.Now:yyyyMMdd_HHmmss}";
         // 测试码率参数（老板令 2026-12-11：云真机带宽受限，选合适码率做测试参数，出包恢复满档）
@@ -81,6 +81,8 @@ public sealed class HlsRecorder
         }
         var segs = new List<Seg>();
         long bytesTotal = 0;
+        double liveSec = 0;   // 录制中实时已录秒数（Run#49217868424 实锤：RecordedSec 停录才落账，
+                              // 任务页录制中恒显「已录 0 分钟」，云测「已录分片>0」断言永假——逐片回调实时落账）
         var nextSeq = -1L;
         var lastSpaceCheck = DateTime.MinValue;
         var segFailStreak = 0;   // 连续分片失败计数（Run#48748056915 实锤：第三方死源清单 200 但分片全 404，
@@ -125,6 +127,8 @@ public sealed class HlsRecorder
                     var bytes = await FetchBytesAsync(seg.Url, stream, rct, _headers).ConfigureAwait(false);
                     bytesTotal += bytes;
                     segs.Add(new Seg(seg.Seq, file, seg.DurSec, seg.Pdt, DateTime.Now));
+                    liveSec += seg.DurSec;
+                    onProgress?.Invoke((long)liveSec);
                     nextSeq = seg.Seq + 1;
                     return false;
                 }
@@ -176,6 +180,8 @@ public sealed class HlsRecorder
                         var bytes = await FetchBytesAsync(seg.Url, stream, ct, _headers).ConfigureAwait(false);
                         bytesTotal += bytes;
                         segs.Add(new Seg(seg.Seq, file, seg.DurSec, seg.Pdt, DateTime.Now));
+                        liveSec += seg.DurSec;
+                        onProgress?.Invoke((long)liveSec);
                         nextSeq = seg.Seq + 1;
                         segFailStreak = 0;
                     }
