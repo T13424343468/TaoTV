@@ -121,13 +121,19 @@ dump; read SCREEN_W SCREEN_H <<< "$(python3 scripts/tapfind.py --size 2>/dev/nul
 echo "SCREEN: ${SCREEN_W}x${SCREEN_H}"
 swipe_up(){ adb shell input swipe $((SCREEN_W/2)) $((SCREEN_H*3/4)) $((SCREEN_W/2)) $((SCREEN_H/3)) 400; }
 swipe_down(){ adb shell input swipe $((SCREEN_W/2)) $((SCREEN_H/3)) $((SCREEN_W/2)) $((SCREEN_H*3/4)) 400; }
-tap S0 "设置"
-tapo S0 "更改录制目录" 3
-# 系统选择器：开抽屉 → Downloads → USE THIS FOLDER
-dump; RB=$(python3 scripts/tapfind.py "Show roots" 2>/dev/null || true); if [ -n "$RB" ]; then adb shell input tap $RB; sleep 1; fi
-tapo S0 "Downloads" 2
-# Run#42 实锤：Download 根目录被隐私策略禁选（Can't use this folder），新建子文件夹再授权
+# Run#49272432991 实锤：626b000 开箱即用在启动时自动弹 SAF 选择器，先判选择器已在前台再决定走设置页，
+# 否则 tap 设置 MISS 记假红（选择器挡着，设置点不到）
 dump
+if python3 scripts/tapfind.py "Can't use this folder" >/dev/null 2>&1 || python3 scripts/tapfind.py "USE THIS FOLDER" >/dev/null 2>&1; then
+  echo "S0: 开箱即用选择器已自动弹出，跳过设置页直达授权流"
+else
+  tap S0 "设置"
+  tapo S0 "更改录制目录" 3
+  # 系统选择器：开抽屉 → Downloads → USE THIS FOLDER
+  dump; RB=$(python3 scripts/tapfind.py "Show roots" 2>/dev/null || true); if [ -n "$RB" ]; then adb shell input tap $RB; sleep 1; fi
+  tapo S0 "Downloads" 2
+  dump
+fi
 if python3 scripts/tapfind.py "Can't use this folder" >/dev/null 2>&1 || python3 scripts/tapfind.py "USE THIS FOLDER" >/dev/null 2>&1; then
   dump; NB=$(python3 scripts/tapfind.py "CREATE NEW FOLDER" 2>/dev/null || true)
   if [ -n "$NB" ]; then
@@ -142,9 +148,18 @@ if [ -n "$FB" ]; then adb shell input tap $FB; sleep 2; else red S0 "选择器�
 # Run#43 实锤：选完文件夹弹系统授权框（Allow TaoLive 2.0 to access files in TaoTVRoot?），点 ALLOW
 dump; AB=$(python3 scripts/tapfind.py "ALLOW" 2>/dev/null || true)
 if [ -n "$AB" ]; then adb shell input tap $AB; sleep 2; echo "TAP[S0]: ALLOW"; fi
-dump; if python3 scripts/tapfind.py "content://" >/dev/null 2>&1; then grn S0 "录制总目录已授权"; else red S0 "目录授权未生效"; fi
+dump; if python3 scripts/tapfind.py "content://" >/dev/null 2>&1; then grn S0 "录制总目录已授权"; fi
+# Run#49272432991 实锤：开箱即用授权后应用自动回主页，content:// 只在设置页可见——主页标记（录制任务）可见即授权闸已过；
+# 此时按返回键会把应用退到桌面（主页返回=退出），S1-S7 全对桌面点=级联假红。仅在设置页才按返回。
+if ! python3 scripts/tapfind.py "content://" >/dev/null 2>&1 && python3 scripts/tapfind.py "录制任务" >/dev/null 2>&1; then
+  grn S0 "录制总目录已授权（开箱即用授权后已回主页，授权闸已过）"
+elif ! python3 scripts/tapfind.py "content://" >/dev/null 2>&1; then
+  red S0 "目录授权未生效"
+fi
 shot 00b-storage-granted
-adb shell input keyevent 4; sleep 2  # 返回钮已删（老板令），系统返回逐级回退——授权后从设置页退回主页（Run#62→#64 全红根因：evd 重构误删本行，S0 停设置页 S1 起连锁红）
+if python3 scripts/tapfind.py "更改录制目录" >/dev/null 2>&1; then
+  adb shell input keyevent 4; sleep 2  # 返回钮已删（老板令），系统返回逐级回退——授权后从设置页退回主页（Run#62→#64 全红根因：evd 重构误删本行，S0 停设置页 S1 起连锁红）
+fi
 evd S0
 }
 
@@ -746,18 +761,22 @@ shot 09-task-booked
 # 120 分钟预算覆盖；真实等待期间设备钟与 CDN 直播窗口天然对齐，不再投毒）
 NOW_EPOCH=$(adb shell date +%s | tr -d '\r')
 WAITSEC=$(( START_EPOCH - 90 - NOW_EPOCH ))
+# Run#49272432991 实锤：调度泵在起录线前约 90s 即起录（预录缓冲），起录日志先于等待结束落 logcat——
+# 清 logcat 必须放在真实等待之前，放等待后会把起录实锤日志清掉，判「未起录」假红
+adb logcat -c 2>/dev/null || true
 if [ -n "$START_EPOCH" ] && [ "$WAITSEC" -gt 0 ]; then
   grn S8 "真实等待到起录线（${WAITSEC}s，不拨钟）"
   for i in $(seq 1 $(( WAITSEC / 10 + 1 ))); do sleep 10; done
 fi
-# 等调度泵起录：轮询任务页「录制中」或 logcat「[录制] 测试码率参数生效」（起录即有，免 UI 依赖）
-adb logcat -c 2>/dev/null || true
+# 等调度泵起录：轮询任务页「录制中」/ logcat「[录制] 测试码率参数生效」/ SAF 目录 rec_*.ts 真分片落盘（Run#49272432991 实锤：起录后分片每约7s一片，最权威免 UI 免日志口径）
 RECORDING=0
 for i in $(seq 1 20); do
   sleep 10
   dump
   if python3 scripts/tapfind.py "录制中" >/dev/null 2>&1; then RECORDING=1; echo "S8: 起录（第${i}拍，任务页）"; break; fi
   if adb logcat -d 2>/dev/null | tr -d '\r' | grep -q "\[录制\] 测试码率参数生效"; then RECORDING=1; echo "S8: 起录（第${i}拍，logcat 实锤）"; break; fi
+  TS=$(adb shell "find /storage/emulated/0/Download/TaoTVRoot -name 'rec_*.ts' 2>/dev/null" | tr -d '\r' | head -1)
+  if [ -n "$TS" ]; then RECORDING=1; echo "S8: 起录（第${i}拍，SAF 真分片实锤：$TS）"; break; fi
   if adb logcat -d 2>/dev/null | tr -d '\r' | grep -q "\[录制\] 失败"; then echo "S8: 起录即败（logcat 实锤）"; break; fi
 done
 if [ "$RECORDING" != "1" ]; then
@@ -770,7 +789,7 @@ if [ "$RECORDING" != "1" ]; then
   fi
   evd S8; return 0
 fi
-grn S8 "到点起录（任务页「录制中」实锤）"
+grn S8 "到点起录（任务页/logcat/SAF 真分片三口径其一实锤）"
 # 真录验证（老板令 2026-12-14 16:27「录制要录制完整节目才算成功」）：不再 100 秒抽样——
 # 等到节目结束（EndEpoch+滞后量收口）后验三条件全满足才算绿：
 # ① 账本 RecordedSec ≥ 节目窗时长−容差（30s，缺口留痕如实报）；
