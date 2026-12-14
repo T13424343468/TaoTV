@@ -99,10 +99,26 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
     private long _metaLastPts;                             // 上一出画帧 PTS（帧时长平滑用）
     private double _metaLastDrawnSlot = -1;                // 已出画最大槽位
     private double _metaFrameNs = 1e9 / 60.0;              // 帧时长（PTS 差 0.9/0.1 平滑）
+    private double _srcFrameNs;                            // 源帧时长平滑账（整倍匹配判据用；PTS 相邻差 0.9/0.1，账随会话）
+    private long _lastPtsNs;                               // 上一帧 PTS（算相邻差；0=未入账）
     private Android.OS.HandlerThread? _vsyncThread;
     private Android.OS.Handler? _vsyncHandler;
     private Android.Views.Choreographer? _choreographer;
     private MetaFrameCallback? _vsyncCallback;
+
+    // 整倍匹配判据（老板 2026-12-14 拍板）：源帧率×1–4 倍里找屏刷新率实有值，命中才锁拍匀节奏；
+    // 源帧率未稳（账空）或刷新率无效=不锁，一律帧沿直出
+    private bool IsBeatLockMatched()
+    {
+        double frameNs = Volatile.Read(ref _srcFrameNs);
+        if (frameNs <= 0) return false;
+        float refresh = AuraVideoEngine.DisplayRefresh;
+        if (refresh <= 0) return false;
+        double fps = 1e9 / frameNs;
+        for (int mult = 1; mult <= 4; mult++)
+            if (System.Math.Abs(fps * mult - refresh) < 0.5) return true;
+        return false;
+    }
 
 
     private Surface? _pendingTarget;   // 输出面变更（渲染线程应用）
@@ -447,17 +463,17 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
 
             while (!_disposed)
             {
-                // ③节拍器收口（2026-12-13 老板令「每帧固定占拍严格循环」）：vsync 在班=只等 vsync 拍出画——
-                // 帧沿只置账不唤醒渲染（帧到达时刻随机，跟着它渲=出画时刻抖动=随机微卡顿），
-                // 出画严格锁到屏刷新沿，帧到达抖动被拍量化吸收；无 vsync 设备退回帧沿唤醒
+                // 出画节奏（老板 2026-12-14 拍板「出画回帧沿直出＋节拍器只留整倍匹配一个用处」）：
+                // 默认帧沿直出——帧到即出（历史版本实锤没问题的行为），渲染循环只被帧到达唤醒；
+                // 节拍器锁拍只在源帧率×屏刷新率整倍匹配时启用（25帧@50Hz 每帧整 2 拍=节奏完美匀），
+                // 其余一律帧沿直出（25帧@60Hz 锁拍=2-2-3 量化顿挫，正是卡帧病根）。
                 bool memcEngaged = MemcEngaged();
                 int waitMs = memcEngaged ? AuraAdaptivePolicy.WaitBudgetMs(AuraVideoEngine.DisplayRefresh) : 100;
-                // 顿感根治（2026-12-13 老板令「改」）：等待预算盖过一整个刷新周期+余量（原 0.8×周期比下一拍
-                // 早到 3.7ms，单拍处理轻于 3.7ms 就超时自由出画，出画相位漂移扫过屏取帧点=周期性毫秒级顿感）；
-                // 拍加新鲜度账（gen）——处理期间到达的滞留拍只置信号不推进 gen，被滞留拍立即唤醒时判拍未推进
-                // 继续等下一拍，出画相位不再被拽离刷新沿；拍源失灵靠超时兜底出画不冻死。
-                if (_vsyncSeen)
+                bool beatLocked = _vsyncSeen && IsBeatLockMatched();
+                if (beatLocked)
                 {
+                    // 锁拍态（整倍匹配）：只等 vsync 拍出画，出画锁到屏刷新沿；拍加新鲜度账（gen）——
+                    // 处理期间到达的滞留拍只置信号不推进 gen，出画相位不被拽离刷新沿；拍源失灵超时兜底。
                     long gen0 = Volatile.Read(ref _vsyncGen);
                     long t0 = Environment.TickCount64;
                     while (!_disposed)
@@ -468,7 +484,7 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
                         if (Environment.TickCount64 - t0 >= waitMs) break; // 超时兜底：拍源失灵按超时出画
                     }
                 }
-                else _frameEvent.WaitOne(waitMs);
+                else _frameEvent.WaitOne(waitMs); // 帧沿直出：帧到即醒即出（历史行为）
                 if (_disposed) break;
                 Volatile.Write(ref _lastHeartbeatMs, Environment.TickCount64); // 心跳：每轮必刷（R1）
 
@@ -527,7 +543,7 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
                 // （PTS 停走/重复时间戳会把所有真帧永判同槽，加工档插旧帧冻画面且帧停判官失明），
                 // 强制重锚出画，画面最坏 500ms 一跳不再冻死。
                 long ptsNs = _texture.Timestamp;
-                bool metronomeActive = _vsyncSeen && Volatile.Read(ref _lastVsyncNs) != 0 && ptsNs > 0;
+                bool metronomeActive = beatLocked && Volatile.Read(ref _lastVsyncNs) != 0 && ptsNs > 0;
                 if (metronomeActive && newFrame)
                 {
                     bool slotStall = Environment.TickCount64 - _lastDrawMs > 500; // 真帧压着 500ms 没出画=兜底线
@@ -557,6 +573,16 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
                         newFrame = false; // 同槽重复帧：屏保持，不出画（pending 保持，新槽到点补画仍算真帧）
                     }
                 }
+                // 源帧时长账（整倍匹配判据用，老板 12-14 拍板）：PTS 相邻差 0.9/0.1 平滑；
+                // 同拍重复帧（PTS 不动）与 ≥1s 跳变不入账，账稳判据才稳
+                long ptsDeltaNs = _lastPtsNs > 0 ? ptsNs - _lastPtsNs : 0;
+                if (ptsDeltaNs > 0 && ptsDeltaNs < 1_000_000_000)
+                    _srcFrameNs = _srcFrameNs * 0.9 + ptsDeltaNs * 0.1;
+                if (ptsNs > 0) _lastPtsNs = ptsNs;
+                // 没新帧的拍不碰 GPU（老板 2026-12-14 拍板）：锁拍态空拍跳过重画——上一帧在屏上本来就停着，
+                // 重画是纯浪费（GPU 活直接回到历史水平）；新帧照旧锁刷新沿出画，节拍器锁沿好处一点不丢。
+                // 帧沿直出态唤醒即帧到照画（历史行为）；MEMC 在班时空拍要渲插值帧不跳。
+                bool drawDue = !beatLocked || newFrame || memcEngaged;
 
                 _frameCount++;
                 if (_presetDirty)
@@ -577,7 +603,7 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
                 int blendTex = 0;
                 var stage = _frameStage;
                 ApplyStageSourceSize(); // 源尺寸账先应用（老板 2026-12-04 令「源是多少就以多少输入」）
-                if (stage is not null && (stage.StageActive || stage.BlendActive || stage.ProbeDue))
+                if (drawDue && stage is not null && (stage.StageActive || stage.BlendActive || stage.ProbeDue))
                 {
                     // 站内在班旗（2138 班甲）：推理属「忙」非「死」——整帧直进后单帧耗时长（首帧含 Vulkan
                     // 编译+大分配，CPU 回退机更达数十秒），期间心跳不刷，看门狗按 5 秒线会误判线程挂起
@@ -647,7 +673,7 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
                         AuraLog.Sink?.Invoke($"[Aura] 色彩标记核对：传输={AuraVideoEngine.SourceColorTransfer}（HDR）但空间={AuraVideoEngine.SourceColorSpace}（非 BT2020），配对可疑（⑭）");
                 }
 
-                if (pacingOk)
+                if ((drawDue || catchingUp) && pacingOk)
                 {
                     RenderOutput(fxFrame, blendFrame, newFrame, blendTex);
                     _lastDrawMs = Environment.TickCount64; // ⑮：实际出画才记账

@@ -44,6 +44,7 @@ public sealed class SharedWaterProxy : IAsyncDisposable
     private List<string> _variantUrls = [];      // 变体清单按带宽升序（令 3：先低码率出画）
     private int _variantIndex;                   // 当前变体档（0=最低；RampUp 逐档升）
     private string? _currentResolution;          // 当前档画面参数账（清单 RESOLUTION，参数兼容闸）
+    private long _currentBandwidth = -1;         // 当前档码率账（清单 BANDWIDTH，老板 12-14 令「共享水必须同一码率」）；-1=未入账
     private string? _manifestCacheBody;          // 主清单短缓存（12-11 令）：窗内复用改写结果
     private long _manifestCacheAtMs;             // 缓存写入时刻（Environment.TickCount64 账）
     private long _lastMediaSequence = -1;        // 清单防回退账（12-11 令）：上次喂出的 MEDIA-SEQUENCE
@@ -184,26 +185,25 @@ public sealed class SharedWaterProxy : IAsyncDisposable
     private async Task<byte[]?> ServeSegmentAsync(string segUrl, CancellationToken ct)
     {
         if (_library.TryTake(segUrl, out var hit)) { NoteServed(segUrl); return hit; }
-        // 跨源对齐：主清单段记过 PDT 账才试（本源池先试——同源不同 CDN 地址；再跨源池）
+        var bwCur = Interlocked.Read(ref _currentBandwidth);
+        long? bandwidth = bwCur < 0 ? null : bwCur;
+        // 同源对齐（老板 12-14 令「共享水只有同源双网才共享，且必须是同一码率」）：主清单段记过 PDT 账才试
+        // （同源不同 CDN 地址）；跨源共享全撤，别源一概不喂
         if (_library.TryGetPdt(segUrl, out var startSec, out var durMs))
         {
             var resolution = Volatile.Read(ref _currentResolution);
-            if (_library.TryTakeByPdt(startSec, durMs, out var aligned, out _, out var alignedPdt, resolution))
+            if (_library.TryTakeByPdt(startSec, durMs, out var aligned, out _, out var alignedPdt, resolution, bandwidth))
                 return await ServeAlignedAsync(aligned, segUrl, startSec, durMs, alignedPdt, ct).ConfigureAwait(false);
-            if (TryTakeCrossSourcePdt(startSec, durMs, out var cross, out _, out var crossPdt, resolution))
-                return await ServeAlignedAsync(cross, segUrl, startSec, durMs, crossPdt, ct).ConfigureAwait(false);
-            // 缺号短候（令 2「缺号等到了再补，绝不跳段」）：跨源进水活跃才候——进水死透不白等
-            if (CrossFeedActive() && await WaitForAlignedSegmentAsync(startSec, durMs, resolution, ct).ConfigureAwait(false))
+            // 缺号短候（令 2「缺号等到了再补，绝不跳段」）：本源进水活跃才候——进水死透不白等
+            if (_library.HasRecentDeposit(CrossFeedActiveMs) && await WaitForAlignedSegmentAsync(startSec, durMs, resolution, bandwidth, ct).ConfigureAwait(false))
             {
-                if (_library.TryTakeByPdt(startSec, durMs, out var late, out _, out var latePdt, resolution))
+                if (_library.TryTakeByPdt(startSec, durMs, out var late, out _, out var latePdt, resolution, bandwidth))
                     return await ServeAlignedAsync(late, segUrl, startSec, durMs, latePdt, ct).ConfigureAwait(false);
-                if (TryTakeCrossSourcePdt(startSec, durMs, out var lateCross, out _, out var lateCrossPdt, resolution))
-                    return await ServeAlignedAsync(lateCross, segUrl, startSec, durMs, lateCrossPdt, ct).ConfigureAwait(false);
             }
         }
         var data = await _fetcher(new Uri(segUrl), _headers, ct).ConfigureAwait(false);
         _library.Deposit(segUrl, data, durMs, _library.TryGetPdt(segUrl, out var p, out var d) ? p : null,
-            Volatile.Read(ref _currentResolution));   // 按需拉到的也入库：下拍备道/主画面互喂（参数账随段）
+            Volatile.Read(ref _currentResolution), bandwidth);   // 按需拉到的也入库：下拍备道/主画面互喂（参数码率账随段）
         NoteServed(segUrl);
         return data;
     }
@@ -233,9 +233,10 @@ public sealed class SharedWaterProxy : IAsyncDisposable
     private async Task<byte[]> FetchFallbackAsync(string segUrl, CancellationToken ct)
     {
         var data = await _fetcher(new Uri(segUrl), _headers, ct).ConfigureAwait(false);
+        var bwFb = Interlocked.Read(ref _currentBandwidth);
         _library.Deposit(segUrl, data, _library.TryGetPdt(segUrl, out var p, out var d) ? d : 0,
             _library.TryGetPdt(segUrl, out var p2, out _) ? p2 : null,
-            Volatile.Read(ref _currentResolution));
+            Volatile.Read(ref _currentResolution), bwFb < 0 ? null : bwFb);
         NoteServed(segUrl);
         return data;
     }
@@ -247,50 +248,16 @@ public sealed class SharedWaterProxy : IAsyncDisposable
             lock (_seamLock) _lastServedEndPdtSec = p + d / 1000.0;
     }
 
-    /// <summary>跨源池精确对齐取水（令 2/3：按源分池后跨池对齐——按源池＋全局辅助池都枚举，
-    /// 本源池除外）。命中返回字节与来源 URL、命中段绝对时刻账（PTS 重写偏移用）。
-    /// requestResolution=参数兼容闸（12-11 令）：非空时池内段分辨率必须一致才命中。</summary>
-    private bool TryTakeCrossSourcePdt(double startSec, long durationMs, out byte[] data, out string? sourceUrl,
-        out double matchedPdtSec, string? requestResolution)
-    {
-        data = [];
-        sourceUrl = null;
-        matchedPdtSec = 0;
-        foreach (var pool in CrossPools())
-        {
-            if (pool.TryTakeByPdt(startSec, durationMs, out data, out sourceUrl, out matchedPdtSec, requestResolution))
-                return true;
-        }
-        return false;
-    }
-
-    /// <summary>跨源池枚举：全部按源池（本源池除外）＋全局辅助池（蜂窝/WiFi 辅助路既有进水口）。</summary>
-    private IEnumerable<SharedSegmentLibrary> CrossPools()
-    {
-        foreach (var pool in SharedSegmentLibrary.SourcePools)
-            if (!ReferenceEquals(pool, _library)) yield return pool;
-        yield return SharedSegmentLibrary.Shared;
-    }
-
-    /// <summary>跨源进水是否活跃：任一他池最近入库在活跃窗内（池内时钟同源口径；进水死透不短候，直接回源）。</summary>
-    private bool CrossFeedActive()
-    {
-        foreach (var pool in CrossPools())
-            if (pool.HasRecentDeposit(CrossFeedActiveMs)) return true;
-        return false;
-    }
-
-    /// <summary>缺号短候（令 2；12-11 令短候降窗）：每 50ms 探一次本段是否已入池（本源池/跨源池），
-    /// 最长 AlignWaitMs（200 毫秒）；等到返回 true（调用方重取），超窗返回 false 交回源兜底。</summary>
+    /// <summary>缺号短候（令 2；12-11 令短候降窗；老板 12-14 令只候本源池）：每 50ms 探一次本段是否已入
+    /// 本源池，最长 AlignWaitMs（200 毫秒）；等到返回 true（调用方重取），超窗返回 false 交回源兜底。</summary>
     private async Task<bool> WaitForAlignedSegmentAsync(double startSec, long durationMs,
-        string? requestResolution, CancellationToken ct)
+        string? requestResolution, long? requestBandwidth, CancellationToken ct)
     {
         var deadline = Environment.TickCount64 + AlignWaitMs;
         while (Environment.TickCount64 < deadline)
         {
             await Task.Delay(50, ct).ConfigureAwait(false);
-            if (_library.TryTakeByPdt(startSec, durationMs, out _, out _, out _, requestResolution)) return true;
-            if (TryTakeCrossSourcePdt(startSec, durationMs, out _, out _, out _, requestResolution)) return true;
+            if (_library.TryTakeByPdt(startSec, durationMs, out _, out _, out _, requestResolution, requestBandwidth)) return true;
         }
         return false;
     }
@@ -327,6 +294,7 @@ public sealed class SharedWaterProxy : IAsyncDisposable
             var idx = Math.Clamp(VariantIndex, 0, variants.Count - 1);
             var variantUrl = variants[idx].Url;
             resolution = variants[idx].Resolution;   // 当前档分辨率账（参数兼容闸）
+            Interlocked.Exchange(ref _currentBandwidth, variants[idx].Bandwidth);   // 当前档码率账（同码率闸，老板 12-14 令）
             string variantBody;
             try
             {
