@@ -379,6 +379,74 @@ print(next((t for t in tiers if t <= m*0.7), 1) * 1_000_000)" 2>/dev/null || ech
   TESTBR_DONE=1
 }
 
+# ---------- 选短档（老板令 2026-12-14「找个短的节目去录」「一次考虑清楚」）----------
+# API 定档：CCTV1 当天 EPG 可预约档（未播未正播）中选「起等+时长」最小者，总等待上限 90 分钟
+# （120 分钟预算 − 前置段约12分钟 − 收口裁剪合成约3分钟）；不是单看时长——短档开在两小时后
+# 不如长档 5 分钟后开。UI 按「HH:mm – HH:mm」Range 文本匹配该档卡片点其「预约录制」钮；
+# API 失败/列表滚尽未现/匹配失败一律回退「首个可预约档」旧路径，选档问题不记红（软件零改动）。
+pick_best_epg(){
+  local NOW=$(adb shell date +%s | tr -d '\r')
+  curl -sS -m 10 "https://api.cntv.cn/epg/epginfo?serviceId=tvcctv&c=cctv1&d=$(date -u +%Y%m%d)" 2>/dev/null | NOW="$NOW" python3 -c "
+import sys, json, os
+now = os.environ.get('NOW','')
+if not now.isdigit(): raise SystemExit
+now = int(now)
+try:
+    d = json.load(sys.stdin)
+    best = None
+    for e in (d.get('cctv1', {}) or {}).get('program', []):
+        st, et = int(e['st']), int(e['et'])
+        if st <= now: continue
+        total = (st - now) + (et - st)
+        if total <= 5400 and (best is None or total < best[0]):
+            best = (total, st, et)
+    if best: print(best[1], best[2])
+except Exception:
+    pass"
+}
+pick_book_tap(){
+  python3 - "$1" <<'UIEOF'
+import sys, re
+rng = sys.argv[1]
+try: xml = open('ui.xml', encoding='utf-8', errors='ignore').read()
+except Exception: raise SystemExit
+nodes = []
+for m in re.finditer(r'<node[^>]*text="([^"]*)"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml):
+    x1, y1, x2, y2 = map(int, m.group(2, 3, 4, 5))
+    nodes.append((m.group(1), (x1+x2)//2, (y1+y2)//2))
+for b in [n for n in nodes if n[0] == '预约录制']:
+    above = [r for r in nodes if r[0] == rng and r[2] <= b[2]]
+    if above:
+        r = min(above, key=lambda r: b[2]-r[2])
+        if b[2] - r[2] <= 160:
+            print(f"{b[1]} {b[2]}"); break
+UIEOF
+}
+book_short_or_first(){
+  local TAG="$1" TARGET ST ET RNG BB i
+  BOOKED=0
+  TARGET=$(pick_best_epg)
+  if [ -n "$TARGET" ]; then
+    ST="${TARGET% *}"; ET="${TARGET#* }"
+    RNG="$(date -u -d @$ST +%H:%M) – $(date -u -d @$ET +%H:%M)"
+    echo "PICK[$TAG]: 目标短档 $RNG（起等+时长最小，总等待上限90分钟）"
+    for i in 1 2 3 4 5 6 7 8 9 10; do
+      dump
+      BB=$(pick_book_tap "$RNG" 2>/dev/null || true)
+      if [ -n "$BB" ]; then adb shell input tap $BB; sleep 2; BOOKED=1; echo "TAP[$TAG]: 预约录制（短档 $RNG）"; return; fi
+      swipe_up; sleep 1
+    done
+    echo "$TAG: 短档未在列表滚尽前现形，回退首档路径"
+    adb shell input keyevent 4; sleep 2
+    dump; tapo "$TAG" "☰" 6
+  fi
+  for i in 1 2 3 4 5 6 7 8 9 10; do
+    dump; BB=$(python3 scripts/tapfind.py "预约录制" 2>/dev/null || true)
+    if [ -n "$BB" ]; then adb shell input tap $BB; sleep 2; BOOKED=1; echo "TAP[$TAG]: 预约录制"; return; fi
+    swipe_up; sleep 1
+  done
+}
+
 # ---------- S6 节目单：EPG·预约 ----------
 seg_S6(){
 seg S6 "节目单：EPG·预约"
@@ -389,13 +457,8 @@ inject_test_bitrate S6
 # S7 点台输入不进进程=全段假死——拨钟独立致坑坐实，老板令改「临近到点档+真实等待」：
 # 先按真实时间找档（白天跑测必有未播档，首个可预约档=最近到点档），无可预约档才拨钟兜底。
 dump; tapo S6 "☰" 6; shot 07-guide
-# 可预约档在列表下方（正播/已播档无预约钮），滚动查找
-BOOKED=0
-for i in 1 2 3 4 5 6 7 8 9 10; do
-  dump; BB=$(python3 scripts/tapfind.py "预约录制" 2>/dev/null || true)
-  if [ -n "$BB" ]; then adb shell input tap $BB; sleep 2; BOOKED=1; echo "TAP[S6]: 预约录制"; break; fi
-  swipe_up; sleep 1
-done
+# 可预约档在列表下方（正播/已播档无预约钮），滚动查找（先选短档，失配回退首档）
+book_short_or_first S6
 if [ "$BOOKED" != "1" ]; then
   # 兜底：真实时间无可预约档（UTC 深夜当日档全播完），拨钟到 08:00 保可预约档（Run#45 口径）
   D=$(adb shell date +%m%d%Y | tr -d '\r')
@@ -403,11 +466,7 @@ if [ "$BOOKED" != "1" ]; then
   adb shell date "${D:0:2}${D:2:2}0800${D:4:4}.00" >/dev/null 2>&1 || adb shell su 0 date "${D:0:2}${D:2:2}0800${D:4:4}.00" >/dev/null 2>&1 || true
   echo "CLOCK[S6]: $(adb shell date | tr -d '\r')（真实时间无档，兜底拨钟）"
   dump; tapo S6 "☰" 6
-  for i in 1 2 3 4 5 6 7 8 9 10; do
-    dump; BB=$(python3 scripts/tapfind.py "预约录制" 2>/dev/null || true)
-    if [ -n "$BB" ]; then adb shell input tap $BB; sleep 2; BOOKED=1; echo "TAP[S6]: 预约录制（拨钟兜底）"; break; fi
-    swipe_up; sleep 1
-  done
+  book_short_or_first S6
 fi
 [ "$BOOKED" = "1" ] || red S6 "无可预约档"
 # Run#47 实锤：预约点击生效（截图见已预约）但随后 dump 全陈旧——预约落账走账本+前台服务，UI 线程忙时 a11y 树滞后，先等稳再验
