@@ -704,11 +704,25 @@ shot 09b-recording
 if [ -n "$RECMIN" ] && [ "$RECMIN" -ge 1 ]; then
   grn S8 "真录分片实锤（已录 ${RECMIN} 分钟，海外取票真出流）"
 else
-  # 失败点取证（Run#48760759185 实锤：logcat-S8 只采到起录线前 2 分钟，录制窗口全盲）：
-  # 此刻全量 logcat + 应用诊断账（SessionTrace/取票 Reporter 同账落盘）
-  adb logcat -d > shots/logcat-S8-noseg.txt 2>&1 || true
-  echo "DIAG[S8-noSeg]: $(adb shell su 0 cat /data/user/0/com.taotv.shell/files/taotv_crash.log 2>/dev/null | tr -d '\r' | tail -c 3500)"
-  red S8 "录制中但 100s 无分片落账（已录=0，取流/写盘疑点，见 logcat-S8-noseg 与诊断账）"
+  # 账本权威复核（Run#49217868424 实锤：UI「已录 0 分钟」滞后假阴性——录制中实时落账已接线，
+  # 账本 RecordedSec>0 即真实分片落账；UI 与账本全零才算真红）
+  S8_RECSEC=$(printf '%s' "$(adb shell su 0 cat /data/user/0/com.taotv.shell/files/rec_tasks.json 2>/dev/null | tr -d '\r')" | python3 -c "
+import sys, json
+try:
+    d = json.load(sys.stdin)
+    secs = [t.get('RecordedSec', 0) or 0 for t in d if t.get('State') in ('录制中','裁剪中')]
+    print(max(secs) if secs else 0)
+except Exception:
+    print(0)" 2>/dev/null || echo 0)
+  if [ "$S8_RECSEC" -ge 60 ] 2>/dev/null; then
+    grn S8 "真录分片实锤（账本 RecordedSec=${S8_RECSEC}s 权威口径，UI a11y 滞后）"
+  else
+    # 失败点取证（Run#48760759185 实锤：logcat-S8 只采到起录线前 2 分钟，录制窗口全盲）：
+    # 此刻全量 logcat + 应用诊断账（SessionTrace/取票 Reporter 同账落盘）
+    adb logcat -d > shots/logcat-S8-noseg.txt 2>&1 || true
+    echo "DIAG[S8-noSeg]: $(adb shell su 0 cat /data/user/0/com.taotv.shell/files/taotv_crash.log 2>/dev/null | tr -d '\r' | tail -c 3500)"
+    red S8 "录制中但 100s 无分片落账（UI 已录=0 且账本 RecordedSec=${S8_RECSEC}s，取流/写盘疑点，见 logcat-S8-noseg 与诊断账）"
+  fi
 fi
 # 停止录制：先确保在任务页（Run#48745273065 实锤：起录判定走 logcat 时页面可能停在主页，
 # 停止按钮在任务页上，直接 tap 扑空）——回主页再进任务页，找不到按钮才记红

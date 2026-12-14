@@ -479,6 +479,7 @@ public sealed class HlsRecorder
         catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.Forbidden && _pinnedHost is not null)
         {
             var alt = Array.Find(global::TaoLive.Catalog.CdnHostPool.Hosts, h => h != _pinnedHost);
+            if (alt is null) throw;   // 单池域无备选：原异常上抛交上层换源
             _trace($"[录制] 对账：锁域 {_pinnedHost} 拉流 403（url={url}），探另一池域 {alt} 自愈");
             var altUrl = global::TaoLive.Catalog.CdnHostPool.WithHost(url, alt) ?? url;
             var body = await FetchTextAsync(altUrl, ct, _headers, alt, _pinnedUa).ConfigureAwait(false);
@@ -497,6 +498,7 @@ public sealed class HlsRecorder
         catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.Forbidden && _pinnedHost is not null)
         {
             var alt = Array.Find(global::TaoLive.Catalog.CdnHostPool.Hosts, h => h != _pinnedHost);
+            if (alt is null) throw;   // 单池域无备选：原异常上抛交上层换源
             _trace($"[录制] 对账：锁域 {_pinnedHost} 分片 403（url={url}），探另一池域 {alt} 自愈");
             var altUrl = global::TaoLive.Catalog.CdnHostPool.WithHost(url, alt) ?? url;
             var bytes = await FetchBytesAsync(altUrl, output, ct, _headers, alt, _pinnedUa).ConfigureAwait(false);
