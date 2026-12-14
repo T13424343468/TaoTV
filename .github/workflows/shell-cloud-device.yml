@@ -64,6 +64,10 @@ jobs:
           force-avd-creation: false
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
+          # 数据分区默认约6G（Run#49238506135 实锤剩4.6G），整档录制16Mbps×30.6分钟≈3.6G顶到闸；
+          # 启动前把数据分区调到12G，构建机磁盘空闲充裕，qcow2按需增长不占满
+          pre-emulator-launch-script: |
+            echo "disk.dataPartition.size=12288M" >> ~/.android/avd/test.avd/config.ini
           script: ONLY="${{ github.event.inputs.only }}" bash scripts/cloud-device-test.sh
       - name: 上传截图与日志
         if: always()
