@@ -69,9 +69,11 @@ public sealed class HlsRecorder
         // 录制锁域对账（Run#49223586240 实锤：同一冠军票址竞速验证可达、起录 7 秒起连续 403——
         // 域名池每请求轮取换域＋UA 每请求轮换，签名票疑绑域/绑指纹。录制会话锁冠军域名与单一 UA，
         // 403 时探另一池域自愈并切换锁域；池外域名原样放行不锁）。
-        var champInPool = Uri.TryCreate(playlistUrl, UriKind.Absolute, out var champUri)
+        Uri? champUri = null;
+        var champInPool = Uri.TryCreate(playlistUrl, UriKind.Absolute, out var champUriParsed)
+            && (champUri = champUriParsed) is not null
             && Array.IndexOf(global::TaoLive.Catalog.CdnHostPool.Hosts, champUri.Host) >= 0;
-        _pinnedHost = champInPool ? champUri.Host : null;
+        _pinnedHost = champInPool && champUri is not null ? champUri.Host : null;
         // 会话 UA 与探针对齐（Run#49313726262 实锤：池外票绑 UA 的 CDN——outlivecloud-cdn.ysp.cctv.cn
         // 探针走 ApplyFallbackUa=取票 ClientUserAgent 抓分片 200，录制会话注入 RandomUa 同票同分片全 403。
         // 池外冠军源会话 UA 改用 FallbackUserAgent（与探针/取票同口径）；池内保持 RandomUa（与播放侧同口径不变）；
