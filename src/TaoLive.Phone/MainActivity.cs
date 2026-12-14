@@ -87,11 +87,7 @@ public partial class MainActivity : Activity
     private long _lastVideoFrameAtMs;   // #75 音画同出兜底：最近一次视频帧单调时刻（0=尚未出过帧）
     private bool _surfaceAttachConfirmed; // 挂面守卫：本台输出面已确认出画（帧节拍/首帧沿置真，换台/换面清零）
     private long _surfaceGuardSinceMs = System.Environment.TickCount64; // 挂面守卫：起算时刻（换台/换面重置，满窗未见出画即补挂）
-    // 纹理出画账（2026-12-09 老板令「出画了才算正播明白吗」）：TextureView 合成器新帧就绪=画面真出画的
-    // 端上最终事实源——不依赖内核帧沿（引擎在班/直出任何一沿失明都不再连坐遮罩、圆点与正播标记）。
-    private long _textureMarkAtMs;                 // 纹理出画沿节流拍（合成器每帧都喊，账 10Hz 足够）
-    private string? _drawnObserveUrl;              // 出画观察中的会话当前源 URL（换源沿判别）
-    private long _drawnObserveAtMs;                // 换源沿时刻（新源持续出画满窗才记正播，防旧源残帧冒领）
+    // 正播出画账（2026-12-09 老板令「出画了才算正播明白吗」）：真出画的源 URL（正播标记唯一事实源）
     private string? _drawnSourceUrl;               // 真出画的源 URL（正播标记唯一事实源；null=未出画不撒谎）
     private int _gateDotRecoverStreak; // 圆点翻绿恢复账（六条拍板令②）：红态下连续出帧计数，满 3 拍翻绿（帧节拍/纹理沿共账）
     // 挂面守卫取证（2026-12-09 老板令「常规版是好的，原因找到了吗」）：换台以来三个挂面点各触发几次——
@@ -1961,7 +1957,7 @@ public partial class MainActivity : Activity
         _videoW = 0; _videoH = 0; // 换台清视频宽高账（老板 2026-12-02 令）：新台探得前回落 16:9
         _gateDot = GateDotState.Accumulating; // 换台圆点回灰（攒流中），首帧到沿变绿
         _gateDotResetAtMs = System.Environment.TickCount64; // 残拍抑制闸起算（防抖窗内旧台残拍不翻绿）
-        _drawnSourceUrl = null; _drawnObserveUrl = null; // 出画账换台清零（2026-12-09 老板令）：新台真出画实锤才回正播
+        _drawnSourceUrl = null; // 出画账换台清零（2026-12-09 老板令）：新台真出画实锤才回正播
         // 频道上下文由内核 Play 自取（每会话独享内核，双实例不共用上下文）
         if (_manager.Current is { } cur && cur.CurrentChannel?.Id == ch.Id)
         {
