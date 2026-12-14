@@ -1039,7 +1039,9 @@ public sealed class PlaybackSession : IPlaybackSession
         }
     }
 
-    /// <summary>对帧对音激活前比对（终版口径①②③）：同源硬比对双对上=直接激活（PDT 窗口寻位照旧）；
+    /// <summary>对帧对音激活前比对（终版口径①②③）：同源硬比对双对上=同源也跑互相关量残余偏移
+    /// （同源实测批 2026-12-14，老板令「做1」：量到正偏移交寻位，比 PDT 推算准；量不到或负偏移
+    /// 沿 PDT 口径，不进接棒闸——同源内容逐位一致，负值只会是互相关毛刺，不该因此放弃换屏）；
     /// 跨源互相关对上=返回实测偏移（激活后按偏移寻位）；预装首帧疑似黑帧/静帧、指纹未就绪或
     /// 2 秒内对不上=落账走兜底（直接激活，静音过渡已接住咔哒声）。返回 null=未量得偏移。</summary>
     private async Task<long?> CompareFingerprintsBeforeActivateAsync()
@@ -1060,7 +1062,14 @@ public sealed class PlaybackSession : IPlaybackSession
                     return null;
                 }
                 if (FingerprintMatcher.MatchSameSource(mainAudio, preAudio))
-                    return null;   // 同源双对上：直接激活，PDT 窗口寻位照旧
+                {
+                    // 同源实测（同源实测批 2026-12-14，老板令「做1」）：同源也跑互相关量残余偏移——
+                    // 量到正偏移交寻位（比 PDT 推算准）；量不到或负偏移沿 PDT 口径，不进接棒闸
+                    // （同源内容逐位一致，负值只会是互相关毛刺，不该因此放弃换屏）。
+                    return FingerprintMatcher.AlignCrossSource(mainAudio, preAudio, blockMs) is { } o && o > 0
+                        ? o
+                        : null;
+                }
                 if (FingerprintMatcher.AlignCrossSource(mainAudio, preAudio, blockMs) is { } offMs)
                     return offMs;   // 跨源对上：实测偏移交寻位
                 if (Environment.TickCount64 >= deadline)
