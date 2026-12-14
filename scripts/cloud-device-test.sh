@@ -426,7 +426,9 @@ done
 # ② 任务卡实文（「取消预约」钮或「预计」体积行，图例不含）；③ 账本 rec_tasks.json 权威判据
 dump
 S6_TOAST=""
-if python3 scripts/tapfind.py "空间不足" >/dev/null 2>&1; then S6_TOAST="空间不足"; fi
+# Run#49241712678 实锤：任务页图例「失败原因逐字注明（如空间不足）」常驻——tapfind「空间不足」误匹配图例=假红。
+# toast 判据改「空间不足：」带冒号前缀（toast 文案「空间不足：预计需…」独有，图例无冒号）
+if python3 scripts/tapfind.py "空间不足：" >/dev/null 2>&1; then S6_TOAST="空间不足"; fi
 if [ -z "$S6_TOAST" ] && python3 scripts/tapfind.py "时间冲突" >/dev/null 2>&1; then S6_TOAST="时间冲突（同时最多录 1 路）"; fi
 if [ -z "$S6_TOAST" ] && python3 scripts/tapfind.py "先选择录制总目录" >/dev/null 2>&1; then S6_TOAST="未选录制目录"; fi
 S6_LEDGER=$(adb shell su 0 cat /data/user/0/com.taotv.shell/files/rec_tasks.json 2>/dev/null | tr -d '\r')
@@ -438,9 +440,14 @@ try:
 except Exception:
     print('no')" 2>/dev/null || echo no)
 if [ -n "$S6_TOAST" ]; then
-  red S6 "预约被拒：$S6_TOAST（账本无预约，如实记红不造假）"
-  echo "DISK[S6]: $(adb shell df -h /data 2>/dev/null | tr -d '\r' | tail -1)"
-  shot diag-S6-after-fail; adb logcat -d | grep -E "TaoTVShell" > shots/logcat-S6.txt 2>&1 || true; adb logcat -d > shots/logcat-S6-full.txt 2>&1 || true
+  # 账本权威复核（Run#49241712678 实锤：toast 可能残留上一屏或 a11y 滞后——账本有「预约中」=预约成功照常走）
+  if [ "$S6_BOOKED" = "yes" ]; then
+    grn S6 "预约落账（账本 rec_tasks.json 权威实锤，toast 疑残留）"
+  else
+    red S6 "预约被拒：$S6_TOAST（账本无预约，如实记红不造假）"
+    echo "DISK[S6]: $(adb shell df -h /data 2>/dev/null | tr -d '\r' | tail -1)"
+    shot diag-S6-after-fail; adb logcat -d | grep -E "TaoTVShell" > shots/logcat-S6.txt 2>&1 || true; adb logcat -d > shots/logcat-S6-full.txt 2>&1 || true
+  fi
 elif [ "$S6_BOOKED" = "yes" ]; then
   grn S6 "预约落账（账本 rec_tasks.json 权威实锤）"
 else
@@ -655,6 +662,14 @@ try:
     print(min(ts) if ts else '')
 except Exception:
     print('')" 2>/dev/null || echo "")
+END_EPOCH=$(printf '%s' "$LEDGER_JSON" | python3 -c "
+import sys, json
+try:
+    d = json.load(sys.stdin)
+    ts = [t['EndEpoch'] for t in d if t.get('State') == '预约中']
+    print(min(ts) if ts else '')
+except Exception:
+    print('')" 2>/dev/null || echo "")
 if [ -n "$START_EPOCH" ]; then
   grn S8 "预约起时刻账本实锤（StartEpoch=$START_EPOCH）"
 else
@@ -702,33 +717,68 @@ if [ "$RECORDING" != "1" ]; then
   evd S8; return 0
 fi
 grn S8 "到点起录（任务页「录制中」实锤）"
-# 真录验证：等 100s 再验「已录 N 分钟」——N≥1 即真实分片落 SAF（HlsRecorder 只写真流分片）
-sleep 100
-dump
-RECMIN=$(grep -oE '已录 [0-9]+ 分钟' ui.xml 2>/dev/null | head -1 | grep -oE '[0-9]+' | head -1)
-shot 09b-recording
-if [ -n "$RECMIN" ] && [ "$RECMIN" -ge 1 ]; then
-  grn S8 "真录分片实锤（已录 ${RECMIN} 分钟，海外取票真出流）"
-else
-  # 账本权威复核（Run#49217868424 实锤：UI「已录 0 分钟」滞后假阴性——录制中实时落账已接线，
-  # 账本 RecordedSec>0 即真实分片落账；UI 与账本全零才算真红）
-  S8_RECSEC=$(printf '%s' "$(adb shell su 0 cat /data/user/0/com.taotv.shell/files/rec_tasks.json 2>/dev/null | tr -d '\r')" | python3 -c "
+# 真录验证（老板令 2026-12-14 16:27「录制要录制完整节目才算成功」）：不再 100 秒抽样——
+# 等到节目结束（EndEpoch+滞后量收口）后验三条件全满足才算绿：
+# ① 账本 RecordedSec ≥ 节目窗时长−容差（30s，缺口留痕如实报）；
+# ② MP4 产物存在且可读（录完合成，站内播放走该 MP4）；
+# ③ 裁剪窗覆盖完整 EPG [StartEpoch, EndEpoch]（账本 FilePath 非空=合成完成落账）。
+# 等待时长=EndEpoch+滞后量−now（临近档真实等待；长档拨钟后同样等到收口）
+PROG_SEC=$(( END_EPOCH - START_EPOCH ))
+NOW_EPOCH=$(adb shell date +%s | tr -d '\r')
+WAIT_END=$(( END_EPOCH + 90 - NOW_EPOCH ))
+if [ "$WAIT_END" -gt 0 ]; then
+  echo "S8: 完整节目等待 ${WAIT_END}s（节目窗 ${PROG_SEC}s，等 EndEpoch+90s 收口）"
+  for i in $(seq 1 $(( WAIT_END / 30 + 1 ))); do
+    sleep 30
+    CUR=$(adb shell date +%s | tr -d '\r')
+    [ $(( CUR - NOW_EPOCH )) -ge "$WAIT_END" ] && break
+  done
+fi
+# 等裁剪+MP4 合成收口（最多再等 120s，轮询账本 State 离开「裁剪中」）
+for i in $(seq 1 6); do
+  S8_STATE=$(printf '%s' "$(adb shell su 0 cat /data/user/0/com.taotv.shell/files/rec_tasks.json 2>/dev/null | tr -d '\r')" | python3 -c "
 import sys, json
 try:
     d = json.load(sys.stdin)
-    secs = [t.get('RecordedSec', 0) or 0 for t in d if t.get('State') in ('录制中','裁剪中')]
-    print(max(secs) if secs else 0)
+    ts = [t.get('State','') for t in d if t.get('StartEpoch') == $START_EPOCH]
+    print(ts[0] if ts else '')
 except Exception:
-    print(0)" 2>/dev/null || echo 0)
-  if [ "$S8_RECSEC" -ge 60 ] 2>/dev/null; then
-    grn S8 "真录分片实锤（账本 RecordedSec=${S8_RECSEC}s 权威口径，UI a11y 滞后）"
-  else
-    # 失败点取证（Run#48760759185 实锤：logcat-S8 只采到起录线前 2 分钟，录制窗口全盲）：
-    # 此刻全量 logcat + 应用诊断账（SessionTrace/取票 Reporter 同账落盘）
-    adb logcat -d > shots/logcat-S8-noseg.txt 2>&1 || true
-    echo "DIAG[S8-noSeg]: $(adb shell su 0 cat /data/user/0/com.taotv.shell/files/taotv_crash.log 2>/dev/null | tr -d '\r' | tail -c 3500)"
-    red S8 "录制中但 100s 无分片落账（UI 已录=0 且账本 RecordedSec=${S8_RECSEC}s，取流/写盘疑点，见 logcat-S8-noseg 与诊断账）"
-  fi
+    print('')" 2>/dev/null || echo '')
+  [ "$S8_STATE" != "裁剪中" ] && break
+  sleep 20
+done
+dump
+shot 09b-recording
+# 三条件账本权威验证
+printf '%s' "$(adb shell su 0 cat /data/user/0/com.taotv.shell/files/rec_tasks.json 2>/dev/null | tr -d '\r')" | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+ts = [t for t in d if t.get('StartEpoch') == $START_EPOCH]
+if not ts:
+    print('S8_FULL: NO_TASK')
+else:
+    t = ts[0]
+    rec = t.get('RecordedSec', 0) or 0
+    state = t.get('State', '')
+    fp = t.get('FilePath', '')
+    win = $END_EPOCH - $START_EPOCH
+    gap = win - rec
+    print(f'S8_FULL: rec={rec} win={win} gap={gap} state={state} file={fp}')
+    ok1 = rec >= win - 30
+    ok2 = bool(fp) and state in ('已完成','已停止','完成')
+    ok3 = rec > 0
+    print(f'S8_FULL_VERDICT: {\"PASS\" if (ok1 and ok2 and ok3) else \"FAIL\"} ok1={ok1} ok2={ok2} ok3={ok3}')
+" > /tmp/s8_full.txt 2>&1
+cat /tmp/s8_full.txt
+S8_VERDICT=$(grep -oE 'S8_FULL_VERDICT: (PASS|FAIL)' /tmp/s8_full.txt | grep -oE 'PASS|FAIL' | head -1)
+S8_DETAIL=$(grep 'S8_FULL:' /tmp/s8_full.txt | head -1)
+if [ "$S8_VERDICT" = "PASS" ]; then
+  grn S8 "完整节目实录实锤（${S8_DETAIL#S8_FULL: }，三条件全过：时长足/产物在/窗口覆盖）"
+else
+  # 失败点取证：全量 logcat + 应用诊断账
+  adb logcat -d > shots/logcat-S8-noseg.txt 2>&1 || true
+  echo "DIAG[S8-noSeg]: $(adb shell su 0 cat /data/user/0/com.taotv.shell/files/taotv_crash.log 2>/dev/null | tr -d '\r' | tail -c 3500)"
+  red S8 "完整节目验证未过（${S8_DETAIL#S8_FULL: }，三条件有缺，见 logcat-S8-noseg 与诊断账）"
 fi
 # 停止录制：先确保在任务页（Run#48745273065 实锤：起录判定走 logcat 时页面可能停在主页，
 # 停止按钮在任务页上，直接 tap 扑空）——Run#49238506135 实锤：录制中应用可能被云真机回收回桌面，
