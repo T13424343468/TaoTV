@@ -57,9 +57,11 @@ public sealed class HlsRecorder
     /// onTrimStart：进裁剪沿回调（任务页「裁剪中」态亮出，2026-12-09 反馈批：停录到出产物之间不再黑箱）。
     /// onRemuxProgress：MP4 重封装进度回调（已合成秒数，任务页进度条）。
     /// 产物形态（PRD 4.4 老板令 2026-12-10 修订）：裁剪后无损重封装成单个 MP4，合成成功删分片与中间清单，
-    /// 一个节目最终留一个视频文件、站内播放走该 MP4；合成失败保留分片与清单待重试（产物退回本地清单口径）。
+    /// 一个节目最终留一个视频文件、站内播放走该 MP4；合成失败保留分片与清单交调度器重试
+    /// （2026-12-14 老板真机实锤：合成失败原口径照标「已完成」+FilePath=m3u8，账实不符——
+    /// 现改回传 RemuxOk/RemuxError，由调度器如实记「裁剪中+失败原因」并自动重试，重试成功才标完成）。
     /// </summary>
-    public async Task<(string ManifestHandle, long BitrateBps, long RecordedSec)> RecordAsync(
+    public async Task<(string ProductName, long BitrateBps, long RecordedSec, bool RemuxOk, string? RemuxError)> RecordAsync(
         string playlistUrl, long startEpoch, long endEpoch, CancellationToken ct, Action? onTrimStart = null,
         Action<long>? onRemuxProgress = null, Action<long>? onProgress = null)
     {
@@ -277,13 +279,14 @@ public sealed class HlsRecorder
             try { var mh = _storage.FindFileHandle(_albumHandle, manifestName); if (mh is not null) _storage.DeleteFile(mh); }
             catch { }
             _trace($"[录制] MP4 合成完成：{mp4Name}（无损重封装，分片与清单已清）");
-            return (mp4Name, bitrate, recordedSec);
+            return (mp4Name, bitrate, recordedSec, true, null);
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex)
         {
+            // 账实相符（2026-12-14 老板令）：合成失败如实上交调度器，不冒充完成
             _trace($"[录制] MP4 合成失败（分片与清单保留待重试）：{ex.Message}");
-            return (manifestName, bitrate, recordedSec);
+            return (manifestName, bitrate, recordedSec, false, ex.Message);
         }
     }
 

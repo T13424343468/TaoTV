@@ -174,34 +174,51 @@ public sealed class RecStorage
 
     /// <summary>读取 m3u8 清单引用的分片名（非 # 行去路径取文件名；绝对 URL/路径不属本合集不计）。</summary>
     internal HashSet<string> ReadM3u8Refs(string albumHandle, string m3u8Handle)
+        => [.. ReadM3u8Segs(albumHandle, m3u8Handle).Select(s => s.Name)];
+
+    /// <summary>
+    /// 读取 m3u8 清单的分片（文件名+时长秒）：合成重试用（TsRemuxer 需逐片时长对齐时间轴）。
+    /// #EXTINF 取时长；缺时长按 10 秒兜底（HLS 直播切片标称值）。
+    /// </summary>
+    internal List<(string Name, double DurSec)> ReadM3u8Segs(string albumHandle, string m3u8Handle)
     {
-        var refs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var segs = new List<(string Name, double DurSec)>();
         try
         {
             string text;
             if (IsSaf)
             {
-                if (Android.Net.Uri.Parse(m3u8Handle) is not { } uri) return refs;
+                if (Android.Net.Uri.Parse(m3u8Handle) is not { } uri) return segs;
                 using var stream = _ctx.ContentResolver!.OpenInputStream(uri);
-                if (stream is null) return refs;
+                if (stream is null) return segs;
                 using var reader = new StreamReader(stream);
                 text = reader.ReadToEnd();
             }
             else
             {
-                if (!File.Exists(m3u8Handle)) return refs;
+                if (!File.Exists(m3u8Handle)) return segs;
                 text = File.ReadAllText(m3u8Handle);
             }
+            double dur = 0;
             foreach (var raw in text.Split('\n', '\r'))
             {
                 var line = raw.Trim();
-                if (line.Length == 0 || line.StartsWith("#")) continue;
-                if (line.Contains("://") || line.StartsWith("/")) continue;
-                refs.Add(Path.GetFileName(line));
+                if (line.StartsWith("#EXTINF:", StringComparison.Ordinal))
+                {
+                    var body = line["#EXTINF:".Length..];
+                    var cut = body.IndexOf(',');
+                    _ = double.TryParse(cut >= 0 ? body[..cut] : body, System.Globalization.CultureInfo.InvariantCulture, out dur);
+                }
+                else if (line.Length > 0 && !line.StartsWith("#"))
+                {
+                    if (line.Contains("://") || line.StartsWith("/")) continue;
+                    segs.Add((Path.GetFileName(line), dur > 0 ? dur : 10));
+                    dur = 0;
+                }
             }
         }
-        catch { /* 清单读不到按无引用处理 */ }
-        return refs;
+        catch { /* 清单读不到按无分片处理 */ }
+        return segs;
     }
 
     /// <summary>删除录制文件。</summary>

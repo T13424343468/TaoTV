@@ -711,7 +711,7 @@ public class MainActivity : Activity
         return page;
     }
 
-    /// <summary>预约/取消预约（账本真账）：已预约=取消；未预约=去重→冲突→空间估算→落账→电池白名单。</summary>
+    /// <summary>预约/取消预约（账本真账）：已预约=取消；未预约=弹预约表单（选合集+确认节目名，提交才落账）。</summary>
     private void OnBookClicked(Epg.Item it)
     {
         var ch = _guideChannel;
@@ -726,28 +726,102 @@ public class MainActivity : Activity
             ShowToast(this, "已取消预约 · " + it.Name);
             return;
         }
-        if (!RecPrefs.RootConfigured)
-        {
-            PickRoot();
-            ShowToast(this, "先选择录制总目录，选完再点「预约录制」");
-            return;
-        }
+        if (!EnsureRootOrPrompt("预约录制")) return;
         if (_ledger.HasConflict(it.StartEpoch, it.EndEpoch, ch.Name))
         {
             ShowToast(this, "与已预约节目时间冲突（同时最多录 1 路）");
             return;
         }
-        long need = (it.EndEpoch - it.StartEpoch) * RecTestParams.EstimateBitrateBps / 8;
+        ShowBookForm(ch, it);
+    }
+
+    private bool _rootPrompted;   // 未配置总目录时的自动引导每会话只弹一次
+
+    /// <summary>总目录就绪检查（2026-12-14 老板令「开箱即用」）：未配置时自动弹 SAF 选择器（选择器内可新建文件夹），
+    /// 授权后程序自动建「默认合集」空文件夹；用户随时可在设置里更改。</summary>
+    private bool EnsureRootOrPrompt(string why)
+    {
+        if (RecPrefs.RootConfigured) return true;
+        if (_rootPrompted) return false;
+        _rootPrompted = true;
+        ShowToast(this, $"{why}：先选一个文件夹作为录制总目录（选择器内可新建）");
+        PickRoot();
+        return false;
+    }
+
+    /// <summary>预约表单（2026-12-14 老板令）：合集下拉每次预约都选一次（不记忆上次）+ 节目名预填可编辑，提交才落账。</summary>
+    private void ShowBookForm(Channel ch, Epg.Item it)
+    {
+        CloseSheet(); // 单弹层口径：先收旧层再开新层
         var storage = RecStorage.Open(this);
-        if (storage is not null && need > storage.FreeBytes())
+        if (storage is null) { ShowToast(this, "录制总目录未就绪"); return; }
+        // 无合集时自动建「默认合集」，保证下拉恒有可选项
+        if (storage.ListAlbums().Count == 0) storage.EnsureAlbum("默认合集");
+        var albums = storage.ListAlbums();
+
+        var dim = new FrameLayout(this) { Background = new ColorDrawable(Color.ParseColor("#66000000")) };
+        var card = GlassCard();
+        card.SetPadding((int)InkGlass.Dp(this, 18), (int)InkGlass.Dp(this, 16), (int)InkGlass.Dp(this, 18), (int)InkGlass.Dp(this, 16));
+        card.Click += (_, _) => { }; // 吃掉卡片空白点击，防误触收层
+        card.AddView(Text("预约录制", 16, InkGlass.Ink, bold: true));
+        card.AddView(Text($"{ch.Name} · {it.Range}", 12, InkGlass.Ink3));
+        card.AddView(Gap(8));
+        card.AddView(Text("合集（每次预约都选一次）", 12, InkGlass.Ink2));
+        var spinner = new Spinner(this);
+        var names = albums.Select(a => a.Name).ToList();
+        var sa = new ArrayAdapter<string>(this, Android.Resource.Layout.SimpleSpinnerItem, names);
+        sa.SetDropDownViewResource(Android.Resource.Layout.SimpleSpinnerDropDownItem);
+        spinner.Adapter = sa;
+        card.AddView(spinner, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent));
+        card.AddView(Gap(8));
+        card.AddView(Text("节目名（可编辑）", 12, InkGlass.Ink2));
+        var input = new EditText(this) { Hint = "节目名称" };
+        input.SetSingleLine(true);
+        input.SetTextSize(Android.Util.ComplexUnitType.Sp, UiScale.Sp(14));
+        input.SetTextColor(InkGlass.Col(InkGlass.Ink));
+        input.SetHintTextColor(InkGlass.Col(InkGlass.Ink3));
+        input.Background = InkGlass.GlassPill(this, 10);
+        input.SetPadding((int)InkGlass.Dp(this, 12), (int)InkGlass.Dp(this, 10), (int)InkGlass.Dp(this, 12), (int)InkGlass.Dp(this, 10));
+        input.Text = it.Name;   // 默认预填本次节目名
+        card.AddView(input, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent));
+        card.AddView(Gap(12));
+        var btns = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+        btns.SetGravity(GravityFlags.End);
+        btns.AddView(Pill("取消", () => CloseSheet()));
+        btns.AddView(Pill("提交", () =>
         {
-            ShowToast(this, $"空间不足：预计需 {FmtBytes(need)}，总目录剩余 {FmtBytes(storage.FreeBytes())}");
-            return;
-        }
-        _ledger.Book(ch.Name, ch.Key, it.Name, it.StartEpoch, it.EndEpoch, "默认合集");
-        AskBatteryOnce();
-        AfterLedgerChange();
-        ShowToast(this, "已预约录制 · " + it.Name);
+            var albumName = albums.Count > 0 ? albums[Math.Max(0, spinner.SelectedItemPosition)].Name : "默认合集";
+            var progName = string.IsNullOrWhiteSpace(input.Text) ? it.Name : input.Text!.Trim();
+            // 提交时复核冲突与空间（表单打开期间账本可能变化）
+            if (_ledger.HasConflict(it.StartEpoch, it.EndEpoch, ch.Name))
+            {
+                ShowToast(this, "与已预约节目时间冲突（同时最多录 1 路）");
+                return;
+            }
+            long need = (it.EndEpoch - it.StartEpoch) * RecTestParams.EstimateBitrateBps / 8;
+            if (need > storage.FreeBytes())
+            {
+                ShowToast(this, $"空间不足：预计需 {FmtBytes(need)}，总目录剩余 {FmtBytes(storage.FreeBytes())}");
+                return;
+            }
+            _ledger.Book(ch.Name, ch.Key, progName, it.StartEpoch, it.EndEpoch, albumName);
+            AskBatteryOnce();
+            AfterLedgerChange();
+            CloseSheet();
+            ShowToast(this, $"已预约录制 · {progName} → {albumName}");
+        }));
+        card.AddView(btns);
+        // 卡片置顶（云测实锤：320x640 小屏 IME 占下半屏，居中卡片的按钮会被键盘盖住点不到）
+        var wrap = new FrameLayout(this);
+        var lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent, GravityFlags.Top);
+        // 孔区避让（2026-12-09 老板令）：顶部卡片让开状态栏/挖孔（顶距与页头同口径叠加）
+        lp.SetMargins((int)InkGlass.Dp(this, 24), (int)InkGlass.Dp(this, 48) + Math.Max(0, _appliedTop), (int)InkGlass.Dp(this, 24), 0);
+        wrap.AddView(card, lp);
+        dim.AddView(wrap);
+        dim.Click += (_, _) => CloseSheet();
+        _root.AddView(dim, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
+        _sheetDim = dim;
+        input.RequestFocus(); // 主动拿焦点：键盘弹出，input text 直落输入框
     }
 
     /// <summary>账本变更统一出口：任务页/角标/节目单预约态/前台服务同步。</summary>
@@ -813,6 +887,11 @@ public class MainActivity : Activity
             RecPrefs.RootPath = null;
             if (_dirLabel is not null) _dirLabel.Text = RecPrefs.RootDisplay;
             ShowToast(this, "录制总目录已更新");
+            try
+            {
+                RecStorage.Open(this)?.EnsureAlbum("默认合集"); // 开箱即用：授权后程序自动建默认合集空文件夹
+            }
+            catch { /* 建合集失败不挡目录生效 */ }
             if (_current == "albums") RenderAlbums();
         }
         catch (Exception ex) { ShowToast(this, "目录授权失败：" + ex.Message); }
@@ -1492,6 +1571,9 @@ public class MainActivity : Activity
                     ? $"已录 {t.RecordedSec / 60} 分钟 · 正在合成 MP4 {Math.Clamp(100 * t.TrimProgressSec / Math.Max(1, t.RecordedSec), 0, 100)}%（无损重封装，原始分片保留）"
                     : $"已录 {t.RecordedSec / 60} 分钟 · 正在裁剪产物…（按节目时段截取，原始分片保留）")
                 : $"已录 {t.RecordedSec / 60} 分钟 · 剩余空间 {FmtBytes(free)}", 12, InkGlass.Ink3));
+            // 失败原因逐字注明（2026-12-14 老板令口径统一）：合成失败转重试时任务页如实亮出，不黑箱
+            if (t.State == RecTaskEntity.Trimming && !string.IsNullOrEmpty(t.FailReason))
+                card.AddView(Text(t.FailReason, 12, unchecked((int)0xFFB7791F)));
         }
         if (t.State == RecTaskEntity.Done && t.FilePath.Length > 0)
             card.AddView(Text($"{t.Album} · {Path.GetFileName(t.FilePath)}", 12, InkGlass.Ink3));
@@ -1501,7 +1583,7 @@ public class MainActivity : Activity
             if (t.RecordedSec > 0) foot += $"，已录 {t.RecordedSec / 60} 分钟";
             card.AddView(Text(foot, 12, unchecked((int)0xFFB7791F)));
         }
-        TextView? act = t.State switch
+        View? act = t.State switch
         {
             RecTaskEntity.Booked => Pill("取消预约", () =>
             {
@@ -1512,8 +1594,8 @@ public class MainActivity : Activity
             RecTaskEntity.Recording => Pill("停止录制", () => ShowSheet("停止录制",
                 new[] { $"确认停止 · {t.Program}（已录部分保留）" },
                 _ => { RecScheduler.I.StopTask(t.Id); AfterLedgerChange(); })),
-            RecTaskEntity.Trimming => null, // 裁剪中秒级收口：无操作钮（停止/删除都等终态）
-            RecTaskEntity.Done => Pill("查看文件", () => Show("albums")),
+            RecTaskEntity.Trimming => BuildTrimActions(t), // 裁剪中可删任务单（2026-12-14 老板令：终态前也要能删）
+            RecTaskEntity.Done => BuildDoneActions(t),     // 已完成：查看文件 + 删除任务单（老板实锤：原口径删不了）
             _ => Pill("删除任务单", () => ShowSheet("删除任务单",
                 new[] { "确认删除（录制文件保留原位）" },
                 _ => { _ledger.Remove(t.Id); AfterLedgerChange(); })),
@@ -1528,12 +1610,49 @@ public class MainActivity : Activity
         return card;
     }
 
+    /// <summary>已完成任务操作行（2026-12-14 老板实锤「已完成的任务不能删除」）：查看文件 + 删除任务单。</summary>
+    private View BuildDoneActions(RecTaskEntity t)
+    {
+        var row = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+        row.AddView(Pill("查看文件", () => Show("albums")));
+        row.AddView(Pill("删除任务单", () => ShowSheet("删除任务单",
+            new[] { $"确认删除 · {t.Program}（任务单删除，视频文件保留在合集）" },
+            _ => { _ledger.Remove(t.Id); AfterLedgerChange(); })));
+        return row;
+    }
+
+    /// <summary>裁剪中任务操作行：删除任务单（中间分片与清单一并清，防不可见残留占空间）。</summary>
+    private View BuildTrimActions(RecTaskEntity t)
+    {
+        var row = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+        row.AddView(Pill("删除任务单", () => ShowSheet("删除任务单",
+            new[] { $"确认删除 · {t.Program}（中间分片与清单一并删除）" },
+            _ =>
+            {
+                try
+                {
+                    var storage = RecStorage.Open(this);
+                    var album = storage?.ListAlbums().FirstOrDefault(a => a.Name == t.Album);
+                    if (storage is not null && album is not null
+                        && t.FilePath.EndsWith(".m3u8", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var mh = storage.FindFileHandle(album.Handle, t.FilePath);
+                        if (mh is not null) storage.DeleteRecording(album.Handle, mh);
+                    }
+                }
+                catch { /* 文件清理失败不挡任务单删除 */ }
+                _ledger.Remove(t.Id);
+                AfterLedgerChange();
+            })));
+        return row;
+    }
+
     // ---------- 节目合集（RecStorage 实扫：目录展开/收起 + 文件行播放 + 新建/重命名/删除） ----------
     private LinearLayout? _albumsBody;
 
     private View BuildAlbums()
     {
-        return PageShell("节目合集", "录制产物按合集归档 · 点文件行播放", body =>
+        return PageShell("节目合集", "录制总目录文件管理 · 文件夹=合集 · 点视频播放", body =>
         {
             _albumsBody = body;
             RenderAlbums();
@@ -1570,7 +1689,8 @@ public class MainActivity : Activity
         var storage = RecStorage.Open(this);
         if (storage is null)
         {
-            body.AddView(Text("未设置录制总目录。到「设置 → 录制」选择目录后，录制的节目会按合集归档。", 13, InkGlass.Ink3));
+            EnsureRootOrPrompt("合集管理"); // 开箱即用：未配置时自动弹一次目录选择（选择器内可新建文件夹）
+            body.AddView(Text("未设置录制总目录。选一个文件夹（可新建）作为录制总目录，程序会自动建好默认合集；之后也可在设置里更改。", 13, InkGlass.Ink3));
             body.AddView(Pill("去设置", () => Show("settings")));
             return;
         }
@@ -1596,19 +1716,9 @@ public class MainActivity : Activity
             bytes = files.Where(f => !f.IsDir).Sum(f => f.Bytes);
         }
         catch { /* 目录读取失败按空合集呈现 */ }
-        // 可播产物（PRD 4.4 老板令修订）：合成 MP4 后站内播放走该 MP4；合成前仍走本地清单
-        var playables = files.Where(f => f.Name.EndsWith(".m3u8", StringComparison.OrdinalIgnoreCase)
-            || f.Name.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase)).ToList();
-        // 孤儿分片（Run#90 打磨实锤：删清单后分片残留=界面上看不见、删不掉还占空间）：
-        // 未被任何清单引用的非清单文件，列出给管理入口，否则「0 个录制 · 512KB」语义矛盾。
-        var refNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var p in playables)
-            if (p.Name.EndsWith(".m3u8", StringComparison.OrdinalIgnoreCase))
-                foreach (var n in storage.ReadM3u8Refs(a.Handle, p.Handle)) refNames.Add(n);
-        var orphans = files.Where(f => !f.IsDir
-            && !f.Name.EndsWith(".m3u8", StringComparison.OrdinalIgnoreCase)
-            && !f.Name.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase)
-            && !refNames.Contains(f.Name)).ToList();
+        // 文件管理器口径（2026-12-14 老板令）：合集内只显示转换完成的视频文件（MP4）。
+        // TS 分片与中间清单是录制中间产物，不显示——合成成功即清，失败由调度器自动重试回收
+        var videos = files.Where(f => f.Name.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase)).ToList();
 
         var head = new LinearLayout(this) { Orientation = Orientation.Horizontal };
         head.SetGravity(GravityFlags.CenterVertical);
@@ -1616,7 +1726,7 @@ public class MainActivity : Activity
         head.AddView(IconView(Resource.Drawable.ic_albums, InkGlass.Azure, 18), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent) { RightMargin = (int)InkGlass.Dp(this, 10) });
         var lb = new LinearLayout(this) { Orientation = Orientation.Vertical };
         lb.AddView(Text(a.Name, 16, InkGlass.Ink, bold: true));
-        lb.AddView(Text($"{playables.Count} 个录制 · {FmtBytes(bytes)}", 12, InkGlass.Ink3));
+        lb.AddView(Text($"{videos.Count} 个视频 · {FmtBytes(bytes)}", 12, InkGlass.Ink3));
         head.AddView(lb, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
         head.AddView(Pill("重命名", () => PromptText("重命名合集", a.Name, name =>
         {
@@ -1624,7 +1734,7 @@ public class MainActivity : Activity
             RenderAlbums();
         })));
         head.AddView(Pill("删除", () => ShowSheet($"删除「{a.Name}」",
-            new[] { $"确认删除 · {playables.Count} 个录制文件 · {FmtBytes(bytes)}" },
+            new[] { $"确认删除 · {videos.Count} 个视频文件 · {FmtBytes(bytes)}" },
             _ =>
             {
                 Android.Util.Log.Info("TaoTVShell", "DeleteAlbum onPick"); // 云测链路实锤用（Run#50：ok 日志缺失，先实锤 onPick 是否触发）
@@ -1640,7 +1750,9 @@ public class MainActivity : Activity
 
         var fileList = new LinearLayout(this) { Orientation = Orientation.Vertical };
         fileList.Visibility = _expanded.Contains(a.Name) ? ViewStates.Visible : ViewStates.Gone;
-        foreach (var (f, idx) in playables.Select((f, i) => (f, i)))
+        if (videos.Count == 0)
+            fileList.AddView(Text("还没有视频。录制的节目合成完成后会出现在这里。", 12, InkGlass.Ink3));
+        foreach (var (f, idx) in videos.Select((f, i) => (f, i)))
         {
             var fr = new LinearLayout(this) { Orientation = Orientation.Horizontal };
             fr.SetGravity(GravityFlags.CenterVertical);
@@ -1649,21 +1761,23 @@ public class MainActivity : Activity
             fi.AddView(Text(f.Name, 13, InkGlass.Ink));
             fi.AddView(Text(FmtBytes(f.Bytes), 11, InkGlass.Ink3));
             fr.AddView(fi, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
+            var ren = IconView(Resource.Drawable.ic_edit, InkGlass.Ink3, 14, "✎ 重命名");
+            ren.SetPadding((int)InkGlass.Dp(this, 8), (int)InkGlass.Dp(this, 6), (int)InkGlass.Dp(this, 4), (int)InkGlass.Dp(this, 6));
+            ren.Background = InkGlass.RippleOnly(this, 8);
+            ren.Click += (_, _) => PromptText("重命名视频", f.Name, name =>
+            {
+                try { storage.RenameFile(f.Handle, name); } catch (Exception ex) { ShowToast(this, "重命名失败：" + ex.Message); }
+                RenderAlbums();
+            });
+            fr.AddView(ren);
             var del = IconView(Resource.Drawable.ic_trash, InkGlass.Ink3, 14, "🗑 删除");
             del.SetPadding((int)InkGlass.Dp(this, 8), (int)InkGlass.Dp(this, 6), (int)InkGlass.Dp(this, 4), (int)InkGlass.Dp(this, 6));
             del.Background = InkGlass.RippleOnly(this, 8);
-            del.Click += (_, _) =>
+            del.Click += (_, _) => ShowSheet("删除视频", new[] { $"确认删除 · {f.Name}" }, _ =>
             {
-                // PRD 4.2：清单+分片=一个录制单元，删清单连带删分片（确认层明示分片数）
-                int segs = 0;
-                try { segs = storage.ReadM3u8Refs(a.Handle, f.Handle).Count; } catch { }
-                var detail = segs > 0 ? $"（含 {segs} 个分片一并删除）" : "";
-                ShowSheet("删除录制文件", new[] { $"确认删除 · {f.Name}{detail}" }, _ =>
-                {
-                    try { storage.DeleteRecording(a.Handle, f.Handle); } catch (Exception ex) { ShowToast(this, "删除失败：" + ex.Message); }
-                    RenderAlbums();
-                });
-            };
+                try { storage.DeleteFile(f.Handle); } catch (Exception ex) { ShowToast(this, "删除失败：" + ex.Message); }
+                RenderAlbums();
+            });
             fr.AddView(del);
             var play = IconView(Resource.Drawable.ic_play, InkGlass.Azure, 16, "▶"); // 矢量图标（老板令「软件内图标」）
             play.SetPadding((int)InkGlass.Dp(this, 12), (int)InkGlass.Dp(this, 6), (int)InkGlass.Dp(this, 4), (int)InkGlass.Dp(this, 6));
@@ -1672,27 +1786,6 @@ public class MainActivity : Activity
             string albumHandle = a.Handle;
             play.Click += (_, _) => OpenRecFile(albumHandle, fileIndex);
             fr.AddView(play);
-            fileList.AddView(fr);
-        }
-        // 孤儿分片行：无播放钮（清单已不在，播不了），只给删除入口
-        foreach (var f in orphans)
-        {
-            var fr = new LinearLayout(this) { Orientation = Orientation.Horizontal };
-            fr.SetGravity(GravityFlags.CenterVertical);
-            fr.SetPadding((int)InkGlass.Dp(this, 8), (int)InkGlass.Dp(this, 8), 0, 0);
-            var fi = new LinearLayout(this) { Orientation = Orientation.Vertical };
-            fi.AddView(Text(f.Name, 13, InkGlass.Ink2));
-            fi.AddView(Text($"未关联分片 · {FmtBytes(f.Bytes)}", 11, InkGlass.Ink3));
-            fr.AddView(fi, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
-            var del = IconView(Resource.Drawable.ic_trash, InkGlass.Ink3, 14, "🗑 删除");
-            del.SetPadding((int)InkGlass.Dp(this, 8), (int)InkGlass.Dp(this, 6), (int)InkGlass.Dp(this, 4), (int)InkGlass.Dp(this, 6));
-            del.Background = InkGlass.RippleOnly(this, 8);
-            del.Click += (_, _) => ShowSheet("删除孤儿分片", new[] { $"确认删除 · {f.Name}" }, _ =>
-            {
-                try { storage.DeleteFile(f.Handle); } catch (Exception ex) { ShowToast(this, "删除失败：" + ex.Message); }
-                RenderAlbums();
-            });
-            fr.AddView(del);
             fileList.AddView(fr);
         }
         card.AddView(fileList);
@@ -1713,10 +1806,9 @@ public class MainActivity : Activity
         List<RecEntry> queue;
         try
         {
-            // 可播队列（PRD 4.4 老板令修订）：MP4 产物与本地清单并列可播
+            // 可播队列（2026-12-14 老板令文件管理器口径）：只列 MP4 成品视频（中间清单/分片不再显示）
             queue = storage.ListFiles(albumHandle)
-                .Where(f => f.Name.EndsWith(".m3u8", StringComparison.OrdinalIgnoreCase)
-                    || f.Name.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase)).ToList();
+                .Where(f => f.Name.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase)).ToList();
         }
         catch (Exception ex) { ShowToast(this, "读取文件失败：" + ex.Message); return; }
         if (index < 0 || index >= queue.Count) return;
@@ -1834,8 +1926,11 @@ public class MainActivity : Activity
                     try
                     {
                         var storage = RecStorage.Open(this);
-                        // 与合集页同口径：清单+分片=一个录制单元，删清单连带删分片
-                        if (storage is not null && _recAlbum.Length > 0) storage.DeleteRecording(_recAlbum, _recHandle);
+                        // 与合集页同口径（2026-12-14 文件管理器口径）：MP4 成品直接删文件；
+                        // 旧清单产物仍走清单+分片连带删
+                        if (storage is not null && _recAlbum.Length > 0
+                            && !_recName.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase))
+                            storage.DeleteRecording(_recAlbum, _recHandle);
                         else storage?.DeleteFile(_recHandle);
                     }
                     catch (Exception ex) { ShowToast(this, "删除失败：" + ex.Message); }

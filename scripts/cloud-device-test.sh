@@ -212,14 +212,14 @@ seg S3 "录制文件：回放·重命名·删除全链路"
 tap S3 "＋ 新建合集" 2
 type_dialog S3 "CloudAlbum"
 wait_txt "CloudAlbum" 5 || red S3 "建合集失败"
-# 种子文件灌进合集目录（清单+分片；回放链路验页面与句柄，解码不判红）
+# 种子文件灌进合集目录（2026-12-14 老板令文件管理器口径：合集页只显示文件夹+MP4 成品视频；
+# 回放链路验页面与句柄，解码不判红）
 adb shell mkdir -p /sdcard/Download/TaoTVRoot/CloudAlbum
-adb shell "printf '#EXTM3U\n#EXTINF:10,\nseg-001.ts\n' > /sdcard/Download/TaoTVRoot/CloudAlbum/playlist.m3u8"
-adb shell dd if=/dev/urandom of=/sdcard/Download/TaoTVRoot/CloudAlbum/seg-001.ts bs=1024 count=512 2>/dev/null
+adb shell dd if=/dev/urandom of=/sdcard/Download/TaoTVRoot/CloudAlbum/seed.mp4 bs=1024 count=512 2>/dev/null
 # 重进合集页刷新实扫
 adb shell input keyevent 4; sleep 2; tap S3 "合集"
 tapo S3 "CloudAlbum" 1
-wait_txt "playlist.m3u8" 5 && grn S3 "种子文件可见" || red S3 "种子文件不可见"
+wait_txt "seed.mp4" 5 && grn S3 "种子文件可见" || red S3 "种子文件不可见"
 shot 03-album-files
 # 回放链路：▶ → 续播弹层（有历史位置才弹）→ 从头播放 → 回放页
 dump; PB=$(python3 scripts/tapfind.py "▶" 2>/dev/null || true)
@@ -238,10 +238,10 @@ if [ -n "$PB" ]; then
   tapo S3 "上一条"; tapo S3 "下一条"
   # 重命名文件（句柄刷新链路核心）
   tap S3 "重命名" 2
-  type_dialog S3 "renamed.m3u8"
+  type_dialog S3 "renamed.mp4"
   adb shell input keyevent 4; sleep 1   # 回合集页
   # Run#49 实锤：此处 tapo CloudAlbum 点在合集头=收起列表，文件行被折叠才找不到 renamed.m3u8——合集页本就展开，直接验
-  wait_txt "renamed.m3u8" 5 && grn S3 "重命名文件落账" || red S3 "重命名文件未生效"
+  wait_txt "renamed.mp4" 5 && grn S3 "重命名文件落账" || red S3 "重命名文件未生效"
   shot 04h-file-renamed
   # 重命名后再播放（SAF 新句柄验证）
   dump; PB2=$(python3 scripts/tapfind.py "▶" 2>/dev/null || true)
@@ -258,7 +258,7 @@ if [ -n "$PB" ]; then
     DELF=0
     for i in 1 2 3; do
       if ! dump; then sleep 2; continue; fi  # dump 全败不算「已删除」，宁红勿假绿
-      if python3 scripts/tapfind.py "renamed.m3u8" >/dev/null 2>&1; then sleep 2; else DELF=1; break; fi
+      if python3 scripts/tapfind.py "renamed.mp4" >/dev/null 2>&1; then sleep 2; else DELF=1; break; fi
     done
     if [ "$DELF" = "1" ]; then grn S3 "删除文件落账"; else red S3 "删除文件未生效"; adb logcat -d | grep -E "TaoTVShell" > shots/logcat-S3.txt 2>&1 || true; fi
     shot 04i-file-deleted
@@ -422,6 +422,18 @@ for b in [n for n in nodes if n[0] == '预约录制']:
             print(f"{b[1]} {b[2]}"); break
 UIEOF
 }
+# 预约表单（2026-12-14 老板令）：点「预约录制」后弹表单（合集下拉+节目名预填），点「提交」才落账。
+# 表单缺省值已可用（首合集+预填节目名），自动化直接点提交。
+book_submit(){
+  local TAG="$1" SB i
+  for i in 1 2 3; do
+    dump; SB=$(python3 scripts/tapfind.py "提交" 2>/dev/null || true)
+    if [ -n "$SB" ]; then adb shell input tap $SB; sleep 2; echo "TAP[$TAG]: 预约表单提交"; return 0; fi
+    sleep 1
+  done
+  echo "WARN[$TAG]: 预约表单未现（旧包直落口径），按原口径继续"
+}
+
 book_short_or_first(){
   local TAG="$1" TARGET ST ET RNG BB i
   BOOKED=0
@@ -433,7 +445,7 @@ book_short_or_first(){
     for i in 1 2 3 4 5 6 7 8 9 10; do
       dump
       BB=$(pick_book_tap "$RNG" 2>/dev/null || true)
-      if [ -n "$BB" ]; then adb shell input tap $BB; sleep 2; BOOKED=1; echo "TAP[$TAG]: 预约录制（短档 $RNG）"; return; fi
+      if [ -n "$BB" ]; then adb shell input tap $BB; sleep 2; book_submit "$TAG"; BOOKED=1; echo "TAP[$TAG]: 预约录制（短档 $RNG）"; return; fi
       swipe_up; sleep 1
     done
     echo "$TAG: 短档未在列表滚尽前现形，回退首档路径"
@@ -442,7 +454,7 @@ book_short_or_first(){
   fi
   for i in 1 2 3 4 5 6 7 8 9 10; do
     dump; BB=$(python3 scripts/tapfind.py "预约录制" 2>/dev/null || true)
-    if [ -n "$BB" ]; then adb shell input tap $BB; sleep 2; BOOKED=1; echo "TAP[$TAG]: 预约录制"; return; fi
+    if [ -n "$BB" ]; then adb shell input tap $BB; sleep 2; book_submit "$TAG"; BOOKED=1; echo "TAP[$TAG]: 预约录制"; return; fi
     swipe_up; sleep 1
   done
 }
@@ -640,7 +652,7 @@ if [ -z "$STIME" ] && [ "$S8_HAS" != "yes" ]; then
   for round in 1 2; do
     for i in 1 2 3 4 5 6 7 8 9 10; do
       dump; BB=$(python3 scripts/tapfind.py "预约录制" 2>/dev/null || true)
-      if [ -n "$BB" ]; then adb shell input tap $BB; sleep 3; BOOKED=1; echo "TAP[S8]: 预约录制（第${round}轮）"; break; fi
+      if [ -n "$BB" ]; then adb shell input tap $BB; sleep 3; book_submit "S8"; BOOKED=1; echo "TAP[S8]: 预约录制（第${round}轮）"; break; fi
       swipe_up; sleep 1
     done
     [ "$BOOKED" = "1" ] && break
