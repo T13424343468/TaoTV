@@ -413,8 +413,14 @@ dump; BAT=$(python3 scripts/tapfind.py "ALLOW" 2>/dev/null || python3 scripts/ta
 if [ -n "$BAT" ]; then adb shell input tap $BAT; sleep 2; echo "TAPO[S6]: 电池白名单"; fi
 tapo S6 "已预约" 2; shot 07b-guide-booked
 # Run#48 实锤：「录制任务」入口在主页顶栏，当前停在节目单页 → MISS。先返回主页再进录制任务
-adb shell input keyevent 4; sleep 2
-tap S6 "录制任务" 2
+# Run#49238506135 实锤：单次返回可能仍在节目单或应用被回收——拉起应用+返回主页+多轮重试
+for nav in 1 2 3; do
+  adb shell monkey -p com.taotv.shell -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1 || true
+  sleep 2
+  adb shell input keyevent 4; sleep 2
+  tap S6 "录制任务" 2 && break
+  [ "$nav" = "3" ] || { echo "S6: 第${nav}次导航任务页失败，重试"; sleep 2; }
+done
 # Run#49223586240 定因收口：find_txt「预约中」会误 match 任务页五态图例「预约中 / 录制中 / …」
 # （预约被拒时图例照常在=假绿）。判绿改三层不造假：① toast 拒因（空间不足/时间冲突/未选目录）；
 # ② 任务卡实文（「取消预约」钮或「预计」体积行，图例不含）；③ 账本 rec_tasks.json 权威判据
@@ -725,9 +731,15 @@ except Exception:
   fi
 fi
 # 停止录制：先确保在任务页（Run#48745273065 实锤：起录判定走 logcat 时页面可能停在主页，
-# 停止按钮在任务页上，直接 tap 扑空）——回主页再进任务页，找不到按钮才记红
-adb shell input keyevent 4; sleep 2
-tap S8 "录制任务" 2 || true
+# 停止按钮在任务页上，直接 tap 扑空）——Run#49238506135 实锤：录制中应用可能被云真机回收回桌面，
+# 单次返回不够——先拉起应用（monkey LAUNCHER）再返回主页、进任务页，多轮重试，找不到按钮才记红
+for nav in 1 2 3; do
+  adb shell monkey -p com.taotv.shell -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1 || true
+  sleep 2
+  adb shell input keyevent 4; sleep 2
+  tap S8 "录制任务" 2 && break
+  [ "$nav" = "3" ] || { echo "S8: 第${nav}次导航任务页失败，重试"; sleep 2; }
+done
 sleep 2
 dump
 tap S8 "停止录制" 2
