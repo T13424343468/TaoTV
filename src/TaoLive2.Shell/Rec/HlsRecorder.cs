@@ -300,6 +300,34 @@ public sealed class HlsRecorder
         => (await VariantLadderAsync(url, ct, maxBitrate, trace, headers).ConfigureAwait(false))[0];
 
     /// <summary>
+    /// 竞速分片试抓（Run#49265099195 实锤：中转源清单可达但分片全 404，竞速按「清单可达＋变体可解析」
+    /// 放行冠军，录制全程 8 连败换源循环跑满节目窗，rec=0 如实记败）。冠军必须验到分片级：
+    /// 取媒体清单最新一片实抓，抓不到即抛——竞速路出局，让能真出分片的源当冠军。
+    /// </summary>
+    internal static async Task ProbeSegmentAsync(string mediaUrl, CancellationToken ct,
+        IReadOnlyDictionary<string, string>? headers = null, Action<string>? trace = null)
+    {
+        var body = await FetchTextAsync(mediaUrl, ct, headers).ConfigureAwait(false);
+        var lastSeg = body.Split('\n')
+            .Select(l => l.Trim())
+            .LastOrDefault(l => l.Length > 0 && !l.StartsWith('#'));
+        if (lastSeg is null) throw new IOException("分片试抓失败：媒体清单无分片");
+        var segUrl = AbsoluteUrl(mediaUrl, lastSeg);
+        try
+        {
+            using var sink = Stream.Null;
+            var n = await FetchBytesAsync(segUrl, sink, ct, headers).ConfigureAwait(false);
+            if (n <= 0) throw new IOException("分片 0 字节");
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex)
+        {
+            trace?.Invoke($"[竞速] 分片试抓 {segUrl} 失败：{ex.Message}");
+            throw new IOException($"分片试抓失败：{ex.Message}", ex);
+        }
+    }
+
+    /// <summary>
     /// 主清单 → 变体阶梯（Run#49003662736 实锤：测试码率钉中的低档分片在源服务端 404，满档档活着——
     /// 钉档≠唯一档，钉档分片全败（一帧未录）时按同源下一档降档重试，全档试尽才交竞速换源）。
     /// 阶梯序：钉档最先，其余按「不超上限降序 → 超上限升序」跟随（受限带宽下低档最稳口径不变）；
