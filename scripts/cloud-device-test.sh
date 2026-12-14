@@ -459,16 +459,8 @@ inject_test_bitrate S6
 dump; tapo S6 "☰" 6; shot 07-guide
 # 可预约档在列表下方（正播/已播档无预约钮），滚动查找（先选短档，失配回退首档）
 book_short_or_first S6
-if [ "$BOOKED" != "1" ]; then
-  # 兜底：真实时间无可预约档（UTC 深夜当日档全播完），拨钟到 08:00 保可预约档（Run#45 口径）
-  D=$(adb shell date +%m%d%Y | tr -d '\r')
-  adb root >/dev/null 2>&1; sleep 3; adb wait-for-device
-  adb shell date "${D:0:2}${D:2:2}0800${D:4:4}.00" >/dev/null 2>&1 || adb shell su 0 date "${D:0:2}${D:2:2}0800${D:4:4}.00" >/dev/null 2>&1 || true
-  echo "CLOCK[S6]: $(adb shell date | tr -d '\r')（真实时间无档，兜底拨钟）"
-  dump; tapo S6 "☰" 6
-  book_short_or_first S6
-fi
-[ "$BOOKED" = "1" ] || red S6 "无可预约档"
+# 拨钟兜底已全拆（对照轮 49254287101 实锤：拨钟毒化内容时间线→404 风暴）；真实时间无档如实记红
+[ "$BOOKED" = "1" ] || red S6 "无可预约档（真实时间无未播档，不拨钟）"
 # Run#47 实锤：预约点击生效（截图见已预约）但随后 dump 全陈旧——预约落账走账本+前台服务，UI 线程忙时 a11y 树滞后，先等稳再验
 sleep 5
 # 首次预约可能弹电池白名单系统弹窗，先允许回应用
@@ -625,16 +617,8 @@ try:
     print('yes' if any(t.get('State') == '预约中' for t in d) else 'no')
 except Exception:
     print('no')" 2>/dev/null || echo no)
-if [ "$S8_HAS" != "yes" ]; then
-  # 兜底找档需可预约档：真实时间无档时拨 08:00（Run#45 口径；Run#48725919820 实锤先拨钟再进页）
-  D=$(adb shell date +%m%d%Y | tr -d '\r')
-  adb shell settings put global auto_time 0 >/dev/null 2>&1 || true
-  adb root >/dev/null 2>&1; sleep 3; adb wait-for-device
-  adb shell date "${D:0:2}${D:2:2}0800${D:4:4}.00" >/dev/null 2>&1 || adb shell su 0 date "${D:0:2}${D:2:2}0800${D:4:4}.00" >/dev/null 2>&1 || true
-  echo "CLOCK[S8]: $(adb shell date | tr -d '\r')（账本无预约，兜底拨 08:00 保可预约档）"
-else
-  echo "CLOCK[S8]: $(adb shell date | tr -d '\r')（S6 已预约，真实时间等待不拨钟）"
-fi
+# 拨钟兜底已全拆（对照轮 49254287101 实锤：拨钟毒化内容时间线→404 风暴）；无预约如实走任务卡判红
+echo "CLOCK[S8]: $(adb shell date | tr -d '\r')（全程不拨钟，真实时间等待）"
 # 主路径：S6 已预约落账（每趟必绿）——直接进录制任务页读预约卡起时刻，拨钟到点真录；
 # Run#495522b/5275aa5 实锤 S8 重进节目单找档两轮全败（EPG 页 4-5KB 空态，找档链路 flaky），不再依赖二次找档。
 adb shell input keyevent 4; sleep 2
@@ -744,20 +728,15 @@ else
   echo "S8: 预约起时刻=$STIME（任务卡）"
 fi
 shot 09-task-booked
-# 到点方式（Run#49217868424 实锤拨钟独立致坑：进程冻结/主线程卡死 219s，老板令改「临近到点档+真实等待」）：
-# 距起录线（StartEpoch-90s 提前量）≤12 分钟=临近档，真实等待不拨钟；长档或兜底路径保留拨钟快进。
-# Run#48787644762 实锤：拨钟须带准确秒数（按分钟截断丢秒致判定窗误报红）
+# 到点方式（Run#49217868424 实锤拨钟进程冻结；对照轮 49254287101 实锤长档拨钟快进毒化内容时间线：
+# 设备钟拨到起录线后，录制按拨快的钟取「当前」分片，CDN 直播窗口还在真实时间→404 风暴，实录 530s/节目窗 1860s。
+# 老板令 2026-12-14「这么明显的问题你看不出来」：拨钟分支全拆，一律真实等待——选短档后起等有界（起等+时长≤90分钟），
+# 120 分钟预算覆盖；真实等待期间设备钟与 CDN 直播窗口天然对齐，不再投毒）
 NOW_EPOCH=$(adb shell date +%s | tr -d '\r')
 WAITSEC=$(( START_EPOCH - 90 - NOW_EPOCH ))
-if [ -n "$START_EPOCH" ] && [ "$WAITSEC" -gt 0 ] && [ "$WAITSEC" -le 720 ]; then
-  grn S8 "临近到点档真实等待（${WAITSEC}s 后到起录线，不拨钟）"
+if [ -n "$START_EPOCH" ] && [ "$WAITSEC" -gt 0 ]; then
+  grn S8 "真实等待到起录线（${WAITSEC}s，不拨钟）"
   for i in $(seq 1 $(( WAITSEC / 10 + 1 ))); do sleep 10; done
-elif [ -n "$START_EPOCH" ] && [ "$WAITSEC" -gt 720 ]; then
-  read -r TH TM TS <<< "$(python3 -c "import datetime; dt=datetime.datetime.fromtimestamp($START_EPOCH-180, tz=datetime.timezone.utc); print(f'{dt:%H} {dt:%M} {dt:%S}')")"
-  D=$(adb shell date +%m%d%Y | tr -d '\r')
-  adb shell settings put global auto_time 0 >/dev/null 2>&1 || true
-  adb shell date "${D:0:2}${D:2:2}${TH}${TM}${D:4:4}.${TS}" >/dev/null 2>&1 || adb shell su 0 date "${D:0:2}${D:2:2}${TH}${TM}${D:4:4}.${TS}" >/dev/null 2>&1 || true
-  echo "CLOCK[S8]: $(adb shell date | tr -d '\r')（长档拨钟到起录线 ${TH}:${TM}）"
 fi
 # 等调度泵起录：轮询任务页「录制中」或 logcat「[录制] 测试码率参数生效」（起录即有，免 UI 依赖）
 adb logcat -c 2>/dev/null || true
@@ -775,7 +754,7 @@ if [ "$RECORDING" != "1" ]; then
   if adb logcat -d 2>/dev/null | tr -d '\r' | grep -q "\[录制\] 失败"; then
     red S8 "起录即败（[录制] 失败，见 logcat-S8-nostart）"
   else
-    red S8 "拨钟到点 200s 未起录（调度泵未触发或授时回拨）"
+    red S8 "到起录线 200s 未起录（调度泵未触发）"
   fi
   evd S8; return 0
 fi
