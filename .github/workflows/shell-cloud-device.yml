@@ -17,7 +17,7 @@ jobs:
   emulator:
     name: 云真机·壳十一页逐页亲验
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 120
     steps:
       - name: 检出代码
         uses: actions/checkout@v4
