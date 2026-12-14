@@ -753,32 +753,38 @@ else
 fi
 # 起时刻权威来源＝账本 rec_tasks.json（Run#48738831956 实锤：S8 段「录制任务」入口 tap 不稳，
 # 任务卡读不到；账本已落盘且含 StartEpoch，直接算拨钟时刻，不再依赖 UI）
-LEDGER_JSON=$(adb shell su 0 cat /data/user/0/com.taotv.shell/files/rec_tasks.json 2>/dev/null | tr -d '\r')
-START_EPOCH=$(printf '%s' "$LEDGER_JSON" | python3 -c "
+# Run#49313726262 实锤：兜底预约落账后立即单次读账本偶发扑空（写入/读取竞态或 su cat 空回），
+# START/END_EPOCH 全空 → 等待与三条件校验全空跑（rec=/win=/gap=/state=/file= 全空）→ 空账判红。
+# 收口：账本轮询重读（最多 12 拍×10s=120s），起止任一缺失即重读；State 放宽到 预约中/录制中/裁剪中
+# （起等≈0 档读到时可能已起录）；120s 仍扑空才走 UI 兜底，且 UI 兜底拿不到 EndEpoch=无法做整档三条件
+# 校验，如实记红返回，不再拿空账跑校验。
+START_EPOCH=""; END_EPOCH=""
+for i in $(seq 1 12); do
+  LEDGER_JSON=$(adb shell su 0 cat /data/user/0/com.taotv.shell/files/rec_tasks.json 2>/dev/null | tr -d '\r')
+  read -r START_EPOCH END_EPOCH <<< "$(printf '%s' "$LEDGER_JSON" | python3 -c "
 import sys, json
 try:
     d = json.load(sys.stdin)
-    ts = [t['StartEpoch'] for t in d if t.get('State') == '预约中']
-    print(min(ts) if ts else '')
+    ts = [t for t in d if t.get('State') in ('预约中','录制中','裁剪中') and t.get('StartEpoch') and t.get('EndEpoch')]
+    if ts:
+        t = min(ts, key=lambda x: x['StartEpoch'])
+        print(t['StartEpoch'], t['EndEpoch'])
+    else:
+        print('', '')
 except Exception:
-    print('')" 2>/dev/null || echo "")
-END_EPOCH=$(printf '%s' "$LEDGER_JSON" | python3 -c "
-import sys, json
-try:
-    d = json.load(sys.stdin)
-    ts = [t['EndEpoch'] for t in d if t.get('State') == '预约中']
-    print(min(ts) if ts else '')
-except Exception:
-    print('')" 2>/dev/null || echo "")
-if [ -n "$START_EPOCH" ]; then
-  grn S8 "预约起时刻账本实锤（StartEpoch=$START_EPOCH）"
+    print('', '')" 2>/dev/null || echo '')"
+  [ -n "$START_EPOCH" ] && [ -n "$END_EPOCH" ] && break
+  echo "S8: 账本起止时刻未读全（第${i}拍），10s 后重读"
+  sleep 10
+done
+if [ -n "$START_EPOCH" ] && [ -n "$END_EPOCH" ]; then
+  grn S8 "预约起止时刻账本实锤（StartEpoch=$START_EPOCH EndEpoch=$END_EPOCH）"
 else
-  # 兜底：任务卡 UI 读 MM-dd HH:mm-
+  # 兜底：任务卡 UI 读 MM-dd HH:mm-（账本 120s 扑空才走此路；无 EndEpoch 无法等整档收口，如实记红）
   STIME=$(grep -oE '[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}-' ui.xml 2>/dev/null | head -1 | grep -oE '[0-9]{2}:[0-9]{2}' | head -1)
-  [ -z "$STIME" ] && { red S8 "预约卡无起时刻（账本无预约中且 dump 无 MM-dd HH:mm-）"; echo "LEDGER[S8]: $(ledger_dump | tr '\n' ' ' | head -c 700)"; shot diag-S8-notime; evd S8; return 0; }
-  HH=${STIME%%:*}; MM=${STIME##*:}
-  TH=$(printf '%02d' $((10#$HH))); TM=$(printf '%02d' $((10#$MM)))
-  echo "S8: 预约起时刻=$STIME（任务卡）"
+  red S8 "预约起止时刻未读到（账本 120s 扑空${STIME:+，任务卡仅见起时刻 $STIME 无 EndEpoch}，无法做整档三条件校验）"
+  echo "LEDGER[S8]: $(ledger_dump | tr '\n' ' ' | head -c 700)"
+  shot diag-S8-notime; evd S8; return 0
 fi
 shot 09-task-booked
 # 到点方式（Run#49217868424 实锤拨钟进程冻结；对照轮 49254287101 实锤长档拨钟快进毒化内容时间线：
