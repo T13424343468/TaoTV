@@ -322,9 +322,64 @@ adb shell input keyevent 4; sleep 2
 evd S5
 }
 
+# ---------- 测试码率注入（Run#49223586240 定因收口：注入必须先于 S6 预约） ----------
+# Run#49223586240 实锤：注入原在 S8，S6 预约时 test_bitrate.txt 尚未落盘，空间估算按 16M 满档
+# （49 分钟档≈5.9GB > 云真机剩余 4.5GB）→「空间不足」预约被拒；而 S6 判绿误 match 任务页
+# 五态图例「预约中 / 录制中 / …」=假绿。S8 读账本无预约 → 兜底拨钟 → 拨钟后设备钟与服务器
+# 内容时间线差约 2 小时，分片 404/清单 403 循环，已录=0。故注入提前到 S6 预约前，估算按测试码率。
+inject_test_bitrate(){
+  [ -n "${TESTBR_DONE:-}" ] && return 0
+  local sg="${1:-S8}"
+  SPEEDS=""
+  METHOD=""
+  if adb shell command -v curl >/dev/null 2>&1; then
+    for i in 1 2 3; do
+      S=$(adb shell curl -s -o /dev/null -w '%{speed_download}' --max-time 12 'https://speed.cloudflare.com/__down?bytes=20000000' 2>/dev/null | tr -d '\r')
+      [ -n "$S" ] && SPEEDS="$SPEEDS $S"
+    done
+    METHOD="curl 设备内实测"
+  fi
+  # Run#48729917601 实锤：模拟器无 curl。回退 toybox wget 设备内下载 + host 计时（写 /dev/null 不走 adb 传数据，计时准）
+  if [ -z "$SPEEDS" ] && adb shell command -v wget >/dev/null 2>&1; then
+    for i in 1 2 3; do
+      T0=$(date +%s)
+      timeout 60 adb shell wget -q -O /dev/null 'http://speedtest.tele2.net/20MB.zip' >/dev/null 2>&1 || true
+      T1=$(date +%s)
+      DT=$((T1 - T0)); [ "$DT" -le 0 ] && DT=1
+      SPEEDS="$SPEEDS $(( 20000000 / DT ))"
+    done
+    METHOD="wget 设备内实测（host 计时）"
+  fi
+  BW_Mbps=$(printf '%s' "$SPEEDS" | python3 -c "
+import sys
+xs = sorted(float(x) for x in sys.stdin.read().split())
+print(f'{(xs[len(xs)//2] if xs else 0)*8/1_000_000:.1f}')" 2>/dev/null || echo 0)
+  if [ -n "$SPEEDS" ]; then
+    echo "BANDWIDTH[$sg]: 云真机实测 ${BW_Mbps}Mbps（3 次中位，$METHOD）"
+  else
+    echo "BANDWIDTH[$sg]: 设备无 curl/wget 无法实测，按保守 1Mbps 兜底"
+  fi
+  TEST_BR=$(printf '%s' "$BW_Mbps" | python3 -c "
+import sys
+m = float(sys.stdin.read().strip() or 0)
+tiers = [16, 10, 8, 6, 4, 3, 2, 1]
+print(next((t for t in tiers if t <= m*0.7), 1) * 1_000_000)" 2>/dev/null || echo 2000000)
+  # 注入走 /data/local/tmp 中转（shell 可写），su 0 cp 直传参数落壳私有目录（不经 sh -c 防引号被吃）
+  adb shell "echo $TEST_BR > /data/local/tmp/test_bitrate.txt" 2>/dev/null
+  adb shell su 0 cp /data/local/tmp/test_bitrate.txt /data/user/0/com.taotv.shell/files/test_bitrate.txt 2>/dev/null
+  U=$(adb shell su 0 stat -c %u /data/user/0/com.taotv.shell/files 2>/dev/null | tr -d '\r')
+  G=$(adb shell su 0 stat -c %g /data/user/0/com.taotv.shell/files 2>/dev/null | tr -d '\r')
+  [ -n "$U" ] && adb shell su 0 chown "$U:$G" /data/user/0/com.taotv.shell/files/test_bitrate.txt 2>/dev/null
+  adb shell su 0 chmod 660 /data/user/0/com.taotv.shell/files/test_bitrate.txt 2>/dev/null
+  echo "TESTBR[$sg]: 测试码率=${TEST_BR}bps（$((TEST_BR / 1000000))Mbps 档）注入 files/test_bitrate.txt：$(adb shell su 0 cat /data/user/0/com.taotv.shell/files/test_bitrate.txt 2>/dev/null | tr -d '\r')"
+  TESTBR_DONE=1
+}
+
 # ---------- S6 节目单：EPG·预约 ----------
 seg_S6(){
 seg S6 "节目单：EPG·预约"
+# Run#49223586240 定因收口：测试码率注入先于预约（空间估算按测试码率，16M 满档估算长档必被空间闸拒）
+inject_test_bitrate S6
 # Run#45 实锤：跑测时刻（UTC 16:05=北京 00:05）当日档全播完，Bookable=EndEpoch>now 全 false，无可预约档。
 # Run#49217868424 实锤：拨钟后壳进程被系统缓存冻结（logcat「freezing com.taotv.shell」实锤），
 # S7 点台输入不进进程=全段假死——拨钟独立致坑坐实，老板令改「临近到点档+真实等待」：
@@ -360,19 +415,30 @@ tapo S6 "已预约" 2; shot 07b-guide-booked
 # Run#48 实锤：「录制任务」入口在主页顶栏，当前停在节目单页 → MISS。先返回主页再进录制任务
 adb shell input keyevent 4; sleep 2
 tap S6 "录制任务" 2
-if find_txt "预约中"; then grn S6 "预约落账"; else
-  # 账本权威复核（Run#48760759185 实锤：UI「预约中」a11y 滞后假阴性，账本实有预约——JSON 中文转义须解码判）
-  S6_LEDGER=$(adb shell su 0 cat /data/user/0/com.taotv.shell/files/rec_tasks.json 2>/dev/null | tr -d '\r')
-  S6_BOOKED=$(printf '%s' "$S6_LEDGER" | python3 -c "
+# Run#49223586240 定因收口：find_txt「预约中」会误 match 任务页五态图例「预约中 / 录制中 / …」
+# （预约被拒时图例照常在=假绿）。判绿改三层不造假：① toast 拒因（空间不足/时间冲突/未选目录）；
+# ② 任务卡实文（「取消预约」钮或「预计」体积行，图例不含）；③ 账本 rec_tasks.json 权威判据
+dump
+S6_TOAST=""
+if python3 scripts/tapfind.py "空间不足" >/dev/null 2>&1; then S6_TOAST="空间不足"; fi
+if [ -z "$S6_TOAST" ] && python3 scripts/tapfind.py "时间冲突" >/dev/null 2>&1; then S6_TOAST="时间冲突（同时最多录 1 路）"; fi
+if [ -z "$S6_TOAST" ] && python3 scripts/tapfind.py "先选择录制总目录" >/dev/null 2>&1; then S6_TOAST="未选录制目录"; fi
+S6_LEDGER=$(adb shell su 0 cat /data/user/0/com.taotv.shell/files/rec_tasks.json 2>/dev/null | tr -d '\r')
+S6_BOOKED=$(printf '%s' "$S6_LEDGER" | python3 -c "
 import sys, json
 try:
     d = json.load(sys.stdin)
     print('yes' if any(t.get('State') == '预约中' for t in d) else 'no')
 except Exception:
     print('no')" 2>/dev/null || echo no)
-  if [ "$S6_BOOKED" = "yes" ]; then grn S6 "预约落账（账本权威实锤，UI a11y 滞后）"; else
-    red S6 "预约未落账"; shot diag-S6-after-fail; adb logcat -d | grep -E "TaoTVShell" > shots/logcat-S6.txt 2>&1 || true; adb logcat -d > shots/logcat-S6-full.txt 2>&1 || true
-  fi
+if [ -n "$S6_TOAST" ]; then
+  red S6 "预约被拒：$S6_TOAST（账本无预约，如实记红不造假）"
+  echo "DISK[S6]: $(adb shell df -h /data 2>/dev/null | tr -d '\r' | tail -1)"
+  shot diag-S6-after-fail; adb logcat -d | grep -E "TaoTVShell" > shots/logcat-S6.txt 2>&1 || true; adb logcat -d > shots/logcat-S6-full.txt 2>&1 || true
+elif [ "$S6_BOOKED" = "yes" ]; then
+  grn S6 "预约落账（账本 rec_tasks.json 权威实锤）"
+else
+  red S6 "预约未落账（账本无「预约中」且无拒因 toast）"; shot diag-S6-after-fail; adb logcat -d | grep -E "TaoTVShell" > shots/logcat-S6.txt 2>&1 || true; adb logcat -d > shots/logcat-S6-full.txt 2>&1 || true
 fi
 shot 07c-task-booked
 adb shell input keyevent 4; sleep 2
@@ -471,52 +537,8 @@ ledger_dump(){
 }
 echo "LEDGER[S8]: $(ledger_dump | tr '\n' ' ' | head -c 700)"
 echo "DISK[S8]: $(adb shell df -h /data 2>/dev/null | tr -d '\r' | tail -1)（预约估算 16Mbps≈2MB/s，长档需数 GB）"
-# ---------- 带宽实测 + 测试码率注入（老板令 2026-12-11：拉满带宽前提下选合适码率做测试参数，出包再改回来） ----------
-# 云真机真实带宽先行实测（3 次取中位），按 70% 余量从常见档位选档，root 写入壳私有目录 test_bitrate.txt；
-# App 侧 RecTestParams 每次实读该文件：变体钉取按不超测试码率选档、预约空间估算按测试码率；
-# 交付包无此文件=16M 满档口径不变。设备无 curl/wget 时按保守 1Mbps 兜底。
-SPEEDS=""
-METHOD=""
-if adb shell command -v curl >/dev/null 2>&1; then
-  for i in 1 2 3; do
-    S=$(adb shell curl -s -o /dev/null -w '%{speed_download}' --max-time 12 'https://speed.cloudflare.com/__down?bytes=20000000' 2>/dev/null | tr -d '\r')
-    [ -n "$S" ] && SPEEDS="$SPEEDS $S"
-  done
-  METHOD="curl 设备内实测"
-fi
-# Run#48729917601 实锤：模拟器无 curl。回退 toybox wget 设备内下载 + host 计时（写 /dev/null 不走 adb 传数据，计时准）
-if [ -z "$SPEEDS" ] && adb shell command -v wget >/dev/null 2>&1; then
-  for i in 1 2 3; do
-    T0=$(date +%s)
-    timeout 60 adb shell wget -q -O /dev/null 'http://speedtest.tele2.net/20MB.zip' >/dev/null 2>&1 || true
-    T1=$(date +%s)
-    DT=$((T1 - T0)); [ "$DT" -le 0 ] && DT=1
-    SPEEDS="$SPEEDS $(( 20000000 / DT ))"
-  done
-  METHOD="wget 设备内实测（host 计时）"
-fi
-BW_Mbps=$(printf '%s' "$SPEEDS" | python3 -c "
-import sys
-xs = sorted(float(x) for x in sys.stdin.read().split())
-print(f'{(xs[len(xs)//2] if xs else 0)*8/1_000_000:.1f}')" 2>/dev/null || echo 0)
-if [ -n "$SPEEDS" ]; then
-  echo "BANDWIDTH[S8]: 云真机实测 ${BW_Mbps}Mbps（3 次中位，$METHOD）"
-else
-  echo "BANDWIDTH[S8]: 设备无 curl/wget 无法实测，按保守 1Mbps 兜底"
-fi
-TEST_BR=$(printf '%s' "$BW_Mbps" | python3 -c "
-import sys
-m = float(sys.stdin.read().strip() or 0)
-tiers = [16, 10, 8, 6, 4, 3, 2, 1]
-print(next((t for t in tiers if t <= m*0.7), 1) * 1_000_000)" 2>/dev/null || echo 2000000)
-# 注入走 /data/local/tmp 中转（shell 可写），su 0 cp 直传参数落壳私有目录（不经 sh -c 防引号被吃）
-adb shell "echo $TEST_BR > /data/local/tmp/test_bitrate.txt" 2>/dev/null
-adb shell su 0 cp /data/local/tmp/test_bitrate.txt /data/user/0/com.taotv.shell/files/test_bitrate.txt 2>/dev/null
-U=$(adb shell su 0 stat -c %u /data/user/0/com.taotv.shell/files 2>/dev/null | tr -d '\r')
-G=$(adb shell su 0 stat -c %g /data/user/0/com.taotv.shell/files 2>/dev/null | tr -d '\r')
-[ -n "$U" ] && adb shell su 0 chown "$U:$G" /data/user/0/com.taotv.shell/files/test_bitrate.txt 2>/dev/null
-adb shell su 0 chmod 660 /data/user/0/com.taotv.shell/files/test_bitrate.txt 2>/dev/null
-echo "TESTBR[S8]: 测试码率=${TEST_BR}bps（$((TEST_BR / 1000000))Mbps 档）注入 files/test_bitrate.txt：$(adb shell su 0 cat /data/user/0/com.taotv.shell/files/test_bitrate.txt 2>/dev/null | tr -d '\r')"
+# ---------- 带宽实测 + 测试码率注入（Run#49223586240 收口：已提前到 S6 预约前，此处幂等补跑防漏） ----------
+inject_test_bitrate S8
 # 先读账本再决定拨不拨钟（Run#49217868424 实锤：拨钟独立致坑——进程冻结/主线程卡死 219s，
 # S6 已按真实时间预约落账时全程不拨钟；无预约才进兜底找档，找档需可预约档时才拨 08:00）
 S8_LEDGER=$(adb shell su 0 cat /data/user/0/com.taotv.shell/files/rec_tasks.json 2>/dev/null | tr -d '\r')

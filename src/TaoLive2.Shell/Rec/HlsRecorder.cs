@@ -36,6 +36,8 @@ public sealed class HlsRecorder
     private sealed record Seg(long Seq, string File, double DurSec, DateTime? Pdt, DateTime Wall);
 
     private readonly IReadOnlyDictionary<string, string>? _headers;
+    private string? _pinnedHost;   // 录制锁域（Run#49223586240 实锤：同一冠军票址竞速验证可达、起录 7 秒起连续 403——域名池每请求轮取换域，签名票疑绑域；录制会话锁冠军域名不轮取）
+    private string? _pinnedUa;     // 录制锁 UA（同实锤：UA 每请求轮换疑触指纹风控；录制会话单一 UA 不轮换）
     private readonly string _albumHandle;      // 合集目录句柄
     private readonly RecStorage _storage;
     private readonly Action<string> _trace;
@@ -62,6 +64,13 @@ public sealed class HlsRecorder
         Action<long>? onRemuxProgress = null, Action<long>? onProgress = null)
     {
         var sessionTag = $"rec_{DateTime.Now:yyyyMMdd_HHmmss}";
+        // 录制锁域对账（Run#49223586240 实锤：同一冠军票址竞速验证可达、起录 7 秒起连续 403——
+        // 域名池每请求轮取换域＋UA 每请求轮换，签名票疑绑域/绑指纹。录制会话锁冠军域名与单一 UA，
+        // 403 时探另一池域自愈并切换锁域；池外域名原样放行不锁）。
+        _pinnedHost = Uri.TryCreate(playlistUrl, UriKind.Absolute, out var champUri)
+            && Array.IndexOf(global::TaoLive.Catalog.CdnHostPool.Hosts, champUri.Host) >= 0 ? champUri.Host : null;
+        _pinnedUa = _headers is not null && _headers.ContainsKey("User-Agent") ? null : global::TaoLive.Catalog.CdnHostPool.RandomUa();
+        _trace($"[录制] 对账锚定：冠军票址={playlistUrl}｜锁域={_pinnedHost ?? "池外原样"}｜锁UA={(_pinnedUa is null ? "源头自带" : "会话单一")}");
         // 测试码率参数（老板令 2026-12-11：云真机带宽受限，选合适码率做测试参数，出包恢复满档）
         if (RecTestParams.BitrateBps is long tb)
             _trace($"[录制] 测试码率参数生效：{tb / 1_000_000.0:F1}Mbps（云测钩子，交付包无此文件=满档）");
@@ -71,7 +80,7 @@ public sealed class HlsRecorder
         List<string> variantLadder;
         try
         {
-            variantLadder = await VariantLadderAsync(playlistUrl, ct, RecTestParams.BitrateBps, _trace, _headers).ConfigureAwait(false);
+            variantLadder = await VariantLadderAsync(playlistUrl, ct, RecTestParams.BitrateBps, _trace, _headers, _pinnedHost, _pinnedUa).ConfigureAwait(false);
         }
         catch (OperationCanceledException) { throw; }
         catch (SourceUnavailableException) { throw; }
@@ -124,7 +133,7 @@ public sealed class HlsRecorder
                 {
                     var file = $"{sessionTag}_{seg.Seq:D6}.ts";
                     using var stream = _storage.CreateWrite(_albumHandle, file);
-                    var bytes = await FetchBytesAsync(seg.Url, stream, rct, _headers).ConfigureAwait(false);
+                    var bytes = await FetchBytesPinnedAsync(seg.Url, stream, rct).ConfigureAwait(false);
                     bytesTotal += bytes;
                     segs.Add(new Seg(seg.Seq, file, seg.DurSec, seg.Pdt, DateTime.Now));
                     liveSec += seg.DurSec;
@@ -157,7 +166,7 @@ public sealed class HlsRecorder
                 List<MediaSeg> playlist;
                 try
                 {
-                    var body = await FetchTextAsync(mediaUrl, ct, _headers).ConfigureAwait(false);
+                    var body = await FetchTextPinnedAsync(mediaUrl, ct).ConfigureAwait(false);
                     playlist = ParseMediaPlaylist(body, mediaUrl);
                 }
                 catch (Exception ex)
@@ -177,7 +186,7 @@ public sealed class HlsRecorder
                     try
                     {
                         using var stream = _storage.CreateWrite(_albumHandle, file);
-                        var bytes = await FetchBytesAsync(seg.Url, stream, ct, _headers).ConfigureAwait(false);
+                        var bytes = await FetchBytesPinnedAsync(seg.Url, stream, ct).ConfigureAwait(false);
                         bytesTotal += bytes;
                         segs.Add(new Seg(seg.Seq, file, seg.DurSec, seg.Pdt, DateTime.Now));
                         liveSec += seg.DurSec;
@@ -294,9 +303,9 @@ public sealed class HlsRecorder
     /// 单清单返回单元素（无档可降，原口径不变）。
     /// </summary>
     internal static async Task<List<string>> VariantLadderAsync(string url, CancellationToken ct, long? maxBitrate = null, Action<string>? trace = null,
-        IReadOnlyDictionary<string, string>? headers = null)
+        IReadOnlyDictionary<string, string>? headers = null, string? pinnedHost = null, string? pinnedUa = null)
     {
-        var body = await FetchTextAsync(url, ct, headers).ConfigureAwait(false);
+        var body = await FetchTextAsync(url, ct, headers, pinnedHost, pinnedUa).ConfigureAwait(false);
         if (!body.Contains("#EXT-X-STREAM-INF", StringComparison.Ordinal)) return [url];   // 直接是媒体清单
         var variants = new List<(string Url, long Bandwidth)>();
         var lines = body.Split('\n');
@@ -424,20 +433,21 @@ public sealed class HlsRecorder
         catch { return null; }
     }
 
-    private static async Task<string> FetchTextAsync(string url, CancellationToken ct, IReadOnlyDictionary<string, string>? headers = null)
+    private static async Task<string> FetchTextAsync(string url, CancellationToken ct,
+        IReadOnlyDictionary<string, string>? headers = null, string? pinnedHost = null, string? pinnedUa = null)
     {
         using var req = new HttpRequestMessage(HttpMethod.Get, url);
-        PrepareRequest(req, headers);
+        PrepareRequest(req, headers, pinnedHost, pinnedUa);
         using var resp = await Http.SendAsync(req, ct).ConfigureAwait(false);
         resp.EnsureSuccessStatusCode();
         return await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
     }
 
     private static async Task<long> FetchBytesAsync(string url, Stream output, CancellationToken ct,
-        IReadOnlyDictionary<string, string>? headers = null)
+        IReadOnlyDictionary<string, string>? headers = null, string? pinnedHost = null, string? pinnedUa = null)
     {
         using var req = new HttpRequestMessage(HttpMethod.Get, url);
-        PrepareRequest(req, headers);
+        PrepareRequest(req, headers, pinnedHost, pinnedUa);
         using var resp = await Http.SendAsync(req, ct).ConfigureAwait(false);
         resp.EnsureSuccessStatusCode();
         await using var src = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
@@ -455,30 +465,85 @@ public sealed class HlsRecorder
 
     private void ApplyHeaders(HttpRequestMessage req)
     {
-        PrepareRequest(req, _headers);
+        PrepareRequest(req, _headers, _pinnedHost, _pinnedUa);
+    }
+
+    /// <summary>录制会话取流（锁域锁 UA 口径）：锁域 403 时探另一池域一次，探通即切换锁域自愈；
+    /// 探不通原异常上抛交上层换源。对账日志落实际请求沿。</summary>
+    private async Task<string> FetchTextPinnedAsync(string url, CancellationToken ct)
+    {
+        try
+        {
+            return await FetchTextAsync(url, ct, _headers, _pinnedHost, _pinnedUa).ConfigureAwait(false);
+        }
+        catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.Forbidden && _pinnedHost is not null)
+        {
+            var alt = Array.Find(global::TaoLive.Catalog.CdnHostPool.Hosts, h => h != _pinnedHost);
+            _trace($"[录制] 对账：锁域 {_pinnedHost} 拉流 403（url={url}），探另一池域 {alt} 自愈");
+            var altUrl = global::TaoLive.Catalog.CdnHostPool.WithHost(url, alt) ?? url;
+            var body = await FetchTextAsync(altUrl, ct, _headers, alt, _pinnedUa).ConfigureAwait(false);
+            _pinnedHost = alt;   // 探通即锁：后续请求全走新域
+            _trace($"[录制] 对账：另一池域 {alt} 可达，录制锁域切换为 {alt}");
+            return body;
+        }
+    }
+
+    private async Task<long> FetchBytesPinnedAsync(string url, Stream output, CancellationToken ct)
+    {
+        try
+        {
+            return await FetchBytesAsync(url, output, ct, _headers, _pinnedHost, _pinnedUa).ConfigureAwait(false);
+        }
+        catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.Forbidden && _pinnedHost is not null)
+        {
+            var alt = Array.Find(global::TaoLive.Catalog.CdnHostPool.Hosts, h => h != _pinnedHost);
+            _trace($"[录制] 对账：锁域 {_pinnedHost} 分片 403（url={url}），探另一池域 {alt} 自愈");
+            var altUrl = global::TaoLive.Catalog.CdnHostPool.WithHost(url, alt) ?? url;
+            var bytes = await FetchBytesAsync(altUrl, output, ct, _headers, alt, _pinnedUa).ConfigureAwait(false);
+            _pinnedHost = alt;
+            _trace($"[录制] 对账：另一池域 {alt} 可达，录制锁域切换为 {alt}");
+            return bytes;
+        }
     }
 
     /// <summary>对外请求装配（对齐播放侧 CdnRotateResolver 口径，2026-12-12 真机实锤录制侧 403 Forbidden）：
-    /// 池内主机每请求轮取 CDN 域名＋现挑随机 UA（相邻请求必不同，403 从根上避开）；Referer 随源头原样带上；
+    /// 录制会话锁域口径（Run#49223586240 实锤）：pinnedHost 非空时池内 URL 一律锁该域名不轮取，
+    /// UA 用 pinnedUa（会话单一，不逐请求轮换）；pinnedHost 为空保持原口径——池内主机每请求轮取
+    /// CDN 域名＋现挑随机 UA（竞速验证沿保持轮取，与播放侧同口径）；Referer 随源头原样带上；
     /// 池外主机原样放行（源头 UA/兜底 UA 口径不变）。装配异常不致命：退回原请求。</summary>
-    private static void PrepareRequest(HttpRequestMessage req, IReadOnlyDictionary<string, string>? headers)
+    private static void PrepareRequest(HttpRequestMessage req, IReadOnlyDictionary<string, string>? headers,
+        string? pinnedHost = null, string? pinnedUa = null)
     {
         try
         {
             var url = req.RequestUri?.ToString();
             if (!string.IsNullOrEmpty(url))
             {
-                var rewritten = global::TaoLive.Catalog.CdnHostPool.Rewrite(url);
-                if (rewritten != url)
+                string? rewritten = null;
+                var hostInPool = Uri.TryCreate(url, UriKind.Absolute, out var u)
+                    && Array.IndexOf(global::TaoLive.Catalog.CdnHostPool.Hosts, u.Host) >= 0;
+                if (pinnedHost is not null && hostInPool)
+                {
+                    rewritten = global::TaoLive.Catalog.CdnHostPool.WithHost(url, pinnedHost);   // 锁域：恒指同一池域名
+                }
+                else if (hostInPool)
+                {
+                    rewritten = global::TaoLive.Catalog.CdnHostPool.Rewrite(url);
+                }
+                if (rewritten is not null && rewritten != url)
                 {
                     req.RequestUri = new Uri(rewritten);
-                    req.Headers.TryAddWithoutValidation("User-Agent", global::TaoLive.Catalog.CdnHostPool.RandomUa());
+                    req.Headers.TryAddWithoutValidation("User-Agent", pinnedUa ?? global::TaoLive.Catalog.CdnHostPool.RandomUa());
+                }
+                else if (pinnedUa is not null && !req.Headers.Contains("User-Agent"))
+                {
+                    req.Headers.TryAddWithoutValidation("User-Agent", pinnedUa);   // 池外原样但会话 UA 仍单一
                 }
             }
             if (headers is not null)
                 foreach (var kv in headers)
                 {
-                    if (req.Headers.Contains(kv.Key)) continue;   // 池内已带随机 UA 不被源头覆盖
+                    if (req.Headers.Contains(kv.Key)) continue;   // 池内已带 UA 不被源头覆盖
                     req.Headers.TryAddWithoutValidation(kv.Key, kv.Value);
                 }
         }
