@@ -41,6 +41,25 @@ dump(){
   echo "DUMP: 连续3次失败，已删本地 ui.xml 防陈旧误判"
   return 1
 }
+# 电池白名单系统弹窗处理（Run#49295239489 实锤：英文 locale 按钮文本=「Allow」首字母大写，
+# tapfind 大小写敏感，「ALLOW」匹配不上=弹窗占前台，S7 点台全点空连锁红）。
+# 大小写变体全试 + 二次重试（弹窗 a11y 树可能滞后），命中即点允许回应用。
+battery_allow(){
+  local sg=$1 try var b
+  for try in 1 2; do
+    dump
+    for var in ALLOW Allow allow 允许; do
+      b=$(python3 scripts/tapfind.py "$var" 2>/dev/null) || true
+      if [ -n "$b" ]; then
+        adb shell input tap $b; sleep 2
+        echo "TAPO[$sg]: 电池白名单（$var @ $b）"
+        return 0
+      fi
+    done
+    [ "$try" = "1" ] && sleep 3   # 首次未命中：弹窗可能尚未入 a11y 树，等 3 秒重试
+  done
+  return 1
+}
 # 必验点击：找不到记段红（命中节点文本入日志，Run#52 实锤：坐标重合时无法分辨命中对象）
 tap(){
   local sg=$1 want=$2 wait=${3:-2}
@@ -493,9 +512,8 @@ book_short_or_first S6
 [ "$BOOKED" = "1" ] || red S6 "无可预约档（真实时间无未播档，不拨钟）"
 # Run#47 实锤：预约点击生效（截图见已预约）但随后 dump 全陈旧——预约落账走账本+前台服务，UI 线程忙时 a11y 树滞后，先等稳再验
 sleep 5
-# 首次预约可能弹电池白名单系统弹窗，先允许回应用
-dump; BAT=$(python3 scripts/tapfind.py "ALLOW" 2>/dev/null || python3 scripts/tapfind.py "允许" 2>/dev/null || true)
-if [ -n "$BAT" ]; then adb shell input tap $BAT; sleep 2; echo "TAPO[S6]: 电池白名单"; fi
+# 首次预约可能弹电池白名单系统弹窗，先允许回应用（大小写变体兜底见 battery_allow）
+battery_allow S6 || true
 tapo S6 "已预约" 2; shot 07b-guide-booked
 # Run#48 实锤：「录制任务」入口在主页顶栏，当前停在节目单页 → MISS。先返回主页再进录制任务
 # Run#49238506135 实锤：单次返回可能仍在节目单或应用被回收——拉起应用+返回主页+多轮重试
@@ -546,9 +564,12 @@ evd S6
 # ---------- S7 播放页：进台·真实拉流起播·退出·重复进台 ----------
 seg_S7(){
 seg S7 "播放页：进台·真实拉流起播·退出·重复进台"
+# Run#49295239489 实锤：S6 首次预约触发的电池白名单弹窗若漏处理，会占前台致点台全点空（退后台/退出实锤）
+battery_allow S7 || true
 # Run#61 实锤：静置后壳可能被冻结（点台无响应假死），进台前强制回前台
 adb shell monkey -p com.taotv.shell -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1 || true
 sleep 2
+battery_allow S7 || true
 # 真实拉流起播断言（2026-12-10 老板令「谁告诉你覆盖不到的」→ Run#57 实锤分层）：
 # 2026-12-11 沙箱复核推翻「海外无票」：取票 iretcode=0（livepid 用对即出票，Run#57 系 livepid 用错），
 # 海外可出票可拉流——黄层只代表「取票链路活但首帧未观察到」，不再断言海外无票。断言分两层不造假：
@@ -682,8 +703,7 @@ if [ -z "$STIME" ] && [ "$S8_HAS" != "yes" ]; then
     dump; tapo S8 "☰" 6
   done
   [ "$BOOKED" = "1" ] || { red S8 "无可预约档（任务页无卡且节目单两轮仍无）"; evd S8; return 0; }
-  dump; BAT=$(python3 scripts/tapfind.py "ALLOW" 2>/dev/null || python3 scripts/tapfind.py "允许" 2>/dev/null || true)
-  if [ -n "$BAT" ]; then adb shell input tap $BAT; sleep 2; echo "TAPO[S8]: 电池白名单"; fi
+  battery_allow S8 || true
   # 预约落账验证（Run#48723166018 实锤：预约被拒页面无变化；Run#48730535610 实锤：测试码率 1Mbps 仍报
   # 「预约未落账」——疑 a11y 树滞后假阴性或「时间冲突」toast 未捕获）。三层判据不造假：
   # ① UI「已预约」态；② toast 文案（空间不足/时间冲突/未选目录）；③ 账本 rec_tasks.json 权威判据
