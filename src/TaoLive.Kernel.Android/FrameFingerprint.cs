@@ -92,12 +92,25 @@ public sealed class FrameFingerprint : Java.Lang.Object, global::Android.Graphic
                 _head++;
                 _firstFrameSeen = true;
             }
+            // 一次性帧闩（激活沿空窗修复批 2026-12-14）：寻位后等下一帧解出来再换屏用；
+            // 有闩先触发再清，幂等无害
+            var latch = _nextFrameLatch;
+            if (latch is not null)
+            {
+                _nextFrameLatch = null;
+                try { latch(); } catch { }
+            }
         }
         catch
         {
             _failed = true; // 一次失败即降级：帧指纹缺位走兜底，不循环报错
         }
     }
+
+    private Action? _nextFrameLatch;   // 一次性帧闩（寻位就绪等待用）
+
+    /// <summary>挂一次性帧闩：下一帧解出来（GL 管线在班）时触发。寻位就绪等待用，管线缺位=闩不触发交超时兜底。</summary>
+    public void ArmNextFrameLatch(Action latch) => _nextFrameLatch = latch;
 
     /// <summary>取最近 n 帧指纹（旧→新序）。</summary>
     public long[] SnapshotRecent(int n)

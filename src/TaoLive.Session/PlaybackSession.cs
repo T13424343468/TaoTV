@@ -1020,10 +1020,18 @@ public sealed class PlaybackSession : IPlaybackSession
             // 先对后播（先对后播批 2026-12-09）：对准寻位挂账前置到激活沿之前——挂账由内核落预装
             // 实例（激活沿同步落位），出画即在对准位置。跨源指纹对上=按实测偏移回退（比 PDT 估算准）；
             // 否则沿 PDT 窗口/水位回退口径。负偏移（新源落后）直播无法前进，交 PDT 口径
+            // 激活沿空窗修复批（2026-12-14，老板令）：要寻位就先把就绪沿挂上——寻位落位后等新位置
+            // 首帧解出来（限时 800ms 兜底）再换屏，旧画面撑到新画面就绪，激活沿零空窗；
+            // 超时或内核不支持=现状口径不挡换屏。仅预解激活态挂就绪沿（现场预装未开解等不到）
+            bool willSeek = (crossOffsetMs is { } f2 && f2 > 0) || alignOffsetMs > 0 || alignBackMs > 0;
+            var readyKernel = willSeek && _preDecodeActive ? _kernel as IPreloadSeekReadyKernel : null;
+            readyKernel?.ArmPreloadSeekReady();
             if (crossOffsetMs is { } fpOff && fpOff > 0)
                 await SeekAlignedAsync(null, fpOff).ConfigureAwait(false);
             else
                 await SeekAlignedAsync(alignOffsetMs, alignBackMs).ConfigureAwait(false);
+            if (readyKernel is not null)
+                await readyKernel.WaitForPreloadSeekReadyAsync(800, CancellationToken.None).ConfigureAwait(false);
             if (!await pre.ActivatePreloadedAsync(CancellationToken.None).ConfigureAwait(false))
             {
                 await pre.DiscardPreloadedAsync().ConfigureAwait(false);

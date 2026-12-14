@@ -100,6 +100,19 @@ public interface IPositionSeekKernel
 }
 
 /// <summary>
+/// 预装寻位就绪等待（激活沿空窗修复批 2026-12-14，老板拍板）：寻位提前到激活前落位，
+/// 等新位置首帧解出来再换屏——旧画面撑到新画面就绪，激活沿零空窗。内核不支持此能力时
+/// 会话层沿现状口径（挂账激活沿落位，激活沿解码空窗兜底），不挡换屏。
+/// </summary>
+public interface IPreloadSeekReadyKernel
+{
+    /// <summary>挂就绪闩（寻位前调，防就绪沿抢跑）。幂等：重复挂覆盖旧闩。</summary>
+    void ArmPreloadSeekReady();
+    /// <summary>等预装在新位置解出首帧；超时/未挂闩返回 false（交激活沿兜底，不挡换屏）。</summary>
+    Task<bool> WaitForPreloadSeekReadyAsync(int timeoutMs, CancellationToken ct);
+}
+
+/// <summary>
 /// 解码帧账能力（状态循环判定输入，老板 2026-12-11 令「状态＋循环判定」）：内核累计出帧数。
 /// 会话层状态循环每拍读差值判「帧在不在跳」。安卓内核逐帧自增；Win 内核 MF 无逐帧回调，
 /// 以播放位置推进拍代账（12-11 令「Win 补帧账」落口径，差值判活语义一致）。

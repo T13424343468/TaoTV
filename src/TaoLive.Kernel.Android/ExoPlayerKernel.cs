@@ -31,7 +31,7 @@ namespace TaoLive.Kernel.Android;
 /// 引擎挂点（AI 版基线纠偏批 2026-12-03，老板令「拿历史版本去做」）：宿主注入 VideoSinkFactory 时，
 /// 解码输出经引擎管线（AI 优化→音画质收尾→上屏）；工厂未注入/挂点失败/失活=直出，播放永不被引擎挡住。
 /// </summary>
-public sealed class ExoPlayerKernel : KernelBase, IPlayerKernel, IPlayerKernelExtensions, IPreloadCapableKernel, IPlaybackSpeedKernel, IPositionSeekKernel, IDecoderCapacity, IVideoSinkDiagnostics, IFingerprintCapableKernel, IPreloadDecodeControlKernel, ISourceLadderKernel, IFrameAccountKernel, IDisposable
+public sealed class ExoPlayerKernel : KernelBase, IPlayerKernel, IPlayerKernelExtensions, IPreloadCapableKernel, IPlaybackSpeedKernel, IPositionSeekKernel, IDecoderCapacity, IVideoSinkDiagnostics, IFingerprintCapableKernel, IPreloadDecodeControlKernel, ISourceLadderKernel, IFrameAccountKernel, IPreloadSeekReadyKernel, IDisposable
 {
     private readonly Context _context;
     private readonly Handler _main = new Handler(Looper.MainLooper!);
@@ -981,6 +981,35 @@ public sealed class ExoPlayerKernel : KernelBase, IPlayerKernel, IPlayerKernelEx
         _pendingSeekMs = 0;
     }
 
+    // —— 预装寻位就绪等待（激活沿空窗修复批 2026-12-14，老板拍板）———————————————————
+    // 寻位提前到激活前落位：等新位置首帧解出来（Ready 沿或帧闩）再换屏，旧画面撑到新画面就绪，
+    // 激活沿零空窗。超时/管线缺位交激活沿兜底（现状口径），不挡换屏。
+
+    private TaskCompletionSource<bool>? _preSeekReadyTcs;   // 寻位就绪等待账（挂闩到触发/超时）
+
+    /// <summary>挂就绪闩（寻位前调，防就绪沿抢跑）：Ready 沿与帧闩双信号任一先到即算就绪。</summary>
+    public void ArmPreloadSeekReady()
+    {
+        _preSeekReadyTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        try { _preFrameFp?.ArmNextFrameLatch(OnPreloadSeekReady); } catch { }
+    }
+
+    /// <summary>就绪沿（Forwarder Ready 沿/帧闩）：触发等待账，幂等。</summary>
+    internal void OnPreloadSeekReady() => _preSeekReadyTcs?.TrySetResult(true);
+
+    /// <summary>等预装在新位置解出首帧；超时/未挂闩返回 false（交激活沿兜底，不挡换屏）。</summary>
+    public async Task<bool> WaitForPreloadSeekReadyAsync(int timeoutMs, CancellationToken ct)
+    {
+        var tcs = _preSeekReadyTcs;
+        if (tcs is null) return false;
+        try
+        {
+            var done = await Task.WhenAny(tcs.Task, Task.Delay(timeoutMs, ct)).ConfigureAwait(false);
+            return done == tcs.Task && tcs.Task.Result;
+        }
+        finally { if (ReferenceEquals(_preSeekReadyTcs, tcs)) _preSeekReadyTcs = null; }
+    }
+
     /// <summary>落位挂账寻位（主线程）：窗口偏移按清单窗口头直接落；位置回退按当时播放位置落。
     /// 位置未就绪（TIME_UNSET）保留挂账等下次就绪沿；落位即清账，失败也清账不重试（现状位置兜底）。
     /// 目标实例（先对后播批 2026-12-09，老板令「播几秒又突然退回去播」）：显式指定打指定实例；
@@ -1555,7 +1584,14 @@ public sealed class ExoPlayerKernel : KernelBase, IPlayerKernel, IPlayerKernelEx
 
         public void OnPlaybackStateChanged(int playbackState)
         {
-            if (IsPreload) return;   // 预装载期状态不进会话：主实例状态机不受第二实例扰动
+            if (IsPreload)
+            {
+                // 预装寻位就绪沿（激活沿空窗修复批 2026-12-14）：寻位后回到 Ready=新位置可解，
+                // 交会话层等待账；状态本身照旧不进会话
+                if (playbackState == BasePlayer.InterfaceConsts.StateReady)
+                    _owner.OnPreloadSeekReady();
+                return;   // 预装载期状态不进会话：主实例状态机不受第二实例扰动
+            }
             _owner.RefreshBufferedSnapshot();
             switch (playbackState)
             {
