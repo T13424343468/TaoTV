@@ -134,6 +134,7 @@ public static class TsRemuxer
             muxer = new MediaMuxer(outPath, MuxerOutputType.Mpeg4);
             if (videoFmt is not null) muxVideo = muxer.AddTrack(videoFmt);
             if (audioFmt is not null) muxAudio = muxer.AddTrack(audioFmt);
+            muxer.Start();
         }
 
         offsetUs = NextOffsetUs(maxPtsUs, ext.SampleTime, offsetUs);
