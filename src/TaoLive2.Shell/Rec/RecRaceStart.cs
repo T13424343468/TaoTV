@@ -67,7 +67,11 @@ public static class RecRaceStart
     private static async Task<Winner?> RacerAsync(SourceInfo src, string label, ITicketGate tickets,
         long channelId, CancellationToken ct, Action<string> trace)
     {
-        var url = await tickets.ResolveAsync(src, channelId, ct).ConfigureAwait(false);
+        // 独立取票（2026-12-14 云测 run 49201339751 实锤：竞速走共享口径命中播放会话旧票——
+        // S7 播放 03:03 取的票 svrtime 原样出现在 13 分钟后 S8 起录，CDN 按 svrtime 验签拒分片
+        // 403，录制 100 秒零落账；缓存新政「命中不看年龄」对无寿命字段票永不过期，旧票一直放行）。
+        // 竞速路一律独立取票不读共享账：各取各的新鲜票，坏票该路自己重取，死一路不牵连别路。
+        var url = await tickets.ResolveIndependentAsync(src, channelId, ct).ConfigureAwait(false);
         if (string.IsNullOrEmpty(url)) { trace($"[竞速] {label} 取票空，出局"); return null; }
         // 钉档就绪检查（口径不变：主清单可达且变体可解析才算就绪）；冠军带原始地址——
         // 录制端按变体阶梯起录（Run#49003662736 实锤：钉档分片 404 时可同源降档，钉档≠唯一档）

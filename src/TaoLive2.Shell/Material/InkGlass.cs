@@ -11,7 +11,10 @@ namespace TaoLive2.Shell.Material;
 /// 深色播放页面板（水墨玻璃）随直播播放整体搬入，不在壳层重复实现。
 /// 双主题（2026-12-09 老板令「主题直接用图标和软件名切换，黑色主题软件名白白字，白色主题软件名变黑字」）：
 /// 壳页面浅色=瓷釉黑字、深色=水墨深底白字；顶栏 TaoTV 名字+图标点击切换，偏好落盘，重建即全套换装。
-/// 播放页保持深色水墨不动（视频面深色合理，改动范围已向老板说明）。
+/// 播放页三区原则（2026-12-14 配色规范定稿，权威口径=TaoTV配色规范定稿页）：面板区（控制条/
+/// 抽屉/画质弹层）跟 shell_dark 换装；黑区（视频 letterbox、常驻读数、跑马灯、页头读数、加载态、
+/// 失败终态、toast）永远深色口径——纸白 #F2F2F0 文字+暗影，由播放侧 TextOnVideoDark/
+/// ApplyReadabilityShadowOnVideo 令牌收口，不随 shell_dark 翻转。
 /// </summary>
 public static class InkGlass
 {

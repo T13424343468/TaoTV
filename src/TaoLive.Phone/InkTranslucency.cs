@@ -98,7 +98,9 @@ public static class InkTranslucency
     /// <summary>收藏星/当前源强调金：深色亮金（深底醒目），浅色与壳层 Gold 同源 #8F6B1F（白底对比足）。</summary>
     public static string StarColor => _dark ? "#F0C563" : "#8F6B1F";
 
-    /// <summary>健康点检测中/未探灰：深色浅灰、浅色加深（白底浅灰点看不清）。</summary>
+    /// <summary>状态圆点闲置色：双主题随动（深 #B5C4D0 / 浅 #7A8794）——列表页健康点坐瓷底区
+    /// （三区原则①）跟主题换装，浅色白底深灰点才看得清（2026-12-09 看得清令）。播放页黑区圆点
+    /// 不用本令牌：黑区恒深色口径（三区原则③），GateDotColor 处固定深档值。</summary>
     public static string DotIdleColor => _dark ? "#B5C4D0" : "#7A8794";
 
     /// <summary>日志时间戳灰：双主题随动，与壳层 Ink3 同源（深 #8E8E8A / 浅 #767676）。</summary>
@@ -362,6 +364,17 @@ public static class InkTranslucency
         if (!_dark) { tv.SetShadowLayer(0f, 0f, 0f, Color.Transparent); return; }
         tv.SetShadowLayer(2f, 0, 1f, Color.Argb(180, 0x1A, 0x1F, 0x24));
     }
+
+    /// <summary>坐黑区的常驻文字（2026-12-14 真机实锤：浅色档 TextPrimary=#1A1A1A 落画面纯黑区
+    /// 几乎不可见——播放页黑区读数/加载文案/失败终态/toast 同坑）。固定深色档口径不随 shell_dark
+    /// 翻转：低亮度纯白/纸白 #F2F2F0，与深色档 TextPrimary 同源。</summary>
+    public static Color TextOnVideoDark(Context ctx) =>
+        IsLowBrightness(ctx) ? Color.White : Color.Argb(255, 0xF2, 0xF2, 0xF0);
+
+    /// <summary>坐黑区文字的影子：固定深色档口径（浅字落黑区靠暗影托边，浅色主题下同用，
+    /// 不撤影——撤影后浅字贴黑区无对比兜底）。</summary>
+    public static void ApplyReadabilityShadowOnVideo(TextView tv)
+        => tv.SetShadowLayer(2f, 0, 1f, Color.Argb(180, 0x1A, 0x1F, 0x24));
 
     /// <summary>焦点/确认效果层：极淡底 + 细边框圆角（统一一套，面板行/按钮全局复用）。</summary>
     public static GradientDrawable FocusDrawable()

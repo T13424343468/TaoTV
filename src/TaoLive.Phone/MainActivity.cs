@@ -1480,8 +1480,8 @@ public partial class MainActivity : Activity
             Gravity = GravityFlags.Center,
             TextSize = UiScale.Title,
         };
-        _loadingText.SetTextColor(InkTranslucency.TextPrimary(this));
-        InkTranslucency.ApplyReadabilityShadow(_loadingText);
+        _loadingText.SetTextColor(InkTranslucency.TextOnVideoDark(this));
+        InkTranslucency.ApplyReadabilityShadowOnVideo(_loadingText);
         _loadingPanel.AddView(_loadingText, new FrameLayout.LayoutParams(-2, -2)
         {
             Gravity = GravityFlags.Center,
@@ -1495,8 +1495,8 @@ public partial class MainActivity : Activity
         _emptyPill = new LinearLayout(this) { Orientation = Orientation.Vertical };
         _emptyPill.SetGravity(GravityFlags.Center);
         _emptyLeft = new TextView(this) { TextSize = UiScale.Title, Gravity = GravityFlags.Center }; // 与加载文案同字号
-        _emptyLeft.SetTextColor(InkTranslucency.TextPrimary(this));
-        InkTranslucency.ApplyReadabilityShadow(_emptyLeft);
+        _emptyLeft.SetTextColor(InkTranslucency.TextOnVideoDark(this));
+        InkTranslucency.ApplyReadabilityShadowOnVideo(_emptyLeft);
         _emptyLeft.SetMaxLines(2); // 退级提示附加行进第二行，常态单行
         _emptyLeft.Ellipsize = TextUtils.TruncateAt.End;
         _emptyPill.AddView(_emptyLeft, new LinearLayout.LayoutParams(-2, -2));
@@ -2631,7 +2631,8 @@ public partial class MainActivity : Activity
     {
         GateDotState.Opened => "#7ED182",  // 列表页同款绿
         GateDotState.Faulted => "#E97F7F", // 列表页同款红
-        _ => InkTranslucency.DotIdleColor,   // 12-11 看不清令：改主题随动（列表页 2026-12-09 看得清令同口径，浅色白底浅灰点看不清）
+        _ => "#B5C4D0",   // 黑区圆点闲置恒深色档（2026-12-14 配色规范三区原则③：黑区语义色不随
+                          // shell_dark 翻转；列表页健康点坐瓷底区才跟主题，见 DotIdleColor 双档）
     };
 
     /// <summary>水位文案挂圆点（列表页同款「●」+着色）：圆点占首字符，正文跟后（竖屏横排口径）。
@@ -2839,16 +2840,16 @@ public partial class MainActivity : Activity
         {
             Gravity = GravityFlags.Center,
         };
-        _persistentReadoutText.SetTextColor(InkTranslucency.TextPrimary(this));
-        InkTranslucency.ApplyReadabilityShadow(_persistentReadoutText);
+        _persistentReadoutText.SetTextColor(InkTranslucency.TextOnVideoDark(this));
+        InkTranslucency.ApplyReadabilityShadowOnVideo(_persistentReadoutText);
         _readoutColumns.AddView(_persistentReadoutText, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent));
         _persistentReadoutText2 = new TextView(this)
         {
             Gravity = GravityFlags.Center,
         };
-        _persistentReadoutText2.SetTextColor(InkTranslucency.TextPrimary(this));
-        InkTranslucency.ApplyReadabilityShadow(_persistentReadoutText2);
+        _persistentReadoutText2.SetTextColor(InkTranslucency.TextOnVideoDark(this));
+        InkTranslucency.ApplyReadabilityShadowOnVideo(_persistentReadoutText2);
         var col2Lp = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent);
         col2Lp.LeftMargin = UiScale.Px(4); // 两列间距收窄（老板 12-02 令：横屏黑区窄，10dp→4dp 保两列都进黑区）
@@ -2872,8 +2873,8 @@ public partial class MainActivity : Activity
         dotLp.BottomMargin = UiScale.Dp(3);
         _readoutLeft.AddView(_readoutDot, dotLp);
         _readoutQualityText = new TextView(this) { Gravity = GravityFlags.Center };
-        _readoutQualityText.SetTextColor(InkTranslucency.TextPrimary(this));
-        InkTranslucency.ApplyReadabilityShadow(_readoutQualityText);
+        _readoutQualityText.SetTextColor(InkTranslucency.TextOnVideoDark(this));
+        InkTranslucency.ApplyReadabilityShadowOnVideo(_readoutQualityText);
         _readoutLeft.AddView(_readoutQualityText, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent));
         // 挖孔占位（老板 2026-12-05 15:1x 令拍板「孔作分隔符」）：横屏左黑区=绿点行+画质行+挖孔+帧率行，
@@ -2882,8 +2883,8 @@ public partial class MainActivity : Activity
         _readoutLeft.AddView(_readoutHoleSpacer, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WrapContent, 0));
         _readoutFpsText = new TextView(this) { Gravity = GravityFlags.Center };
-        _readoutFpsText.SetTextColor(InkTranslucency.TextPrimary(this));
-        InkTranslucency.ApplyReadabilityShadow(_readoutFpsText);
+        _readoutFpsText.SetTextColor(InkTranslucency.TextOnVideoDark(this));
+        InkTranslucency.ApplyReadabilityShadowOnVideo(_readoutFpsText);
         _readoutLeft.AddView(_readoutFpsText, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent));
         _readoutLeft.Visibility = ViewStates.Gone;
@@ -4702,8 +4703,8 @@ public partial class MainActivity : Activity
         _toast.Visibility = ViewStates.Invisible;
 
         _toastLeft = new TextView(this) { TextSize = UiScale.Item };
-        _toastLeft.SetTextColor(InkTranslucency.TextPrimary(this));
-        InkTranslucency.ApplyReadabilityShadow(_toastLeft);
+        _toastLeft.SetTextColor(InkTranslucency.TextOnVideoDark(this));
+        InkTranslucency.ApplyReadabilityShadowOnVideo(_toastLeft);
         _toastLeft.SetMaxLines(2); // vc116⑫：胶囊最多两行自适应（单行截断退场），超长仍走省略号
         _toastLeft.Ellipsize = TextUtils.TruncateAt.End;
         _toast.AddView(_toastLeft, new LinearLayout.LayoutParams(-2, -2));
@@ -4712,8 +4713,8 @@ public partial class MainActivity : Activity
         _toast.AddView(_toastGap, new LinearLayout.LayoutParams(0, 1));
 
         _toastRight = new TextView(this) { TextSize = UiScale.Item, Visibility = ViewStates.Gone }; // vc138 老板令：绕孔拆段后左右同句文案，样式必须完全一致（字号/颜色跟左段）
-        _toastRight.SetTextColor(InkTranslucency.TextPrimary(this));
-        InkTranslucency.ApplyReadabilityShadow(_toastRight);
+        _toastRight.SetTextColor(InkTranslucency.TextOnVideoDark(this));
+        InkTranslucency.ApplyReadabilityShadowOnVideo(_toastRight);
         _toastRight.SetMaxLines(2); // vc126 老板令：绕孔排布后右段也吃两行（长文案加高变两行）
         _toastRight.Ellipsize = TextUtils.TruncateAt.End;
         _toast.AddView(_toastRight, new LinearLayout.LayoutParams(-2, -2));

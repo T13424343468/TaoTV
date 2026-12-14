@@ -420,7 +420,7 @@ public class MainActivity : Activity
             bool toDark = !InkGlass.IsDark;
             InkGlass.SetDark(this, toDark);
             ShowToast(this, toDark ? "已切换深色主题" : "已切换浅色主题");
-            Recreate(); // 页面建树时取色：整体重建即全套换装（播放页深色水墨不动）
+            Recreate(); // 页面建树时取色：整体重建即全套换装（播放页三区原则：面板区跟主题、黑区恒深色口径，见 InkGlass.cs 头注）
         };
         top.AddView(brand);
         var space = new View(this);
