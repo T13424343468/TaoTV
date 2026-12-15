@@ -2311,7 +2311,10 @@ public partial class MainActivity : Activity
             // 2026-12-10 老板令改口径：K 制按短边定档（1080→1K、1440→2K、2160→4K、4320→8K）；
             // 短边 <1080 仍按 P 制（888P/720P）（电视端同步手机）
             string res = w > 0 ? ResLabel(Math.Max(w, h), Math.Min(w, h)) : "";
-            string fr = fps > 0 ? ((int)Math.Round(fps)).ToString(System.Globalization.CultureInfo.InvariantCulture) + "FPS" : "";
+            // 软硬解标识（2026-12-15 选路令，晚改口：分隔符统一用圆点与读数其余段一致）：帧率段后追加 ·HW/·SW；解码器未初始化不加后缀
+            bool? decSw = (_processKernel as TaoLive.Kernel.Android.ExoPlayerKernel)?.VideoDecoderIsSoftware;
+            string decTag = decSw is null ? "" : (decSw.Value ? "·SW" : "·HW");
+            string fr = fps > 0 ? ((int)Math.Round(fps)).ToString(System.Globalization.CultureInfo.InvariantCulture) + "FPS" + decTag : "";
             string core = res.Length == 0 ? fr : (fr.Length == 0 ? res : $"{res}·{fr}");
             return core.Length == 0 ? "—" : core;
         }

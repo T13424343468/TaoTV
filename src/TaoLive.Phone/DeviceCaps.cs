@@ -46,6 +46,13 @@ public static class DeviceCaps
     public static bool HwHevc { get; private set; }
     public static bool HwAv1 { get; private set; }
 
+    // —— 硬解可达帧率（2026-12-15 软硬解选路令）：指定分辨率下硬解可达帧率上限，0=未探到；
+    //    与内核 DecoderFpsProbe 同源同口径，选路判据与探测账共用 ——
+    public static int HwAvcFps1080 { get; private set; }
+    public static int HwHevcFps1080 { get; private set; }
+    public static int HwAvcFps2160 { get; private set; }
+    public static int HwHevcFps2160 { get; private set; }
+
     // —— 窗口形态 ——
     public static bool PipSupported { get; private set; }
     public static bool FreeformSupported { get; private set; }
@@ -80,6 +87,10 @@ public static class DeviceCaps
             HwAvc = prefs.GetBoolean("caps_hw_avc", false);
             HwHevc = prefs.GetBoolean("caps_hw_hevc", false);
             HwAv1 = prefs.GetBoolean("caps_hw_av1", false);
+            HwAvcFps1080 = prefs.GetInt("caps_hw_avc_fps1080", 0);
+            HwHevcFps1080 = prefs.GetInt("caps_hw_hevc_fps1080", 0);
+            HwAvcFps2160 = prefs.GetInt("caps_hw_avc_fps2160", 0);
+            HwHevcFps2160 = prefs.GetInt("caps_hw_hevc_fps2160", 0);
             PipSupported = prefs.GetBoolean("caps_pip", false);
             FreeformSupported = prefs.GetBoolean("caps_freeform", false);
             // 屏幕存档损坏（0 值）回落现采补档：能力表是铺屏底账，宁可补也不带病用
@@ -97,6 +108,14 @@ public static class DeviceCaps
                 if (string.IsNullOrEmpty(SoC)) SoC = fix.SoC;
                 if (string.IsNullOrEmpty(GpuRenderer)) GpuRenderer = fix.GpuRenderer;
                 Persist(prefs, fix);
+            }
+            // 硬解可达帧率空缺（2026-12-15 选路令新增维度，旧存档无此键）回落现采补档：选路判据底账，宁可补也不带病用
+            if ((HwAvc && HwAvcFps1080 == 0) || (HwHevc && HwHevcFps1080 == 0))
+            {
+                var fix = Capture(ctx);
+                if (HwAvc && HwAvcFps1080 == 0) { HwAvcFps1080 = fix.HwAvcFps1080; HwAvcFps2160 = fix.HwAvcFps2160; }
+                if (HwHevc && HwHevcFps1080 == 0) { HwHevcFps1080 = fix.HwHevcFps1080; HwHevcFps2160 = fix.HwHevcFps2160; }
+                PersistCurrent(prefs);
             }
             // 存档偏小补正（2026-12-05 令「全部用设备能力表」）：旧存档可能采到智能切换降档后的当前档位，
             // 比面板物理档小；补采物理档取大者落盘一次（能力表只认面板真值，宁可补也不带病用）
@@ -194,6 +213,10 @@ public static class DeviceCaps
             HwAvc = HwAvc,
             HwHevc = HwHevc,
             HwAv1 = HwAv1,
+            HwAvcFps1080 = HwAvcFps1080,
+            HwHevcFps1080 = HwHevcFps1080,
+            HwAvcFps2160 = HwAvcFps2160,
+            HwHevcFps2160 = HwHevcFps2160,
             PipSupported = PipSupported,
             FreeformSupported = FreeformSupported,
         });
@@ -267,6 +290,16 @@ public static class DeviceCaps
         }
         catch { /* 解码清单个别厂商读失败不致命：三硬解位保持 false，播放链路自有软解兜底 */ }
 
+        // 硬解可达帧率（2026-12-15 软硬解选路令）：与内核 DecoderFpsProbe 同源同口径，取各硬解码器上限
+        try
+        {
+            dto.HwAvcFps1080 = (int)Kernel.Android.DecoderFpsProbe.HardwareAchievableFps("video/avc", 1920, 1080);
+            dto.HwHevcFps1080 = (int)Kernel.Android.DecoderFpsProbe.HardwareAchievableFps("video/hevc", 1920, 1080);
+            dto.HwAvcFps2160 = (int)Kernel.Android.DecoderFpsProbe.HardwareAchievableFps("video/avc", 3840, 2160);
+            dto.HwHevcFps2160 = (int)Kernel.Android.DecoderFpsProbe.HardwareAchievableFps("video/hevc", 3840, 2160);
+        }
+        catch { /* 探测失败不致命：四帧率位保持 0（未知），选路判据对 0 保守放行硬解 */ }
+
         try
         {
             var pm = ctx.PackageManager!;
@@ -299,6 +332,10 @@ public static class DeviceCaps
         e.PutBoolean("caps_hw_avc", d.HwAvc);
         e.PutBoolean("caps_hw_hevc", d.HwHevc);
         e.PutBoolean("caps_hw_av1", d.HwAv1);
+        e.PutInt("caps_hw_avc_fps1080", d.HwAvcFps1080);
+        e.PutInt("caps_hw_hevc_fps1080", d.HwHevcFps1080);
+        e.PutInt("caps_hw_avc_fps2160", d.HwAvcFps2160);
+        e.PutInt("caps_hw_hevc_fps2160", d.HwHevcFps2160);
         e.PutBoolean("caps_pip", d.PipSupported);
         e.PutBoolean("caps_freeform", d.FreeformSupported);
         e.Apply();
@@ -323,6 +360,10 @@ public static class DeviceCaps
         HwAvc = d.HwAvc;
         HwHevc = d.HwHevc;
         HwAv1 = d.HwAv1;
+        HwAvcFps1080 = d.HwAvcFps1080;
+        HwHevcFps1080 = d.HwHevcFps1080;
+        HwAvcFps2160 = d.HwAvcFps2160;
+        HwHevcFps2160 = d.HwHevcFps2160;
         PipSupported = d.PipSupported;
         FreeformSupported = d.FreeformSupported;
     }
@@ -346,6 +387,10 @@ public static class DeviceCaps
         public bool HwAvc;
         public bool HwHevc;
         public bool HwAv1;
+        public int HwAvcFps1080;
+        public int HwHevcFps1080;
+        public int HwAvcFps2160;
+        public int HwHevcFps2160;
         public bool PipSupported;
         public bool FreeformSupported;
     }

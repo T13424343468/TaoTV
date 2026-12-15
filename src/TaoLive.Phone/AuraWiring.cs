@@ -67,6 +67,8 @@ public static class AuraWiring
             TaoLive.Session.SessionTrace.Sink?.Invoke(
                 $"[Aura] 能力账：SoC={DeviceCaps.SoC} GPU={DeviceCaps.GpuRenderer} 核={DeviceCaps.Cores} " +
                 $"内存={DeviceCaps.RamTotalMb}MB 硬解avc={DeviceCaps.HwAvc} hevc={DeviceCaps.HwHevc} av1={DeviceCaps.HwAv1} " +
+                $"可达帧率avc1080={DeviceCaps.HwAvcFps1080} hevc1080={DeviceCaps.HwHevcFps1080} " +
+                $"avc2160={DeviceCaps.HwAvcFps2160} hevc2160={DeviceCaps.HwHevcFps2160} " +
                 $"刷新={DeviceCaps.RefreshRate} 网络={DeviceCaps.NetworkType} 加工线程={DeviceCaps.FxThreads}");
             // 内核日志双通道接线（2026-12-05 17:0x 埋点令）：内核原走 logcat，会话日志流看不见。
             // 接在开关判前：直出态（引擎关）内核挂面/闸门沿同样要进日志流，时间线才串得起来。
