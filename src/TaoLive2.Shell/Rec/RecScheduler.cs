@@ -190,8 +190,9 @@ public sealed class RecScheduler
                 var albumHandle = storage.EnsureAlbum(t.Album);
                 // 竞速起录（老板 2026-12-11 令「录制能用的好机制可以直接用：双网协同、三备竞速，
                 // 但最终留片必须单源」）：每批 ≤3 源并行试连（取票→钉档→清单就绪），谁先就绪谁独占
-                // 录制，其余路即撤；冠军锁源录到停，中途源死保留已录部分不换源（留片单源铁律）。
-                // 批次换源只发生在「一帧未录」阶段：批次全败或冠军起录即败换下一批。
+                // 录制，其余路即撤；冠军锁源录到停，任一时刻留片只来自单源不混片。
+                // 批次换源两处：「一帧未录」阶段批次全败或冠军起录即败换下一批；录制中途锚定源持续
+                // 无新分片由 reraceAsync 重竞速整段切换（Run#49486260860 实锤，已录部分保留缺口如实）。
                 var (ordered, channelId) = await ResolveSourcesAsync(t, cts.Token).ConfigureAwait(false);
                 var tickets = AppHost.Services.GetRequiredService<ITicketGate>();
                 Exception? last = null;
@@ -212,15 +213,35 @@ public sealed class RecScheduler
                         {
                             var headers = ParseHeaders(winner.Source.Headers);
                             var recorder = new HlsRecorder(storage, albumHandle, headers, Trace);
-                            // 同源重取票口（Run#49328000895 实锤：svrtime 签名票约 5 分钟过期，冠军锁源后
+                            // 同源重取票口按源绑定（Run#49328000895 实锤：svrtime 签名票约 5 分钟过期，冠军锁源后
                             // 死磕同一票址 403 到节目窗收口，50 分钟节目只录 342 秒——录制中清单连续拉不到
-                            // 时同源重取新票续录，换票不换源，留片单源铁律不变；独立取票不读共享账口径不变）
-                            async Task<string> RefreshTicketAsync()
+                            // 时同源重取新票续录，换票不换源，留片单源铁律不变；独立取票不读共享账口径不变；
+                            // 中途换源后重取票口随新冠军重绑，防旧源票口把会话拉回死源）
+                            Func<Task<string>> MakeRefresher(SourceInfo src) => () => RefreshTicketForAsync(src);
+                            async Task<string> RefreshTicketForAsync(SourceInfo src)
                             {
-                                var fresh = await tickets.ResolveIndependentAsync(winner.Source, channelId, cts.Token)
+                                var fresh = await tickets.ResolveIndependentAsync(src, channelId, cts.Token)
                                     .ConfigureAwait(false);
                                 if (string.IsNullOrEmpty(fresh)) throw new IOException("同源重取票空地址");
                                 return fresh;
+                            }
+                            // 中途重竞速口（Run#49486260860 实锤：中转源录 13.5 分钟后分片死，原口径
+                            // 「换票不换源」干等 37 分钟到收口只录 27%——锚定源持续无新分片时重竞速换健康源
+                            // 整段切换；竞速分片级验证天然淘汰死源，池先剔除当前源防原样选回）
+                            async Task<(string, IReadOnlyDictionary<string, string>?, Func<Task<string>>)?> ReraceAsync(CancellationToken rct)
+                            {
+                                var pool = ordered.Where(s => !ReferenceEquals(s, winner.Source)).ToList();
+                                if (pool.Count == 0) pool = ordered.ToList();
+                                for (int batchStart = 0; batchStart < pool.Count; batchStart += RecRaceStart.BatchSize)
+                                {
+                                    var batch = pool.Skip(batchStart).Take(RecRaceStart.BatchSize).ToList();
+                                    Trace("[录制] 中途重竞速：换一批源并行试连（锚定源持续无新分片）");
+                                    var w = await RecRaceStart.RaceAsync(batch, tickets, channelId, rct, Trace)
+                                        .ConfigureAwait(false);
+                                    if (w is not null)
+                                        return (w.MediaUrl, ParseHeaders(w.Source.Headers), MakeRefresher(w.Source));
+                                }
+                                return null;
                             }
                             var lastPersistedMin = -1L;   // 实时进度落账节流游标（显示分钟粒度）
                             var (product, bitrate, recordedSec, remuxOk, remuxErr) = await recorder.RecordAsync(winner.MediaUrl, t.StartEpoch, t.EndEpoch, cts.Token,
@@ -248,7 +269,8 @@ public sealed class RecScheduler
                                         ledger.Persist();
                                     }
                                 },
-                                refreshMediaUrl: RefreshTicketAsync).ConfigureAwait(false);
+                                refreshMediaUrl: MakeRefresher(winner.Source),
+                                reraceAsync: ReraceAsync).ConfigureAwait(false);
                             if (remuxOk)
                             {
                                 t.State = RecTaskEntity.Done;
