@@ -14,7 +14,7 @@ export DOTNET_gcServer=0
 cd "$REPO"
 OUT=/root/workspace/taolive-deliveries
 mkdir -p "$OUT"
-SHORT=6cdec22c
+SHORT=d839df36
 AAPT="$ANDROID_SDK/build-tools/34.0.0/aapt"
 
 build_tv() { # $1=rid(android-arm|android-arm64) $2=标签 $3=期望ABI(armeabi-v7a|arm64-v8a)
