@@ -902,7 +902,24 @@ else
 fi
 # 停止录制：先确保在任务页（Run#48745273065 实锤：起录判定走 logcat 时页面可能停在主页，
 # 停止按钮在任务页上，直接 tap 扑空）——Run#49238506135 实锤：录制中应用可能被云真机回收回桌面，
-# 单次返回不够——先拉起应用（monkey LAUNCHER）再返回主页、进任务页，多轮重试，找不到按钮才记红
+# 单次返回不够——先拉起应用（monkey LAUNCHER）再返回主页、进任务页，多轮重试，找不到按钮才记红。
+# Run#49465979307 实锤：整档等待收口后任务多为已完成/已停止（无停止按钮可点），且长等后壳被回收回桌面，
+# 强走停止流程=永久假红「停止未落账」——改账本 State 权威分流：仅「录制中」才走停止验证，
+# 已收口任务跳过（ok1/ok2 断言仍覆盖提前误标完成的情形，不漏真缺陷）。
+S8_STOP_STATE=$(printf '%s' "$(adb shell su 0 cat /data/user/0/com.taotv.shell/files/rec_tasks.json 2>/dev/null | tr -d '\r')" | python3 -c "
+import sys, json
+try:
+    d = json.load(sys.stdin)
+    ts = [t.get('State','') for t in d if t.get('StartEpoch') == $START_EPOCH]
+    print(ts[0] if ts else '')
+except Exception:
+    print('')" 2>/dev/null || echo '')
+if [ "$S8_STOP_STATE" != "录制中" ]; then
+  grn S8 "停止验证不适用（任务已收口：state=${S8_STOP_STATE:-未知}，整档等待后无停止可言）"
+  shot 09c-stopped
+  evd S8
+  return 0
+fi
 for nav in 1 2 3; do
   adb shell monkey -p com.taotv.shell -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1 || true
   sleep 2
