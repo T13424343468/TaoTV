@@ -473,7 +473,11 @@ public sealed class WebTicketDesk
 
         // 闸四修复（P2）：坏 URL 不再直接抛——TryCreate 失败按「未知主机」记账走失败路径，交自救
         var host = Uri.TryCreate(endpoint.Url, UriKind.Absolute, out var parsedUri) ? parsedUri.Host : "(bad-url)";
-        var cooled = InCooldown(endpoint.Url, DateTime.UtcNow);
+        // 冷却账只挡共享预热沿（2026-12-15 老板真机实锤：录制 25 秒一枪换票把接口打限频一次，
+        // 冷却翻倍滚到小时级，独立取票被快速失败挡死——竞速「取票空出局」整场循环，播放有缓存票
+        // 不查冷却账照常好使，同源不同命）。独立口径=竞速/录制换票的「到点必须干活」沿：
+        // 不再被冷却账快速失败挡死，照常打接口；失败仍记账（共享沿保护口径不变）。
+        var cooled = independent ? false : InCooldown(endpoint.Url, DateTime.UtcNow);
         if (cooled)
         {
             Reporter?.Invoke($"[取票] {host} 退避冷却中，快速失败交自救");

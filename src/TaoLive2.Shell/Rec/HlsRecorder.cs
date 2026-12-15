@@ -225,9 +225,11 @@ public sealed class HlsRecorder
                 }
 
                 // 主动换票（Run#49451162641 实锤：ysp 票 ~30 秒失効，被动等连败每轮空转 ~30 秒，
-                // 整档录录断断只攒 170/300 秒）：票龄 ≥25 秒即赶在失效前主动换新票，录制不留缝
+                // 整档录录断断只攒 170/300 秒）：票龄到限主动换新票，录制不留缝。
+                // 节流 25→60 秒（2026-12-15 老板真机实锤：25 秒一枪把接口打限频，冷却账翻倍
+                // 滚到小时级反锁死录制；60 秒仍在票寿内，密度减半消掉限频诱因）
                 if (playlistFailStreak == 0 && refreshMediaUrl is not null
-                    && DateTime.UtcNow - lastRefreshAttempt >= TimeSpan.FromSeconds(25))
+                    && DateTime.UtcNow - lastRefreshAttempt >= TimeSpan.FromSeconds(60))
                 {
                     await RefreshTicketInlineAsync("票龄到限主动").ConfigureAwait(false);
                 }

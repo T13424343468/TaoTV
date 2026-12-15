@@ -1556,12 +1556,21 @@ public class MainActivity : Activity
         card.AddView(Text($"{t.ChannelName} · {st:MM-dd HH:mm}-{et:HH:mm} · 预计 {FmtBytes(t.EstimateBytes())}", 12, InkGlass.Ink2));
         if (t.State is RecTaskEntity.Recording or RecTaskEntity.Trimming)
         {
-            // 进度口径：已录时长÷节目时长（裁剪中冻结在停录进度，附「正在裁剪」说明，不再黑箱）
-            int pct = (int)Math.Clamp(100.0 * t.RecordedSec / Math.Max(1, t.EndEpoch - t.StartEpoch), 0, 100);
+            // 进度口径（2026-12-15 老板令：一条两层）：绿层=录制进度（已录时长÷节目时长，逐分钟实时涨，
+            // 录 1 分钟显 1 分钟）；蓝层=合成进度（已合成÷已录，映射到同一条上，裁剪中增长）。
+            // 裁剪中绿层冻结在停录进度，蓝层在其上推进；录制中只有绿层。不再黑箱。
+            int pctRec = (int)Math.Clamp(100.0 * t.RecordedSec / Math.Max(1, t.EndEpoch - t.StartEpoch), 0, 100);
+            int pctCvt = t.State == RecTaskEntity.Trimming && t.RecordedSec > 0
+                ? (int)Math.Clamp(100.0 * t.TrimProgressSec / t.RecordedSec * pctRec, 0, pctRec)
+                : 0;
             var barBg = new LinearLayout(this) { Orientation = Orientation.Horizontal, Background = InkGlass.GlassPill(this, 4) };
-            var fill = new View(this) { Background = InkGlass.PrimaryPill(this, 4) };
-            barBg.AddView(fill, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MatchParent, pct));
-            barBg.AddView(new View(this), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MatchParent, 100 - pct));
+            if (pctCvt > 0)
+                barBg.AddView(new View(this) { Background = InkGlass.PrimaryPill(this, 4) },
+                    new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MatchParent, pctCvt));
+            if (pctRec > pctCvt)
+                barBg.AddView(new View(this) { Background = InkGlass.GreenPill(this, 4) },
+                    new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MatchParent, pctRec - pctCvt));
+            barBg.AddView(new View(this), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MatchParent, 100 - pctRec));
             var barLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, (int)InkGlass.Dp(this, 6));
             barLp.TopMargin = (int)InkGlass.Dp(this, 8);
             card.AddView(barBg, barLp);

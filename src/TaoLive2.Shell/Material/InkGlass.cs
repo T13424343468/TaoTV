@@ -156,6 +156,17 @@ public static class InkGlass
         return d;
     }
 
+    /// <summary>录制进度胶囊：绿渐变（任务页双层进度条的录制层，2026-12-15 老板令；与录制中状态标同色系）。</summary>
+    public static Drawable GreenPill(Context c, float cornerDp = 8f)
+    {
+        var d = new GradientDrawable(GradientDrawable.Orientation.TopBottom, new int[]
+        {
+            unchecked((int)0xFF3B9E4F), unchecked((int)0xFF2E7D32)
+        });
+        d.SetCornerRadius(Dp(c, cornerDp));
+        return d;
+    }
+
     /// <summary>玻璃顶栏：半透白（原型 .home-top/.phead/.menubar 口径）；深色主题=水墨半透深底。</summary>
     public static Drawable GlassBar(Context c)
     {
