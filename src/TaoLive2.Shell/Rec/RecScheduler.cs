@@ -237,8 +237,28 @@ public sealed class RecScheduler
                             Func<Task<string>> MakeRefresher(SourceInfo src) => () => RefreshTicketForAsync(src);
                             async Task<string> RefreshTicketForAsync(SourceInfo src)
                             {
-                                var fresh = await tickets.ResolveIndependentAsync(src, channelId, cts.Token)
-                                    .ConfigureAwait(false);
+                                // 换票双轨（2026-12-15 老板令「无论如何都要录制成功」）：独立优先（三备铁律口径），
+                                // 独立空/败退共享票兜底——独立口被限频时共享缓存票仍新鲜可用，录制不断粮；
+                                // 兜底票由录制会话锁域锚定＋分片验证把关，坏票走既有换票重试口径
+                                string? fresh = null;
+                                try
+                                {
+                                    fresh = await tickets.ResolveIndependentAsync(src, channelId, cts.Token)
+                                        .ConfigureAwait(false);
+                                }
+                                catch (OperationCanceledException) { throw; }
+                                catch { fresh = null; }
+                                if (string.IsNullOrEmpty(fresh))
+                                {
+                                    try
+                                    {
+                                        fresh = await tickets.ResolveAsync(src, channelId, cts.Token).ConfigureAwait(false);
+                                    }
+                                    catch (OperationCanceledException) { throw; }
+                                    catch { fresh = null; }
+                                    if (!string.IsNullOrEmpty(fresh))
+                                        Trace("[录制] 同源重取票：独立口空，共享票兜底");
+                                }
                                 if (string.IsNullOrEmpty(fresh)) throw new IOException("同源重取票空地址");
                                 return fresh;
                             }

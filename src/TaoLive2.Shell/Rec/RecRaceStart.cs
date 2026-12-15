@@ -74,14 +74,36 @@ public static class RecRaceStart
         // S7 播放 03:03 取的票 svrtime 原样出现在 13 分钟后 S8 起录，CDN 按 svrtime 验签拒分片
         // 403，录制 100 秒零落账；缓存新政「命中不看年龄」对无寿命字段票永不过期，旧票一直放行）。
         // 竞速路一律独立取票不读共享账：各取各的新鲜票，坏票该路自己重取，死一路不牵连别路。
+        // 共享票兜底（2026-12-15 老板令「无论如何都要录制成功」闭环审查缺口）：独立口被限频/抖动
+        // 整场全败而播放好使（Run#49497554063 同场实锤：独立口打限频时共享缓存票仍新鲜）——
+        // 独立空/败退共享票兜底，兜底票照样过分片级探活验证，坏票探活即出局，不会引狼入室
+        var srcHeaders = HlsRecorder.ParseSourceHeaders(src.Headers);
         var url = await tickets.ResolveIndependentAsync(src, channelId, ct).ConfigureAwait(false);
-        if (string.IsNullOrEmpty(url)) { trace($"[竞速] {label} 取票空，出局"); return null; }
+        if (string.IsNullOrEmpty(url))
+        {
+            try
+            {
+                url = await tickets.ResolveAsync(src, channelId, ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) { throw; }
+            catch { url = null; }
+            if (string.IsNullOrEmpty(url)) { trace($"[竞速] {label} 独立+共享取票空，出局"); return null; }
+            trace($"[竞速] {label} 独立取票空，共享票兜底（探活验证把关）");
+        }
+        // 探活锁域锁 UA（Run#49223586240 实锤签名票绑域绑指纹）：原口径探活逐请求轮取池域＋
+        // 逐请求轮换 UA，签名票在轮取域/轮换 UA 上 403 → 竞速整场全败而播放（自愈+重试）好使。
+        // 对齐录制会话锚定口径：锁票址自身域名（池内），UA 每路一枚不逐请求轮换
+        var hostInPool = Uri.TryCreate(url, UriKind.Absolute, out var ticketUri)
+            && Array.IndexOf(global::TaoLive.Catalog.CdnHostPool.Hosts, ticketUri.Host) >= 0;
+        var pinnedHost = hostInPool ? ticketUri!.Host : null;
+        var racerUa = srcHeaders is not null && srcHeaders.ContainsKey("User-Agent") ? null
+            : global::TaoLive.Catalog.CdnHostPool.RandomUa();
         // 钉档就绪检查（口径不变：主清单可达且变体可解析才算就绪）；冠军带原始地址——
         // 录制端按变体阶梯起录（Run#49003662736 实锤：钉档分片 404 时可同源降档，钉档≠唯一档）
         var pinned = await HlsRecorder.PinVariantAsync(url, ct, RecTestParams.BitrateBps, trace,
-            HlsRecorder.ParseSourceHeaders(src.Headers)).ConfigureAwait(false);
+            srcHeaders, pinnedHost, racerUa).ConfigureAwait(false);
         // 分片级验证（Run#49265099195 实锤：清单可达≠分片可取，坏源靠清单就绪白当冠军跑满节目窗）
-        await HlsRecorder.ProbeSegmentAsync(pinned, ct, HlsRecorder.ParseSourceHeaders(src.Headers), trace).ConfigureAwait(false);
+        await HlsRecorder.ProbeSegmentAsync(pinned, ct, srcHeaders, trace, pinnedHost, racerUa).ConfigureAwait(false);
         trace($"[竞速] {label} 就绪，宣布冠军（留片单源锁 {label}）");
         return new Winner(src, url);
     }
@@ -92,10 +114,17 @@ public static class RecRaceStart
         var resolver = SecondTicketResolver!;
         var url = await resolver(src, 0, ct).ConfigureAwait(false);
         if (string.IsNullOrEmpty(url)) { trace($"[竞速] {label} 第二网取票空，出局"); return null; }
+        // 探活锁域锁 UA（同 RacerAsync 口径：签名票绑域绑指纹，探活不轮取不轮换）
+        var srcHeaders = HlsRecorder.ParseSourceHeaders(src.Headers);
+        var hostInPool = Uri.TryCreate(url, UriKind.Absolute, out var ticketUri)
+            && Array.IndexOf(global::TaoLive.Catalog.CdnHostPool.Hosts, ticketUri.Host) >= 0;
+        var pinnedHost = hostInPool ? ticketUri!.Host : null;
+        var racerUa = srcHeaders is not null && srcHeaders.ContainsKey("User-Agent") ? null
+            : global::TaoLive.Catalog.CdnHostPool.RandomUa();
         var pinned = await HlsRecorder.PinVariantAsync(url, ct, RecTestParams.BitrateBps, trace,
-            HlsRecorder.ParseSourceHeaders(src.Headers)).ConfigureAwait(false);
+            srcHeaders, pinnedHost, racerUa).ConfigureAwait(false);
         // 分片级验证（同上：第二网冠军也须验到分片级）
-        await HlsRecorder.ProbeSegmentAsync(pinned, ct, HlsRecorder.ParseSourceHeaders(src.Headers), trace).ConfigureAwait(false);
+        await HlsRecorder.ProbeSegmentAsync(pinned, ct, srcHeaders, trace, pinnedHost, racerUa).ConfigureAwait(false);
         trace($"[竞速] {label} 第二网就绪，宣布冠军（留片单源锁 {label}）");
         return new Winner(src, url);
     }

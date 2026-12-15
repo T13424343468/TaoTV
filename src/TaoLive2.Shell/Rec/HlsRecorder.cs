@@ -463,18 +463,22 @@ public sealed class HlsRecorder
     /// 单清单原样返回。竞速就绪检查用；录制端走 <see cref="VariantLadderAsync"/> 全阶梯。
     /// </summary>
     internal static async Task<string> PinVariantAsync(string url, CancellationToken ct, long? maxBitrate = null, Action<string>? trace = null,
-        IReadOnlyDictionary<string, string>? headers = null)
-        => (await VariantLadderAsync(url, ct, maxBitrate, trace, headers).ConfigureAwait(false))[0];
+        IReadOnlyDictionary<string, string>? headers = null, string? pinnedHost = null, string? pinnedUa = null)
+        => (await VariantLadderAsync(url, ct, maxBitrate, trace, headers, pinnedHost, pinnedUa).ConfigureAwait(false))[0];
 
     /// <summary>
     /// 竞速分片试抓（Run#49265099195 实锤：中转源清单可达但分片全 404，竞速按「清单可达＋变体可解析」
     /// 放行冠军，录制全程 8 连败换源循环跑满节目窗，rec=0 如实记败）。冠军必须验到分片级：
     /// 取媒体清单最新一片实抓，抓不到即抛——竞速路出局，让能真出分片的源当冠军。
+    /// pinnedHost/pinnedUa（2026-12-15 闭环审查补）：探活与录制会话同口径锁域锁 UA——
+    /// Run#49223586240 实锤签名票绑域绑指纹，探活逐请求轮取池域＋轮换 UA 会在轮取域上 403，
+    /// 竞速整场全败而播放（自愈+重试）好使。
     /// </summary>
     internal static async Task ProbeSegmentAsync(string mediaUrl, CancellationToken ct,
-        IReadOnlyDictionary<string, string>? headers = null, Action<string>? trace = null)
+        IReadOnlyDictionary<string, string>? headers = null, Action<string>? trace = null,
+        string? pinnedHost = null, string? pinnedUa = null)
     {
-        var body = await FetchTextAsync(mediaUrl, ct, headers).ConfigureAwait(false);
+        var body = await FetchTextAsync(mediaUrl, ct, headers, pinnedHost, pinnedUa).ConfigureAwait(false);
         var lastSeg = body.Split('\n')
             .Select(l => l.Trim())
             .LastOrDefault(l => l.Length > 0 && !l.StartsWith('#'));
@@ -483,7 +487,7 @@ public sealed class HlsRecorder
         try
         {
             using var sink = Stream.Null;
-            var n = await FetchBytesAsync(segUrl, sink, ct, headers).ConfigureAwait(false);
+            var n = await FetchBytesAsync(segUrl, sink, ct, headers, pinnedHost, pinnedUa).ConfigureAwait(false);
             if (n <= 0) throw new IOException("分片 0 字节");
         }
         catch (OperationCanceledException) { throw; }
