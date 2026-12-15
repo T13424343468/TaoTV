@@ -8,9 +8,7 @@ using AndroidX.Media3.DataSource;
 using AndroidX.Media3.ExoPlayer;
 using AndroidX.Media3.ExoPlayer.Analytics;
 using AndroidX.Media3.ExoPlayer.Audio;
-using AndroidX.Media3.ExoPlayer.MediaCodec;
 using AndroidX.Media3.ExoPlayer.Source;
-using AndroidX.Media3.ExoPlayer.Video;
 using Java.Lang;
 using Java.Nio;
 using TaoLive.Contracts;
@@ -258,9 +256,6 @@ public sealed class ExoPlayerKernel : KernelBase, IPlayerKernel, IPlayerKernelEx
         var fp = new FingerprintAudioProcessor();   // 对帧对音（老板 12-06 终版口径）：音频链旁路指纹
         var renderers = new FingerprintRenderersFactory(_context, fp);
         renderers.SetEnableDecoderFallback(true);
-        // 帧率感知选路（2026-12-15 软硬解选路令）：硬解可达帧率不够源帧率×1.2 的格式只放软解码器，
-        // 软解也没有=原样放行硬解稳跑；判据与滞回在 DecoderRoutePolicy，探测在 DecoderFpsProbe，
-        // 执行在 FingerprintRenderersFactory 覆写的视频渲染器（选路器接口拿不到格式账，渲染器子类才有）。
         if (isPreload) _preFp = fp; else _mainFp = fp;
         builder.SetRenderersFactory(renderers);
         builder.SetLoadControl(loadBuilder.Build()!);
@@ -424,62 +419,6 @@ public sealed class ExoPlayerKernel : KernelBase, IPlayerKernel, IPlayerKernelEx
             {
                 return base.BuildAudioSink(context, enableFloatOutput, enableAudioTrackPlaybackParams);
             }
-        }
-
-        /// <summary>视频出口覆写（2026-12-15 软硬解选路令）：视频渲染器换帧率感知子类，取解码器清单时
-        /// 按格式账判路。扩展渲染器模式恒 OFF（内核从未启用扩展渲染器），不复刻扩展分支。</summary>
-        protected override void BuildVideoRenderers(Context? context, int extensionRendererMode,
-            IMediaCodecSelector? mediaCodecSelector, bool enableDecoderFallback, Handler? eventHandler,
-            IVideoRendererEventListener? eventListener, long allowedVideoJoiningTimeMs, IList<IRenderer>? @out)
-        {
-            @out!.Add(new FpsAwareVideoRenderer(context!, CodecAdapterFactory, mediaCodecSelector!,
-                allowedVideoJoiningTimeMs, enableDecoderFallback, eventHandler, eventListener, extensionRendererMode));
-        }
-    }
-
-    /// <summary>帧率感知视频渲染器（2026-12-15 软硬解选路令）：包默认视频渲染器，取解码器清单时按
-    /// 格式账判路——硬解可达帧率不足源帧率×1.2（滞回退出×1.4）只放软解码器；软解也没有=原样放行
-    /// 硬解稳跑（宁降帧不断流）。选路器接口只有 mime 拿不到格式账，渲染器子类的 GetDecoderInfos
-    /// 才带完整 Format——探测失败/记账异常一律原样放行，绝不因选路带病断流。</summary>
-    private sealed class FpsAwareVideoRenderer : MediaCodecVideoRenderer
-    {
-        private readonly Dictionary<string, bool> _forceSwByMime = new(); // mime → 当前是否强制软解（滞回状态）
-
-        public FpsAwareVideoRenderer(Context? context, IMediaCodecAdapterFactory? codecAdapterFactory,
-            IMediaCodecSelector? mediaCodecSelector, long allowedVideoJoiningTimeMs, bool enableDecoderFallback,
-            Handler? eventHandler, IVideoRendererEventListener? eventListener, int extensionRendererMode)
-#pragma warning disable CS0618 // 绑定层标废弃但 DefaultRenderersFactory 内部同款装配在用（8 参口径），告警按零警口径压掉
-            : base(context, codecAdapterFactory, mediaCodecSelector, allowedVideoJoiningTimeMs, enableDecoderFallback,
-                  eventHandler, eventListener, extensionRendererMode)
-#pragma warning restore CS0618
-        { }
-
-        protected override IList<MediaCodecInfo> GetDecoderInfos(IMediaCodecSelector? mediaCodecSelector,
-            Format? format, bool requiresSecureDecoder)
-        {
-            var list = base.GetDecoderInfos(mediaCodecSelector, format, requiresSecureDecoder);
-            try
-            {
-                string? mime = format?.SampleMimeType;
-                if (mime != null && mime.StartsWith("video/", StringComparison.Ordinal))
-                {
-                    double declared = format!.FrameRate > 0 ? format.FrameRate : 0;
-                    int w = format.Width > 0 ? format.Width : 1920;
-                    int h = format.Height > 0 ? format.Height : 1080;
-                    double achievable = DecoderFpsProbe.HardwareAchievableFps(mime, w, h);
-                    bool cur = _forceSwByMime.TryGetValue(mime, out bool v) && v;
-                    bool force = DecoderRoutePolicy.ForceSoftware(declared, achievable, cur);
-                    _forceSwByMime[mime] = force;
-                    if (force)
-                    {
-                        // 软解判定优先绑定层 SoftwareOnly 位，名字口径兜底（与能力探测同口径）
-                        var sw = list?.Where(d => d is not null && (d.SoftwareOnly || DecoderRoutePolicy.IsSoftwareDecoderName(d.Name))).ToList();
-                        if (sw is { Count: > 0 }) return sw; // 软解也没有=原样放行（退回硬解稳跑）
-                    }
-                }
-            }
-            catch { /* 过滤失败不致命：原样放行 */ }
-            return list!;
         }
     }
 

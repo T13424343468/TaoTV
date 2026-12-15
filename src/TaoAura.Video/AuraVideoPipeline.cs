@@ -724,10 +724,14 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
         int[] tier16F = { EglSurfaceType, EglPbufferBit | EglWindowBit, EglColorComponentType, EglColorComponentTypeFloat, EglRedSize, 16, EglGreenSize, 16, EglBlueSize, 16, EglNone };
         int[] tier10 = { EglSurfaceType, EglPbufferBit | EglWindowBit, EglRedSize, 10, EglGreenSize, 10, EglBlueSize, 10, EglAlphaSize, 2, EglNone };
         int[] tier8 = { EglSurfaceType, EglPbufferBit | EglWindowBit, EglNone };
-        var tiers = floatExt ? new[] { tier16F, tier10, tier8 } : new[] { tier10, tier8 };
+        // 2026-12-15 晚老板令「按设备档锁，性能最好口径」：GPU 单链中低端档（无浮点扩展，TCL 50V8G 档）
+        // 跳过 16F/10bit 直接锁 8bit 输出（10bit 中间链带宽照翻倍，性能不划算）；
+        // 旗舰（浮点扩展可用）保持三级择路现状，画质不白丢。NPU 网络超分路径落码前全设备走 GPU 链，按浮点扩展分档。
+        var tiers = floatExt ? new[] { tier16F, tier10, tier8 } : new[] { tier8 };
         // vc41 日志纠偏：名字数组与 tiers 对齐——原口径 floatExt=False 时 tiers={10bit,8bit} 而名字仍从
         // "16F" 起，vc40 真机「位深择路=16F」实为 10bit（索引错位，非黑屏根因，取证口径须真）。
-        var tierNames = floatExt ? new[] { "16F", "10bit", "8bit" } : new[] { "10bit", "8bit" };
+        var tierNames = floatExt ? new[] { "16F", "10bit", "8bit" } : new[] { "8bit" };
+        _eglFloatExt = floatExt; // 落账：中间纹理升 16F 同口径按档锁（CreateAbTarget 取数）
 
         int[] ctxAttribs = { EglContextClientVersion, 3, EglNone };
         int[] pbAttribs = { EglWidth, _statsSize, EglHeight, _statsSize, EglNone };
@@ -2062,10 +2066,21 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
     /// <summary>建 A/B 目标（纹理 + FBO，渲染线程一次）。老板 2026-12-08 13:4x 令「升16」：
     /// 中间纹理全链 RGBA8→RGBA16F（暗场低码率源反复过 8-bit 中间反复量化放大块纹，老板已核实方向）；
     /// 设备不支持（FBO 不完整）自动退回 RGBA8 并一次性落账，出画永不被挡。
+    /// 2026-12-15 晚老板令「按设备档锁」：中低端档（无浮点扩展）中间纹理保持 RGBA8 不升 16F，
+    /// 与输出 8bit 同档省一半带宽；旗舰档维持升 16 现状。
     /// halfFloat=false 供 A/B 取证目标保持 RGBA8（取证读数口径跨版本可比）。</summary>
     private (int tex, int fbo) CreateAbTarget(int w, int h, bool halfFloat = true)
     {
-        if (halfFloat && AbHalfFloatEnabled) // vc45 拆轮刀：老板令全关（单关超分/插帧马赛克均在，升16 为 vc42 后唯一共同在场项，还原=改 true）
+        if (halfFloat && AbHalfFloatEnabled && !_eglFloatExt)
+        {
+            // 中低端档锁 8bit（2026-12-15 晚老板令）：跳过升 16，一次性落账留取证。
+            if (!_tierLockLogged)
+            {
+                _tierLockLogged = true;
+                AuraLog.Sink?.Invoke("[Aura] 中低端档锁 8bit：中间纹理保持 RGBA8（浮点扩展=否，2026-12-15 晚老板令）");
+            }
+        }
+        else if (halfFloat && AbHalfFloatEnabled) // vc45 拆轮刀：老板令全关（单关超分/插帧马赛克均在，升16 为 vc42 后唯一共同在场项，还原=改 true）
         {
             var (tex, fbo) = CreateAbTargetInner(w, h, halfFloat: true);
             if (tex != 0) return (tex, fbo);
@@ -2080,6 +2095,8 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
 
     private bool _halfFloatFallbackLogged; // 升16 回退一次性落账旗
     private const bool AbHalfFloatEnabled = true; // vc46 拆轮刀：老板令升16保留（vc45 全关对照后拍板；单关轮马赛克均在，本刀=升16单独在场的定罪/豁免轮）
+    private bool _eglFloatExt; // EGL 浮点扩展在位（InitGl 择路落账）：真=旗舰档，假=中低端档锁 8bit
+    private bool _tierLockLogged; // 中低端档锁 8bit 一次性落账旗
 
     private (int tex, int fbo) CreateAbTargetInner(int w, int h, bool halfFloat)
     {
