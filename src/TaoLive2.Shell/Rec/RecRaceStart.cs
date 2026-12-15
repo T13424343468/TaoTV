@@ -22,8 +22,12 @@ public static class RecRaceStart
     /// <summary>双网协同缝（端壳接线；null=单网）：同源第二网取票口，返回本网流地址或 null。</summary>
     public static Func<SourceInfo, long, CancellationToken, Task<string?>>? SecondTicketResolver { get; set; }
 
-    /// <summary>竞速冠军：获胜源与其就绪媒体清单地址（留片单源，录制全程只用这一路）。</summary>
-    public sealed record Winner(SourceInfo Source, string MediaUrl);
+    /// <summary>竞速冠军：获胜源、其就绪媒体清单地址与探活 UA（留片单源，录制全程只用这一路）。
+    /// RacerUa=该路探活所用的单一 UA（源头自带 UA 时为 null，录制会话沿用源头 UA）——
+    /// Run#49522339354 实锤：ysp 签名票绑 UA，探活 UA 与录制会话 UA 不同则探活 200、
+    /// 会话清单永远 403（703 次清单全 403、141 次换票全成功仍 403，整档 0 片）；
+    /// 冠军必须把探活 UA 移交录制会话，会话不再另挑（UA 继承，根因修复）。</summary>
+    public sealed record Winner(SourceInfo Source, string MediaUrl, string? RacerUa);
 
     /// <summary>一批源并行竞速；全败返回 null（各路败因已落 trace）。外层 ct 取消直接上抛。</summary>
     public static async Task<Winner?> RaceAsync(IReadOnlyList<SourceInfo> batch, ITicketGate tickets,
@@ -105,7 +109,7 @@ public static class RecRaceStart
         // 分片级验证（Run#49265099195 实锤：清单可达≠分片可取，坏源靠清单就绪白当冠军跑满节目窗）
         await HlsRecorder.ProbeSegmentAsync(pinned, ct, srcHeaders, trace, pinnedHost, racerUa).ConfigureAwait(false);
         trace($"[竞速] {label} 就绪，宣布冠军（留片单源锁 {label}）");
-        return new Winner(src, url);
+        return new Winner(src, url, racerUa);
     }
 
     private static async Task<Winner?> SecondNetRacerAsync(SourceInfo src, string label,
@@ -126,6 +130,6 @@ public static class RecRaceStart
         // 分片级验证（同上：第二网冠军也须验到分片级）
         await HlsRecorder.ProbeSegmentAsync(pinned, ct, srcHeaders, trace, pinnedHost, racerUa).ConfigureAwait(false);
         trace($"[竞速] {label} 第二网就绪，宣布冠军（留片单源锁 {label}）");
-        return new Winner(src, url);
+        return new Winner(src, url, racerUa);
     }
 }

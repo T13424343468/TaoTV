@@ -38,33 +38,41 @@ public sealed class HlsRecorder
     private IReadOnlyDictionary<string, string>? _headers;   // 中途换源可重锚（Run#49486260860 实锤：换源后新源头请求头随新冠军走）
     private string? _pinnedHost;   // 录制锁域（Run#49223586240 实锤：同一冠军票址竞速验证可达、起录 7 秒起连续 403——域名池每请求轮取换域，签名票疑绑域；录制会话锁冠军域名不轮取）
     private string? _pinnedUa;     // 录制锁 UA（同实锤：UA 每请求轮换疑触指纹风控；录制会话单一 UA 不轮换）
+    private string? _sessionUa;    // 冠军探活 UA 继承账（Run#49522339354 实锤：探活 UA 与会话 UA 不同，
+                                   // ysp 签名票绑 UA——探活 200、会话清单永远 403 整档 0 片；
+                                   // 会话继承竞速冠军探活 UA，不再另挑，锚定与换票全程沿用）
     private Func<Task<string>>? _refresh;   // 当前源的同源重取票口（中途换源随新冠军重绑，防旧源票口把会话拉回死源）
     private readonly string _albumHandle;      // 合集目录句柄
     private readonly RecStorage _storage;
     private readonly Action<string> _trace;
     private bool _urlDiagDone;   // 取流诊断一次性开关（分片全 404 取证用）
 
-    public HlsRecorder(RecStorage storage, string albumHandle, IReadOnlyDictionary<string, string>? headers, Action<string> trace)
+    /// <param name="racerUa">竞速冠军探活所用 UA（Run#49522339354 实锤 UA 继承根因：探活与
+    /// 会话 UA 不同则签名票会话侧永远 403；null=源头自带 UA 或历史调用方口径）。</param>
+    public HlsRecorder(RecStorage storage, string albumHandle, IReadOnlyDictionary<string, string>? headers, Action<string> trace, string? racerUa = null)
     {
         _storage = storage;
         _albumHandle = albumHandle;
         _headers = headers;
         _trace = trace;
+        _sessionUa = racerUa;
     }
 
     /// <summary>源锚定（起录与中途换源共用）：锁域/锁 UA 按冠军票址与源头请求头重算并落对账日志
-    /// （Run#49223586240 实锤锁域；Run#49313726262 实锤池外冠军 UA 与探针同口径）。</summary>
-    private void AnchorSource(string playlistUrl, IReadOnlyDictionary<string, string>? headers)
+    /// （Run#49223586240 实锤锁域；Run#49313726262 实锤池外冠军 UA 与探针同口径；
+    /// Run#49522339354 实锤 UA 继承——冠军探活 UA 优先于另挑，签名票会话侧不再换指纹）。</summary>
+    private void AnchorSource(string playlistUrl, IReadOnlyDictionary<string, string>? headers, string? racerUa = null)
     {
         _headers = headers;
+        if (racerUa is not null) _sessionUa = racerUa;
         Uri? champUri = null;
         var champInPool = Uri.TryCreate(playlistUrl, UriKind.Absolute, out var champUriParsed)
             && (champUri = champUriParsed) is not null
             && Array.IndexOf(global::TaoLive.Catalog.CdnHostPool.Hosts, champUri.Host) >= 0;
         _pinnedHost = champInPool && champUri is not null ? champUri.Host : null;
         _pinnedUa = _headers is not null && _headers.ContainsKey("User-Agent") ? null
-            : champInPool ? global::TaoLive.Catalog.CdnHostPool.RandomUa() : FallbackUserAgent;
-        _trace($"[录制] 对账锚定：冠军票址={playlistUrl}｜锁域={_pinnedHost ?? "池外原样"}｜锁UA={(_pinnedUa is null ? "源头自带" : "会话单一")}");
+            : _sessionUa ?? (champInPool ? global::TaoLive.Catalog.CdnHostPool.RandomUa() : FallbackUserAgent);
+        _trace($"[录制] 对账锚定：冠军票址={playlistUrl}｜锁域={_pinnedHost ?? "池外原样"}｜锁UA={(_pinnedUa is null ? "源头自带" : _sessionUa is not null ? "冠军探活继承" : "会话单一")}");
     }
 
     /// <summary>
@@ -86,7 +94,7 @@ public sealed class HlsRecorder
     public async Task<(string ProductName, long BitrateBps, long RecordedSec, bool RemuxOk, string? RemuxError)> RecordAsync(
         string playlistUrl, long startEpoch, long endEpoch, CancellationToken ct, Action? onTrimStart = null,
         Action<long>? onRemuxProgress = null, Action<long>? onProgress = null, Func<Task<string>>? refreshMediaUrl = null,
-        Func<CancellationToken, Task<(string MediaUrl, IReadOnlyDictionary<string, string>? Headers, Func<Task<string>> Refresh)?>>? reraceAsync = null)
+        Func<CancellationToken, Task<(string MediaUrl, IReadOnlyDictionary<string, string>? Headers, Func<Task<string>> Refresh, string? RacerUa)?>>? reraceAsync = null)
     {
         _refresh = refreshMediaUrl;
         var sessionTag = $"rec_{DateTime.Now:yyyyMMdd_HHmmss}";
@@ -222,7 +230,6 @@ public sealed class HlsRecorder
                 ladderIndex = Math.Min(ladderIndex, freshLadder.Count - 1);
                 currentMediaUrl = freshLadder[ladderIndex];
                 _pinnedHost = freshInPool ? fu!.Host : null;
-                playlistFailStreak = 0;
                 _trace($"[录制] {reason}已同源重取新票续录（换票不换源）：{currentMediaUrl}");
             }
             catch (OperationCanceledException) { throw; }
@@ -274,10 +281,14 @@ public sealed class HlsRecorder
                         var rer = await reraceAsync(ct).ConfigureAwait(false);
                         if (rer is not null)
                         {
-                            // 先建阶梯后锚定：阶梯建不成保持原锚原源，行为不劣于修复前
+                            // 先建阶梯后锚定：阶梯建不成保持原锚原源，行为不劣于修复前。
+                            // 新冠军锁域锁 UA 与起录同口径（Run#49522339354 实锤 UA 继承）：
+                            // 阶梯请求锁新票自身域名＋新冠军探活 UA，不逐请求轮取轮换
+                            var rerHostInPool = Uri.TryCreate(rer.Value.MediaUrl, UriKind.Absolute, out var rerUri)
+                                && Array.IndexOf(global::TaoLive.Catalog.CdnHostPool.Hosts, rerUri!.Host) >= 0;
                             var newLadder = await VariantLadderAsync(rer.Value.MediaUrl, ct, RecTestParams.BitrateBps, _trace, rer.Value.Headers,
-                                null, null).ConfigureAwait(false);
-                            AnchorSource(rer.Value.MediaUrl, rer.Value.Headers);
+                                rerHostInPool ? rerUri!.Host : null, rer.Value.RacerUa).ConfigureAwait(false);
+                            AnchorSource(rer.Value.MediaUrl, rer.Value.Headers, rer.Value.RacerUa);
                             _refresh = rer.Value.Refresh;
                             variantLadder = newLadder;
                             ladderIndex = 0;
@@ -320,6 +331,12 @@ public sealed class HlsRecorder
                     {
                         await RefreshTicketInlineAsync("票址失效").ConfigureAwait(false);
                     }
+                    // 清单级快速升级（Run#49522339354 实锤收口）：一帧未录时清单连败 ~10 次（约 30 秒）
+                    // 抛源不可用交变体降档/调度器换源，不再像分片级（连败 8 次抛）之外永远升不了级——
+                    // 该场清单 403 风暴 703 次死磕到整档收口 0 片。已录到片后维持「断流不限制次数」
+                    // 口径不变：不抛、一直重试到节目收口，网络恢复即无缝续录
+                    if (segs.Count == 0 && playlistFailStreak >= 10)
+                        throw new SourceUnavailableException($"清单连续{playlistFailStreak}次拉取失败（一帧未录），源不可用：{ex.Message}");
                     await Task.Delay(TimeSpan.FromSeconds(3), ct).ConfigureAwait(false);
                     continue;
                 }

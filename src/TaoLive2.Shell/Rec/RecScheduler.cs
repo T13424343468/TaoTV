@@ -229,7 +229,10 @@ public sealed class RecScheduler
                         try
                         {
                             var headers = ParseHeaders(winner.Source.Headers);
-                            var recorder = new HlsRecorder(storage, albumHandle, headers, Trace);
+                            // 冠军探活 UA 移交录制会话（Run#49522339354 实锤 UA 继承根因：探活 UA 与
+                            // 会话 UA 不同则 ysp 签名票会话侧清单永远 403，整档 0 片——会话继承冠军
+                            // 探活 UA 不再另挑；源头自带 UA 时冠军 RacerUa=null，会话沿用源头 UA）
+                            var recorder = new HlsRecorder(storage, albumHandle, headers, Trace, winner.RacerUa);
                             // 同源重取票口按源绑定（Run#49328000895 实锤：svrtime 签名票约 5 分钟过期，冠军锁源后
                             // 死磕同一票址 403 到节目窗收口，50 分钟节目只录 342 秒——录制中清单连续拉不到
                             // 时同源重取新票续录，换票不换源，留片单源铁律不变；独立取票不读共享账口径不变；
@@ -265,7 +268,7 @@ public sealed class RecScheduler
                             // 中途重竞速口（Run#49486260860 实锤：中转源录 13.5 分钟后分片死，原口径
                             // 「换票不换源」干等 37 分钟到收口只录 27%——锚定源持续无新分片时重竞速换健康源
                             // 整段切换；竞速分片级验证天然淘汰死源，池先剔除当前源防原样选回）
-                            async Task<(string, IReadOnlyDictionary<string, string>?, Func<Task<string>>)?> ReraceAsync(CancellationToken rct)
+                            async Task<(string, IReadOnlyDictionary<string, string>?, Func<Task<string>>, string?)?> ReraceAsync(CancellationToken rct)
                             {
                                 var pool = ordered.Where(s => !ReferenceEquals(s, winner.Source)).ToList();
                                 if (pool.Count == 0) pool = ordered.ToList();
@@ -276,7 +279,7 @@ public sealed class RecScheduler
                                     var w = await RecRaceStart.RaceAsync(batch, tickets, channelId, rct, Trace)
                                         .ConfigureAwait(false);
                                     if (w is not null)
-                                        return (w.MediaUrl, ParseHeaders(w.Source.Headers), MakeRefresher(w.Source));
+                                        return (w.MediaUrl, ParseHeaders(w.Source.Headers), MakeRefresher(w.Source), w.RacerUa);
                                 }
                                 return null;
                             }
