@@ -69,6 +69,9 @@ public sealed class HlsRecorder
         Action<long>? onRemuxProgress = null, Action<long>? onProgress = null, Func<Task<string>>? refreshMediaUrl = null)
     {
         var sessionTag = $"rec_{DateTime.Now:yyyyMMdd_HHmmss}";
+        // 临时分片隔离（2026-12-15 老板令）：分片与中间清单只落应用专属临时目录（文件管理器/图库不可见），
+        // 用户可见合集目录只在合成成功后出现最终 MP4；成功失败都清临时目录（「临时文件必须清理」令）
+        var tmpDir = _storage.CreateTempSessionDir(sessionTag);
         // 录制锁域对账（Run#49223586240 实锤：同一冠军票址竞速验证可达、起录 7 秒起连续 403——
         // 域名池每请求轮取换域＋UA 每请求轮换，签名票疑绑域/绑指纹。录制会话锁冠军域名与单一 UA，
         // 403 时探另一池域自愈并切换锁域；池外域名原样放行不锁）。
@@ -117,8 +120,8 @@ public sealed class HlsRecorder
         // 留盘即成「盘上有 rec_*.ts 账面已录=0」的账实脱节，ModernMediaScanner 扫空壳报噪音）
         void DeleteSegFile(string fileName)
         {
-            try { if (_storage.FindFileHandle(_albumHandle, fileName) is { } fh) _storage.DeleteFile(fh); }
-            catch { /* 删除失败不阻断录制：未入账文件不进产物，留盘无害 */ }
+            try { File.Delete(Path.Combine(tmpDir, fileName)); }
+            catch { /* 删除失败不阻断录制：未入账文件不进产物，留盘无害（临时目录收口统一清） */ }
         }
 
         async Task<bool> RetrySegmentAsync(MediaSeg seg, Exception first, CancellationToken rct)
@@ -161,7 +164,7 @@ public sealed class HlsRecorder
                 try
                 {
                     var file = $"{sessionTag}_{seg.Seq:D6}.ts";
-                    using var stream = _storage.CreateWrite(_albumHandle, file);
+                    using var stream = File.Create(Path.Combine(tmpDir, file));
                     var bytes = await FetchBytesPinnedAsync(seg.Url, stream, rct).ConfigureAwait(false);
                     bytesTotal += bytes;
                     segs.Add(new Seg(seg.Seq, file, seg.DurSec, seg.Pdt, DateTime.Now));
@@ -262,7 +265,7 @@ public sealed class HlsRecorder
                     var file = $"{sessionTag}_{seg.Seq:D6}.ts";
                     try
                     {
-                        using var stream = _storage.CreateWrite(_albumHandle, file);
+                        using var stream = File.Create(Path.Combine(tmpDir, file));
                         var bytes = await FetchBytesPinnedAsync(seg.Url, stream, ct).ConfigureAwait(false);
                         bytesTotal += bytes;
                         segs.Add(new Seg(seg.Seq, file, seg.DurSec, seg.Pdt, DateTime.Now));
@@ -338,32 +341,31 @@ public sealed class HlsRecorder
         onTrimStart?.Invoke(); // 进裁剪沿：任务页「裁剪中」态亮出（反馈批：停录到出产物不再黑箱）
         var trimmed = TrimSegments(segs, startEpoch, endEpoch);
         var manifestName = $"{sessionTag}.m3u8";
-        WriteManifest(manifestName, trimmed);
+        WriteManifest(tmpDir, manifestName, trimmed);
         _trace($"[录制] 裁剪完成：{trimmed.Count}/{segs.Count} 片入产物，码率 {bitrate / 1_000_000.0:F1}Mbps");
 
-        // 无损重封装成 MP4（PRD 4.4 老板令 2026-12-10 修订）：合成成功删分片与中间清单，
-        // 一个节目最终留一个视频文件、站内播放走该 MP4；合成失败保留分片与清单待重试
+        // 无损重封装成 MP4（PRD 4.4 老板令 2026-12-10 修订）：合成成功合集目录只留最终 MP4。
+        // 临时分片隔离＋必清（2026-12-15 老板令）：分片与清单全程只在应用专属临时目录，
+        // 合成成功失败都删临时目录——用户可见处永远只有合成成功的 MP4，失败如实记失败
         var mp4Name = $"{sessionTag}.mp4";
         try
         {
-            TsRemuxer.Remux(_storage, _albumHandle,
+            TsRemuxer.Remux(_storage, _albumHandle, tmpDir,
                 [.. trimmed.Select(s => (s.File, s.DurSec))], mp4Name, onRemuxProgress, ct, _trace);
-            foreach (var s in segs)
-            {
-                try { var h = _storage.FindFileHandle(_albumHandle, s.File); if (h is not null) _storage.DeleteFile(h); }
-                catch { /* 单分片删除失败不阻断收口（孤儿分片有管理入口兜底） */ }
-            }
-            try { var mh = _storage.FindFileHandle(_albumHandle, manifestName); if (mh is not null) _storage.DeleteFile(mh); }
-            catch { }
-            _trace($"[录制] MP4 合成完成：{mp4Name}（无损重封装，分片与清单已清）");
+            _trace($"[录制] MP4 合成完成：{mp4Name}（无损重封装，临时分片与清单已清）");
             return (mp4Name, bitrate, recordedSec, true, null);
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex)
         {
-            // 账实相符（2026-12-14 老板令）：合成失败如实上交调度器，不冒充完成
-            _trace($"[录制] MP4 合成失败（分片与清单保留待重试）：{ex.Message}");
+            // 账实相符（2026-12-14 老板令）：合成失败如实上交调度器，不冒充完成；
+            // 临时分片与清单一并清（2026-12-15 老板令「失败也要清理」），不保留待重试
+            _trace($"[录制] MP4 合成失败（临时分片与清单已清）：{ex.Message}");
             return (manifestName, bitrate, recordedSec, false, ex.Message);
+        }
+        finally
+        {
+            _storage.DeleteTempSessionDir(sessionTag);
         }
     }
 
@@ -471,13 +473,13 @@ public sealed class HlsRecorder
     }
 
     /// <summary>写本地 m3u8（产物形态：本地清单+分片引用，站内播放走本地清单，PRD 4.4）。</summary>
-    private void WriteManifest(string name, List<Seg> segs)
+    private void WriteManifest(string tmpDir, string name, List<Seg> segs)
     {
         var sb = new StringBuilder("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:10\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:VOD\n");
         foreach (var s in segs)
             sb.Append(CultureInfo.InvariantCulture, $"#EXTINF:{s.DurSec:F3},\n{s.File}\n");
         sb.Append("#EXT-X-ENDLIST\n");
-        using var stream = _storage.CreateWrite(_albumHandle, name);
+        using var stream = File.Create(Path.Combine(tmpDir, name));
         using var writer = new StreamWriter(stream, Encoding.UTF8);
         writer.Write(sb.ToString());
     }

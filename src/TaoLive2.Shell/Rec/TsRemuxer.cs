@@ -24,8 +24,10 @@ public static class TsRemuxer
     /// 重封装主流程：按序逐片解封装写 MP4。onProgressSec 每片完成回调已合成秒数（任务页进度条）。
     /// 输出落位：直连直接落目标路径；SAF 先落应用缓存临时文件，合成成功后拷入 SAF 文档
     /// （MediaMuxer 需真实路径，统一临时文件口径，API 26 以下无描述符构造）。
+    /// tempDir 非空=分片在应用专属临时目录（2026-12-15 老板令隔离口径），直接按路径读；
+    /// 空=旧口径按合集句柄读（历史遗留任务兼容）。
     /// </summary>
-    public static void Remux(RecStorage storage, string albumHandle,
+    public static void Remux(RecStorage storage, string albumHandle, string? tempDir,
         IReadOnlyList<(string Name, double DurSec)> segs, string mp4Name,
         Action<long>? onProgressSec = null, CancellationToken ct = default, Action<string>? onTrace = null)
     {
@@ -47,7 +49,7 @@ public static class TsRemuxer
         }
         try
         {
-            Mux(storage, albumHandle, segs, outPath, onProgressSec, onTrace, ct);
+            Mux(storage, albumHandle, tempDir, segs, outPath, onProgressSec, onTrace, ct);
             if (saf)
             {
                 outHandle = storage.CreateFileHandle(albumHandle, mp4Name, "video/mp4");
@@ -68,7 +70,7 @@ public static class TsRemuxer
         }
     }
 
-    private static void Mux(RecStorage storage, string albumHandle,
+    private static void Mux(RecStorage storage, string albumHandle, string? tempDir,
         IReadOnlyList<(string Name, double DurSec)> segs, string outPath,
         Action<long>? onProgressSec, Action<string>? onTrace, CancellationToken ct)
     {
@@ -85,7 +87,19 @@ public static class TsRemuxer
             foreach (var (name, durSec) in segs)
             {
                 ct.ThrowIfCancellationRequested();
-                var handle = storage.FindFileHandle(albumHandle, name);
+                string? directPath = null;
+                if (tempDir is not null)
+                {
+                    // 临时目录口径（2026-12-15 老板令隔离）：分片按真实路径直读
+                    directPath = Path.Combine(tempDir, name);
+                    if (!File.Exists(directPath))
+                    {
+                        // 单片缺失不废整档（Run#49451162641 实锤口径不变）：跳过留痕续合成
+                        onTrace?.Invoke($"[合成] 分片缺失跳过（不废整档）：{name}");
+                        continue;
+                    }
+                }
+                var handle = directPath ?? storage.FindFileHandle(albumHandle, name);
                 if (handle is null)
                 {
                     // 单片缺失不废整档（Run#49451162641 实锤：断续录制的清单一片异常即整档合成
@@ -96,7 +110,7 @@ public static class TsRemuxer
                 try
                 {
                     using var ext = new MediaExtractor();
-                    if (handle.StartsWith("content:", StringComparison.OrdinalIgnoreCase))
+                    if (directPath is null && handle.StartsWith("content:", StringComparison.OrdinalIgnoreCase))
                     {
                         using var pfd = storage.OpenReadDescriptor(handle);
                         ext.SetDataSource(pfd.FileDescriptor!);

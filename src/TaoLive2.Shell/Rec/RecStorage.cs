@@ -311,6 +311,42 @@ public sealed class RecStorage
     /// <summary>应用缓存目录（SAF 合成临时落位用）。</summary>
     public string CacheDirPath => _ctx.CacheDir!.AbsolutePath!;
 
+    // ---------- 录制临时会话目录（2026-12-15 老板令：临时 TS 分片隐藏/隔离，成功失败都清理） ----------
+
+    /// <summary>录制临时工作根：应用专属外部存储（Android/data 下，文件管理器不可见、媒体扫描不进
+    /// 图库），外加 .nomedia 双保险。临时分片与中间清单只落这里，绝不进用户可见合集目录。</summary>
+    public string TempRootPath
+        => Path.Combine(_ctx.GetExternalFilesDir(null)?.AbsolutePath ?? _ctx.CacheDir!.AbsolutePath!, "rec-tmp");
+
+    /// <summary>建录制会话临时目录（rec-tmp/&lt;sessionTag&gt;/，落 .nomedia 防个别机型扫描）。</summary>
+    public string CreateTempSessionDir(string sessionTag)
+    {
+        var dir = Path.Combine(TempRootPath, sessionTag);
+        Directory.CreateDirectory(dir);
+        try { if (!File.Exists(Path.Combine(dir, ".nomedia"))) File.WriteAllText(Path.Combine(dir, ".nomedia"), ""); }
+        catch { /* .nomedia 落盘失败不阻断：目录本身已在应用专属存储，扫描不可见 */ }
+        return dir;
+    }
+
+    /// <summary>删录制会话临时目录（成功失败都清，老板 2026-12-15 令「临时文件必须清理」）。</summary>
+    public void DeleteTempSessionDir(string sessionTag)
+    {
+        try { Directory.Delete(Path.Combine(TempRootPath, sessionTag), recursive: true); }
+        catch { /* 清理失败不阻断收口：目录在应用专属存储，不碍用户视野 */ }
+    }
+
+    /// <summary>启动清扫：删全部临时会话目录（进程被杀的崩溃残留孤儿，临时文件必须清理口径）。</summary>
+    public void SweepTempSessions()
+    {
+        try
+        {
+            if (!Directory.Exists(TempRootPath)) return;
+            foreach (var d in Directory.EnumerateDirectories(TempRootPath))
+                try { Directory.Delete(d, recursive: true); } catch { /* 单目录失败不挡其余 */ }
+        }
+        catch { /* 清扫失败不阻断启动 */ }
+    }
+
     /// <summary>合集内按文件名解析句柄（SAF=文档 URI；直连=完整路径）。找不到返回 null。</summary>
     public string? FindFileHandle(string albumHandle, string fileName)
     {

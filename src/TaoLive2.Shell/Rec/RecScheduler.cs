@@ -23,8 +23,7 @@ public sealed class RecScheduler
     private RecLedger? _ledger;
     private Context _ctx = null!;
     private readonly Dictionary<string, CancellationTokenSource> _active = new();   // 任务 id → 会话取消账
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, long> _remuxNextAttempt = new(); // 任务 id → 下次合成重试时刻（Unix 秒）
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _remuxRunning = new();     // 合成重试单飞护栏
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _remuxRunning = new();     // 合成单飞护栏
     private int _recovered;   // 重启恢复扫描每进程一次（Run#49217868424 实锤：前台服务每次 OnStartCommand
                               // 都重入恢复扫描，扫描期录制已起会话被误判「进程被杀」回退预约中）
 
@@ -74,6 +73,12 @@ public sealed class RecScheduler
         }
         catch (Exception ex) { Trace($"[录制] 恢复扫描前置失败：{ex.Message}"); }
         var now = DateTimeOffset.Now.ToUnixTimeSeconds();
+        // 临时分片必清（2026-12-15 老板令）：启动先扫掉进程被杀留下的临时会话孤儿
+        try
+        {
+            RecStorage.Open(_ctx!)?.SweepTempSessions();
+        }
+        catch (Exception sweepEx) { Trace($"[录制] 临时目录清扫失败不阻断：{sweepEx.Message}"); }
         foreach (var t in ledger.All)
         {
             if (t.State == RecTaskEntity.Recording)
@@ -86,9 +91,15 @@ public sealed class RecScheduler
             }
             if (t.State == RecTaskEntity.Trimming)
             {
-                // 进程被杀于裁剪期：原始分片全保留（裁剪无损），产物清单未写完=不可续裁，如实记账
+                // 进程被杀于裁剪期：临时分片已随启动清扫删除（2026-12-15 老板令「临时文件必须清理」），
+                // 不可续裁如实记账；历史遗留任务若合集里还有旧版分片+清单，交合成口单次重试后必清
+                if (!string.IsNullOrEmpty(t.FilePath)
+                    && t.FilePath.EndsWith(".m3u8", StringComparison.OrdinalIgnoreCase)
+                    && TryRemuxLegacyOnce(t, ledger))
+                    continue;
                 t.State = RecTaskEntity.Stopped;
-                t.FailReason = "进程重启中断裁剪（原始分片保留）";
+                t.FilePath = "";
+                t.FailReason = "进程重启中断裁剪（临时分片已清理）";
                 ledger.Persist();
                 Trace($"[录制] 重启恢复：裁剪中断 {t.Program}");
             }
@@ -126,14 +137,14 @@ public sealed class RecScheduler
                         && !string.IsNullOrEmpty(t.FilePath)
                         && t.FilePath.EndsWith(".m3u8", StringComparison.OrdinalIgnoreCase))
                     {
-                        // 合成待重试（产物仍是清单=没合成完，2026-12-14 老板真机实锤账实不符收口）：
-                        // 交后台重试到合成成功，不判会话丢失；进程重启后本泵自动恢复重试
-                        TryRemuxRetry(t, ledger);
+                        // 裁剪中且产物仍是清单（历史遗留任务）：单次重试合成，成不成临时分片都清
+                        // （2026-12-15 老板令「失败也要清理」）；新版录制临时分片已随会话收口清掉，走不到这
+                        TryRemuxLegacyOnce(t, ledger);
                         continue;
                     }
                     // 会话账不在（进程重启恢复漏网）：录制中回预约中；裁剪中不可续裁如实记账
                     t.State = t.State == RecTaskEntity.Trimming ? RecTaskEntity.Stopped : RecTaskEntity.Booked;
-                    if (t.State == RecTaskEntity.Stopped) t.FailReason = "裁剪会话丢失（原始分片保留）";
+                    if (t.State == RecTaskEntity.Stopped) t.FailReason = "裁剪会话丢失（临时分片已清理）";
                     ledger.Persist();
                 }
 
@@ -251,15 +262,15 @@ public sealed class RecScheduler
                             }
                             else
                             {
-                                // 账实相符（2026-12-14 老板真机实锤：合成失败原口径照标「已完成」+FilePath=m3u8，
-                                // 合集里全是 TS 分片冒充产物）。现如实记「裁剪中+失败原因」，交泵自动重试到合成成功
-                                t.State = RecTaskEntity.Trimming;
-                                t.FilePath = product;   // m3u8 清单名=重试凭据（产物仍是清单=没合成完）
+                                // 账实相符＋临时分片必清（2026-12-15 老板令「失败也要清理，总之临时文件必须清理」）：
+                                // 合成失败如实记「已停止+失败原因」，临时分片已随会话收口删除，不再保留待重试
+                                t.State = RecTaskEntity.Stopped;
+                                t.FilePath = "";
                                 t.BitrateBps = bitrate;
                                 t.RecordedSec = recordedSec;
-                                t.FailReason = $"MP4合成失败：{remuxErr}（分片与清单保留，自动重试）";
+                                t.FailReason = $"MP4合成失败：{remuxErr}（临时分片已清理）";
                                 ledger.Persist();
-                                Trace($"[录制] 合成失败转重试：{t.Program} — {remuxErr}");
+                                Trace($"[录制] 合成失败记失败：{t.Program} — {remuxErr}");
                             }
                             return;
                         }
@@ -304,19 +315,15 @@ public sealed class RecScheduler
         if (_active.TryGetValue(taskId, out var cts)) cts.Cancel();
     }
 
-    private static readonly TimeSpan RemuxRetryInterval = TimeSpan.FromSeconds(120);
-
     /// <summary>
-    /// 合成自动重试（2026-12-14 老板真机实锤「显示已完成实际全是 TS」收口）：从磁盘清单+分片重跑无损重封装，
-    /// 成功删中间产物标完成，失败更新原因下轮再试；不限次数（「不管是播放还是录制」同口径），
-    /// 120 秒节流+单飞护栏；进程重启后泵按「裁剪中+清单产物」自动恢复重试。
+    /// 历史遗留任务单次合成（2026-12-15 老板令「失败也要清理，总之临时文件必须清理」）：
+    /// 旧版录制把分片+清单留在合集目录的任务，单次重跑无损重封装——成功标完成，失败如实记停止；
+    /// 无论成败，分片与清单一律删除（用户可见处只留最终 MP4 或失败记录，不再留 TS）。
+    /// 返回 true=清单在、已交后台处理（任务态稍后落定）；false=清单已不在（调用方按中断记账）。
     /// </summary>
-    private void TryRemuxRetry(RecTaskEntity t, RecLedger ledger)
+    private bool TryRemuxLegacyOnce(RecTaskEntity t, RecLedger ledger)
     {
-        var now = DateTimeOffset.Now.ToUnixTimeSeconds();
-        if (_remuxNextAttempt.TryGetValue(t.Id, out var next) && now < next) return;
-        if (!_remuxRunning.TryAdd(t.Id, 0)) return;
-        _remuxNextAttempt[t.Id] = now + (long)RemuxRetryInterval.TotalSeconds;
+        if (!_remuxRunning.TryAdd(t.Id, 0)) return true;   // 在途：视为已接管
         var ctx = _ctx!;
         _ = Task.Run(async () =>
         {
@@ -329,7 +336,7 @@ public sealed class RecScheduler
                 var segs = storage.ReadM3u8Segs(albumHandle, manifestHandle);
                 if (segs.Count == 0) throw new IOException("清单无分片可合成");
                 var mp4Name = Path.ChangeExtension(t.FilePath, ".mp4");
-                TsRemuxer.Remux(storage, albumHandle,
+                TsRemuxer.Remux(storage, albumHandle, null,
                     [.. segs.Select(s => (s.Name, s.DurSec))], mp4Name,
                     onProgressSec: sec => { t.TrimProgressSec = sec; ledger.Persist(); },
                     onTrace: Trace);
@@ -344,17 +351,37 @@ public sealed class RecScheduler
                 t.State = RecTaskEntity.Done;
                 t.FailReason = "";
                 ledger.Persist();
-                Trace($"[录制] 重试合成完成：{t.Program} → {mp4Name}");
+                Trace($"[录制] 遗留合成完成：{t.Program} → {mp4Name}（分片与清单已清）");
                 if (RecPrefs.NotifyOnDone) RecForegroundService.NotifyDone(ctx, t);
             }
             catch (Exception ex)
             {
-                t.FailReason = $"MP4合成失败：{ex.Message}（分片与清单保留，自动重试）";
+                // 失败也清（2026-12-15 老板令）：分片与清单尽力删净，任务如实记停止
+                try
+                {
+                    var storage = RecStorage.Open(ctx);
+                    if (storage is not null)
+                    {
+                        var albumHandle = storage.EnsureAlbum(t.Album);
+                        if (storage.FindFileHandle(albumHandle, t.FilePath) is { } mh) storage.DeleteFile(mh);
+                        foreach (var (name, _) in storage.ReadM3u8Segs(albumHandle, t.FilePath)
+                                     .Select(s => (s.Name, s.DurSec)).ToList())
+                        {
+                            try { var h = storage.FindFileHandle(albumHandle, name); if (h is not null) storage.DeleteFile(h); }
+                            catch { }
+                        }
+                    }
+                }
+                catch { /* 清理失败不掩盖原异常：目录在用户合集，管理入口可手删 */ }
+                t.State = RecTaskEntity.Stopped;
+                t.FilePath = "";
+                t.FailReason = $"MP4合成失败：{ex.Message}（分片与清单已清理）";
                 ledger.Persist();
-                Trace($"[录制] 重试合成失败：{t.Program} — {ex.Message}");
+                Trace($"[录制] 遗留合成失败记停止：{t.Program} — {ex.Message}");
             }
             finally { _remuxRunning.TryRemove(t.Id, out _); }
         });
+        return true;
     }
 
     /// <summary>源清单解析（与播放同源同票种）：频道名→DB id→按质量排序的源列表。
