@@ -5,6 +5,8 @@
 name: fingerprint-ab
 
 on:
+  push:
+    branches: [fingerprint-ab]
   workflow_dispatch:
 
 jobs:
