@@ -8,9 +8,7 @@ using AndroidX.Media3.DataSource;
 using AndroidX.Media3.ExoPlayer;
 using AndroidX.Media3.ExoPlayer.Analytics;
 using AndroidX.Media3.ExoPlayer.Audio;
-using AndroidX.Media3.ExoPlayer.MediaCodec;
 using AndroidX.Media3.ExoPlayer.Source;
-using AndroidX.Media3.ExoPlayer.Video;
 using Java.Lang;
 using Java.Nio;
 using TaoLive.Contracts;
@@ -421,58 +419,6 @@ public sealed class ExoPlayerKernel : KernelBase, IPlayerKernel, IPlayerKernelEx
             {
                 return base.BuildAudioSink(context, enableFloatOutput, enableAudioTrackPlaybackParams);
             }
-        }
-
-        /// <summary>视频出口覆写（2026-12-15 晚电视测试包令「只走软解」）：ForceSoftwareDecode 为真时
-        /// 视频渲染器换只软解子类。扩展渲染器模式恒 OFF（内核从未启用扩展渲染器），不复刻扩展分支。</summary>
-        protected override void BuildVideoRenderers(Context? context, int extensionRendererMode,
-            IMediaCodecSelector? mediaCodecSelector, bool enableDecoderFallback, Handler? eventHandler,
-            IVideoRendererEventListener? eventListener, long allowedVideoJoiningTimeMs, IList<IRenderer>? @out)
-        {
-            if (ForceSoftwareDecode)
-                @out!.Add(new SoftwareOnlyVideoRenderer(context!, CodecAdapterFactory, mediaCodecSelector!,
-                    allowedVideoJoiningTimeMs, enableDecoderFallback, eventHandler, eventListener, extensionRendererMode));
-            else
-                base.BuildVideoRenderers(context, extensionRendererMode, mediaCodecSelector, enableDecoderFallback,
-                    eventHandler, eventListener, allowedVideoJoiningTimeMs, @out);
-        }
-    }
-
-    /// <summary>只软解视频渲染器（2026-12-15 晚电视测试包令「只走软解」）：包默认视频渲染器，取解码器清单时
-    /// 只放软解码器（绑定层 SoftwareOnly 位优先，名字口径 omx.google/c2.android/c2.google/.sw 兜底）；
-    /// 软解也没有=原样放行硬解稳跑（宁降帧不断流）。过滤异常原样放行，绝不因过滤带病断流。</summary>
-    private sealed class SoftwareOnlyVideoRenderer : MediaCodecVideoRenderer
-    {
-        public SoftwareOnlyVideoRenderer(Context? context, IMediaCodecAdapterFactory? codecAdapterFactory,
-            IMediaCodecSelector? mediaCodecSelector, long allowedVideoJoiningTimeMs, bool enableDecoderFallback,
-            Handler? eventHandler, IVideoRendererEventListener? eventListener, int extensionRendererMode)
-#pragma warning disable CS0618 // 绑定层标废弃但 DefaultRenderersFactory 内部同款装配在用（8 参口径），告警按零警口径压掉
-            : base(context, codecAdapterFactory, mediaCodecSelector, allowedVideoJoiningTimeMs, enableDecoderFallback,
-                  eventHandler, eventListener, extensionRendererMode)
-#pragma warning restore CS0618
-        { }
-
-        protected override IList<MediaCodecInfo> GetDecoderInfos(IMediaCodecSelector? mediaCodecSelector,
-            Format? format, bool requiresSecureDecoder)
-        {
-            var list = base.GetDecoderInfos(mediaCodecSelector, format, requiresSecureDecoder);
-            try
-            {
-                if (format?.SampleMimeType?.StartsWith("video/", StringComparison.Ordinal) == true)
-                {
-                    var sw = list?.Where(d => d is not null && (d.SoftwareOnly || IsSoftwareDecoderName(d.Name))).ToList();
-                    if (sw is { Count: > 0 }) return sw; // 软解也没有=原样放行（退回硬解稳跑）
-                }
-            }
-            catch { /* 过滤失败不致命：原样放行 */ }
-            return list!;
-        }
-
-        private static bool IsSoftwareDecoderName(string? name)
-        {
-            if (string.IsNullOrEmpty(name)) return false;
-            string n = name.ToLowerInvariant();
-            return n.Contains("omx.google") || n.Contains("c2.android") || n.Contains("c2.google") || n.Contains(".sw");
         }
     }
 
@@ -1559,10 +1505,6 @@ public sealed class ExoPlayerKernel : KernelBase, IPlayerKernel, IPlayerKernelEx
     public float? SrcFrameRate => _srcFrameRate;
 
     private bool? _videoDecoderIsSoftware; // 视频解码器软硬解账（画质读数 -HW/-SW 标识取数口，2026-12-15 选路令）
-
-    /// <summary>只软解开关（2026-12-15 晚电视测试包令「只走软解」）：真=视频只放软解码器（软解也没有=原样放行
-    /// 硬解稳跑）；假=默认硬解优先软解兜底。静态账：电视测试包装配处置真，手机端不动保持假。</summary>
-    public static bool ForceSoftwareDecode { get; set; }
 
     /// <summary>当前视频解码器软硬解账：真=软解、假=硬解；解码器未初始化 null（读数不加后缀）。</summary>
     public bool? VideoDecoderIsSoftware => _videoDecoderIsSoftware;

@@ -69,9 +69,6 @@ public static class AuraWiring
                 $"内存={DeviceCaps.RamTotalMb}MB 加工线程={DeviceCaps.FxThreads}");
             // 内核日志双通道接线（2026-12-05 17:0x 埋点令，电视端同步手机）
             ExoPlayerKernel.TraceSink = msg => TaoLive.Session.SessionTrace.Emit(msg);
-            // 电视测试包只走软解（2026-12-15 晚老板令「电视出一个测试包 只走软解」）：装配处置真，
-            // 视频解码器清单只放软解码器（软解也没有=原样放行硬解稳跑）；读数 ·SW 可真机取证。
-            ExoPlayerKernel.ForceSoftwareDecode = true;
             // ⑬源色彩传输接线（2026-12-08 老板令「拉到最高 设备上自适应」，电视端同步手机）：帧元数据回调灌引擎，
             // 管线据此判 BT2020_PQ 输出面与 PQ 解码；接在开关判前——直出态也记账
             ExoPlayerKernel.SourceColorTransferSink = v => AuraVideoEngine.SetSourceColorTransfer(v);
