@@ -258,9 +258,12 @@ public sealed class HlsRecorder
                 // 中途重竞速（Run#49486260860 实锤：中转源录 13.5 分钟后分片死，原口径「换票不换源」
                 // 干等 37 分钟到收口只录 27%——锚定源持续无新分片即重竞速换健康源整段切换，已录部分
                 // 保留、缺口如实留痕；留片单源铁律不变：切换后仍单源独占，不混片。
-                // 触发口径：已录到分片且 120 秒无新分片落盘（正常直播 2–6 秒一片，120 秒=源实质断供），
+                // 触发口径：起录后或已录到分片后，120 秒无新分片落盘（正常直播 2–6 秒一片，120 秒=源实质断供）。
+                // 不要求「已录到分片」：Run#49522339354 实锤清单级 403 风暴（703 次清单全 403、141 次换票全成功、
+                // 全程 0 片），原口径 segs.Count>0 把重竞速挡死——一帧未录时清单死磕分支永远升不了级，
+                // 干等整档收口录 0 片。lastCaptureUtc 起录即置基点，0 片同样计满 120 秒即换源。
                 // 重试节流 90 秒防对票务口连环打票；重竞速失败退回原源换票重试口径不变）
-                if (segs.Count > 0 && reraceAsync is not null
+                if (reraceAsync is not null
                     && DateTime.UtcNow - lastCaptureUtc >= TimeSpan.FromSeconds(120)
                     && DateTime.UtcNow - lastReraceUtc >= TimeSpan.FromSeconds(90))
                 {
