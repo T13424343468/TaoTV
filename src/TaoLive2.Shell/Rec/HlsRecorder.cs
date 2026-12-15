@@ -127,6 +127,7 @@ public sealed class HlsRecorder
             var delay = TimeSpan.FromSeconds(2);
             var ex = first;
             var segFile = $"{sessionTag}_{seg.Seq:D6}.ts";
+            int forbidStreak = 0;   // 连续 403 计数（票址疑失效速断，不干耗超窗）
             while (true)
             {
                 if (ex is HttpRequestException hre && hre.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Gone)
@@ -138,6 +139,21 @@ public sealed class HlsRecorder
                 {
                     DeleteSegFile(segFile);   // 超窗同口径
                     return true;   // 超窗：分片必然已滑出窗口，永久丢失
+                }
+                // 连续 403＝票址疑失效（Run#49451162641 实锤：票 ~30 秒失効，原地重试等不来，
+                // 干耗到超窗拖住主循环追不上直播边缘）：速记缺口回主循环换票续录
+                if (ex is HttpRequestException hreF && hreF.StatusCode == HttpStatusCode.Forbidden)
+                {
+                    if (++forbidStreak >= 3)
+                    {
+                        DeleteSegFile(segFile);
+                        _trace($"[录制] 分片 {seg.Seq} 连续 403（票址疑失效），记缺口交主循环换票回直播边缘");
+                        return true;
+                    }
+                }
+                else
+                {
+                    forbidStreak = 0;
                 }
                 _trace($"[录制] 分片 {seg.Seq} 原地重试（不允许丢）：{ex.Message}");
                 await Task.Delay(delay, rct).ConfigureAwait(false);
@@ -163,8 +179,31 @@ public sealed class HlsRecorder
         // currentMediaUrl/ladderIndex 提为捕获变量：票址过期同源重取票后在循环内换地址续录（账本 segs/nextSeq 全保留）
         string currentMediaUrl = variantLadder[0];
         int ladderIndex = 0;
-        int playlistFailStreak = 0;   // 清单连续失败计数（≥3 连败≈票址过期，触发同源重取票）
-        var lastRefreshAttempt = DateTime.MinValue;   // 重取票节流（30 秒），防对死源密集打票
+        int playlistFailStreak = 0;   // 清单连续失败计数（≥2 连败≈票址失效，触发同源重取票）
+        var lastRefreshAttempt = DateTime.UtcNow;   // 重取票节流基点（主动 25 秒/被动 15 秒），防对票务口密集打票
+
+        // 同源重取票续录（换票不换源，留片单源铁律不变；重取失败退回原票重试口径，行为不劣于修复前）
+        async Task RefreshTicketInlineAsync(string reason)
+        {
+            lastRefreshAttempt = DateTime.UtcNow;
+            try
+            {
+                var freshUrl = await refreshMediaUrl!().ConfigureAwait(false);
+                if (string.IsNullOrEmpty(freshUrl)) throw new IOException("重取票空地址");
+                // 新票锁新域：票签疑绑域（Run#49223586240 同实锤），池内票锁其自身域名，池外原样
+                var freshInPool = Uri.TryCreate(freshUrl, UriKind.Absolute, out var fu)
+                    && Array.IndexOf(global::TaoLive.Catalog.CdnHostPool.Hosts, fu.Host) >= 0;
+                var freshLadder = await VariantLadderAsync(freshUrl, ct, RecTestParams.BitrateBps, _trace, _headers,
+                    freshInPool ? fu!.Host : null, _pinnedUa).ConfigureAwait(false);
+                ladderIndex = Math.Min(ladderIndex, freshLadder.Count - 1);
+                currentMediaUrl = freshLadder[ladderIndex];
+                _pinnedHost = freshInPool ? fu!.Host : null;
+                playlistFailStreak = 0;
+                _trace($"[录制] {reason}已同源重取新票续录（换票不换源）：{currentMediaUrl}");
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception rex) { _trace($"[录制] 同源重取票未成，继续原票重试：{rex.Message}"); }
+        }
 
         async Task RecordLoopAsync()
         {
@@ -182,6 +221,14 @@ public sealed class HlsRecorder
                         throw new IOException("空间不足");
                 }
 
+                // 主动换票（Run#49451162641 实锤：ysp 票 ~30 秒失効，被动等连败每轮空转 ~30 秒，
+                // 整档录录断断只攒 170/300 秒）：票龄 ≥25 秒即赶在失效前主动换新票，录制不留缝
+                if (playlistFailStreak == 0 && refreshMediaUrl is not null
+                    && DateTime.UtcNow - lastRefreshAttempt >= TimeSpan.FromSeconds(25))
+                {
+                    await RefreshTicketInlineAsync("票龄到限主动").ConfigureAwait(false);
+                }
+
                 List<MediaSeg> playlist;
                 try
                 {
@@ -194,32 +241,15 @@ public sealed class HlsRecorder
                     // 断流不限制次数（老板 2026-12-11 令「不管是播放还是录制」）：清单拉不到一直重试到
                     // 节目结束，不设 60 秒窗上限——主循环自身按 endEpoch 收口，网络恢复即无缝续录
                     _trace($"[录制] 清单拉取失败重试（断流不限制次数）：{ex.Message}");
-                    // 票址过期同源重取票续录（Run#49328000895 实锤：svrtime 签名票约 5 分钟过期，
-                    // 原口径死磕同一票址 403 到节目窗收口，50 分钟节目只录 342 秒——
-                    // 连续 3 拉不到即同源重取新票换地址，换票不换源，留片单源铁律不变；
+                    // 票址失效同源重取票续录（Run#49328000895 实锤：svrtime 签名票过期后原口径死磕
+                    // 同一票址 403 到节目窗收口；Run#49451162641 补实锤：票 ~30 秒失効，被动等 3 连败
+                    // 节流 30 秒每轮空转——现连败 2 次且距上次重取 >15 秒即换，主动换票见循环顶部；
                     // 重取失败退回原票重试口径，行为不劣于修复前）
                     playlistFailStreak++;
-                    if (playlistFailStreak >= 3 && refreshMediaUrl is not null
-                        && DateTime.UtcNow - lastRefreshAttempt > TimeSpan.FromSeconds(30))
+                    if (playlistFailStreak >= 2 && refreshMediaUrl is not null
+                        && DateTime.UtcNow - lastRefreshAttempt > TimeSpan.FromSeconds(15))
                     {
-                        lastRefreshAttempt = DateTime.UtcNow;
-                        try
-                        {
-                            var freshUrl = await refreshMediaUrl().ConfigureAwait(false);
-                            if (string.IsNullOrEmpty(freshUrl)) throw new IOException("重取票空地址");
-                            // 新票锁新域：票签疑绑域（Run#49223586240 同实锤），池内票锁其自身域名，池外原样
-                            var freshInPool = Uri.TryCreate(freshUrl, UriKind.Absolute, out var fu)
-                                && Array.IndexOf(global::TaoLive.Catalog.CdnHostPool.Hosts, fu.Host) >= 0;
-                            var freshLadder = await VariantLadderAsync(freshUrl, ct, RecTestParams.BitrateBps, _trace, _headers,
-                                freshInPool ? fu!.Host : null, _pinnedUa).ConfigureAwait(false);
-                            ladderIndex = Math.Min(ladderIndex, freshLadder.Count - 1);
-                            currentMediaUrl = freshLadder[ladderIndex];
-                            _pinnedHost = freshInPool ? fu!.Host : null;
-                            playlistFailStreak = 0;
-                            _trace($"[录制] 票址过期已同源重取新票续录（换票不换源）：{currentMediaUrl}");
-                        }
-                        catch (OperationCanceledException) { throw; }
-                        catch (Exception rex) { _trace($"[录制] 同源重取票未成，继续原票重试：{rex.Message}"); }
+                        await RefreshTicketInlineAsync("票址失效").ConfigureAwait(false);
                     }
                     await Task.Delay(TimeSpan.FromSeconds(3), ct).ConfigureAwait(false);
                     continue;
@@ -317,7 +347,7 @@ public sealed class HlsRecorder
         try
         {
             TsRemuxer.Remux(_storage, _albumHandle,
-                [.. trimmed.Select(s => (s.File, s.DurSec))], mp4Name, onRemuxProgress, ct);
+                [.. trimmed.Select(s => (s.File, s.DurSec))], mp4Name, onRemuxProgress, ct, _trace);
             foreach (var s in segs)
             {
                 try { var h = _storage.FindFileHandle(_albumHandle, s.File); if (h is not null) _storage.DeleteFile(h); }

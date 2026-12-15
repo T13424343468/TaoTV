@@ -331,7 +331,8 @@ public sealed class RecScheduler
                 var mp4Name = Path.ChangeExtension(t.FilePath, ".mp4");
                 TsRemuxer.Remux(storage, albumHandle,
                     [.. segs.Select(s => (s.Name, s.DurSec))], mp4Name,
-                    onProgressSec: sec => { t.TrimProgressSec = sec; ledger.Persist(); });
+                    onProgressSec: sec => { t.TrimProgressSec = sec; ledger.Persist(); },
+                    onTrace: Trace);
                 foreach (var (name, _) in segs)
                 {
                     try { var h = storage.FindFileHandle(albumHandle, name); if (h is not null) storage.DeleteFile(h); }

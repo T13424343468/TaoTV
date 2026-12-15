@@ -27,7 +27,7 @@ public static class TsRemuxer
     /// </summary>
     public static void Remux(RecStorage storage, string albumHandle,
         IReadOnlyList<(string Name, double DurSec)> segs, string mp4Name,
-        Action<long>? onProgressSec = null, CancellationToken ct = default)
+        Action<long>? onProgressSec = null, CancellationToken ct = default, Action<string>? onTrace = null)
     {
         if (segs.Count == 0) throw new IOException("无分片可合成");
         bool saf = storage.IsSaf;
@@ -47,7 +47,7 @@ public static class TsRemuxer
         }
         try
         {
-            Mux(storage, albumHandle, segs, outPath, onProgressSec, ct);
+            Mux(storage, albumHandle, segs, outPath, onProgressSec, onTrace, ct);
             if (saf)
             {
                 outHandle = storage.CreateFileHandle(albumHandle, mp4Name, "video/mp4");
@@ -70,7 +70,7 @@ public static class TsRemuxer
 
     private static void Mux(RecStorage storage, string albumHandle,
         IReadOnlyList<(string Name, double DurSec)> segs, string outPath,
-        Action<long>? onProgressSec, CancellationToken ct)
+        Action<long>? onProgressSec, Action<string>? onTrace, CancellationToken ct)
     {
         MediaMuxer? muxer = null;
         try
@@ -85,23 +85,40 @@ public static class TsRemuxer
             foreach (var (name, durSec) in segs)
             {
                 ct.ThrowIfCancellationRequested();
-                var handle = storage.FindFileHandle(albumHandle, name) ?? throw new IOException($"分片缺失：{name}");
-                using var ext = new MediaExtractor();
-                if (handle.StartsWith("content:", StringComparison.OrdinalIgnoreCase))
+                var handle = storage.FindFileHandle(albumHandle, name);
+                if (handle is null)
                 {
-                    using var pfd = storage.OpenReadDescriptor(handle);
-                    ext.SetDataSource(pfd.FileDescriptor!);
-                    ReadSegment(ext, ref muxer, outPath, buf, info, ref maxPtsUs, ref offsetUs,
-                        ref muxVideo, ref muxAudio, ct);
+                    // 单片缺失不废整档（Run#49451162641 实锤：断续录制的清单一片异常即整档合成
+                    // 永远失败、任务卡「裁剪中」）：跳过留痕续合成，全片皆缺仍走「无可写样本」收口
+                    onTrace?.Invoke($"[合成] 分片缺失跳过（不废整档）：{name}");
+                    continue;
                 }
-                else
+                try
                 {
-                    ext.SetDataSource(handle);
-                    ReadSegment(ext, ref muxer, outPath, buf, info, ref maxPtsUs, ref offsetUs,
-                        ref muxVideo, ref muxAudio, ct);
+                    using var ext = new MediaExtractor();
+                    if (handle.StartsWith("content:", StringComparison.OrdinalIgnoreCase))
+                    {
+                        using var pfd = storage.OpenReadDescriptor(handle);
+                        ext.SetDataSource(pfd.FileDescriptor!);
+                        ReadSegment(ext, ref muxer, outPath, buf, info, ref maxPtsUs, ref offsetUs,
+                            ref muxVideo, ref muxAudio, ct);
+                    }
+                    else
+                    {
+                        ext.SetDataSource(handle);
+                        ReadSegment(ext, ref muxer, outPath, buf, info, ref maxPtsUs, ref offsetUs,
+                            ref muxVideo, ref muxAudio, ct);
+                    }
+                    doneSec += durSec;
+                    onProgressSec?.Invoke((long)doneSec);
                 }
-                doneSec += durSec;
-                onProgressSec?.Invoke((long)doneSec);
+                catch (OperationCanceledException) { throw; }
+                catch (Exception ex)
+                {
+                    // 单片坏损不废整档（Run#49451162641 实锤：一片「Failed to instantiate extractor」
+                    // 令整档 MP4 合成永远失败）：跳过坏片续合成，坏片如实留痕
+                    onTrace?.Invoke($"[合成] 分片解封装失败跳过（不废整档）：{name} — {ex.Message}");
+                }
             }
             if (muxer is null || maxPtsUs < 0) throw new IOException("分片无可写样本");
             muxer.Stop();
