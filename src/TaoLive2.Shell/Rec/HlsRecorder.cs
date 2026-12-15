@@ -397,7 +397,11 @@ public sealed class HlsRecorder
         // 事后裁剪（PRD 4.4）：按 EPG [st, et] 截取分片区间重写清单；PDT 对齐优先，
         // 无 PDT 按分片落盘墙钟推算（±数秒误差，PRD 精度声明口径）
         onTrimStart?.Invoke(); // 进裁剪沿：任务页「裁剪中」态亮出（反馈批：停录到出产物不再黑箱）
-        var trimmed = TrimSegments(segs, startEpoch, endEpoch);
+        // 裁剪口径在共享层（TaoLive.App.RecTrim，测试直测）：PDT 片按 PDT 中点落窗，无 PDT 片按
+        // 落盘墙钟落窗（Run#49497554063 实锤：混合账原口径把无 PDT 片整账丢弃，0/40 入产物）
+        var trimAccount = segs.Select(s => new global::TaoLive.App.RecTrim.SegTrim(s.DurSec, s.Pdt, s.Wall)).ToList();
+        var keepIdx = global::TaoLive.App.RecTrim.SelectInWindow(trimAccount, startEpoch, endEpoch);
+        var trimmed = keepIdx.Select(i => segs[i]).ToList();
         var manifestName = $"{sessionTag}.m3u8";
         WriteManifest(tmpDir, manifestName, trimmed);
         _trace($"[录制] 裁剪完成：{trimmed.Count}/{segs.Count} 片入产物，码率 {bitrate / 1_000_000.0:F1}Mbps");
@@ -503,31 +507,6 @@ public sealed class HlsRecorder
             trace?.Invoke($"[录制] 钉最高码率变体：{ladder[0].Bandwidth / 1_000_000.0:F1}Mbps，共 {ladder.Count} 档可降");
         }
         return ladder.Select(v => v.Url).ToList();
-    }
-
-    /// <summary>裁剪：PDT 在账按 PDT 中点落窗；否则按首片落盘墙钟回推起点逐片推算。</summary>
-    private static List<Seg> TrimSegments(List<Seg> segs, long st, long et)
-    {
-        var withPdt = segs.Where(s => s.Pdt is not null).ToList();
-        if (withPdt.Count >= 2)
-            return segs.Where(s => s.Pdt is { } p
-                && p.AddSeconds(s.DurSec / 2) >= DateTimeOffset.FromUnixTimeSeconds(st).LocalDateTime
-                && p.AddSeconds(s.DurSec / 2) <= DateTimeOffset.FromUnixTimeSeconds(et).LocalDateTime).ToList();
-        // 无 PDT：首片落盘墙钟≈直播头，回推各片绝对时刻（误差=起录提前量，裁剪窗按 EPG 收口）
-        if (segs.Count == 0) return [];
-        var headWall = segs[0].Wall;
-        var headEpoch = headWall - TimeSpan.FromSeconds(segs.TakeWhile(s => s.Wall == headWall).Sum(s => s.DurSec));
-        var result = new List<Seg>();
-        var cursor = headEpoch;
-        foreach (var s in segs)
-        {
-            var mid = cursor.AddSeconds(s.DurSec / 2);
-            cursor = cursor.AddSeconds(s.DurSec);
-            if (mid >= DateTimeOffset.FromUnixTimeSeconds(st).LocalDateTime
-                && mid <= DateTimeOffset.FromUnixTimeSeconds(et).LocalDateTime)
-                result.Add(s);
-        }
-        return result;
     }
 
     /// <summary>写本地 m3u8（产物形态：本地清单+分片引用，站内播放走本地清单，PRD 4.4）。</summary>
