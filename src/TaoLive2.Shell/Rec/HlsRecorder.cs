@@ -93,6 +93,12 @@ public sealed class HlsRecorder
         // 临时分片隔离（2026-12-15 老板令）：分片与中间清单只落应用专属临时目录（文件管理器/图库不可见），
         // 用户可见合集目录只在合成成功后出现最终 MP4；成功失败都清临时目录（「临时文件必须清理」令）
         var tmpDir = _storage.CreateTempSessionDir(sessionTag);
+        try
+        {
+        // 全路径必清（2026-12-15 老板令「临时文件必须清理」闭环审查缺口一）：原口径只有合成段
+        // try/finally 清临时目录——起录连流全档全源失败、录中空间不足、用户停止、意外异常等
+        // 中途上抛路径全部绕过清理，临时分片留到下次启动才被清扫。整段包进 try/finally，
+        // 任何出口（正常返回/异常/取消）都删临时会话目录；与合成段内层 finally 双删无害。
         // 录制锁域对账（Run#49223586240 实锤：同一冠军票址竞速验证可达、起录 7 秒起连续 403——
         // 域名池每请求轮取换域＋UA 每请求轮换，签名票疑绑域/绑指纹。录制会话锁冠军域名与单一 UA，
         // 403 时探另一池域自愈并切换锁域；池外域名原样放行不锁）。
@@ -319,6 +325,13 @@ public sealed class HlsRecorder
                 {
                     if (nextSeq >= 0 && seg.Seq < nextSeq) continue;   // 旧分片跳过
                     if (!genSeqs.Add(seg.Seq)) continue;   // 本代已见序号去重（跨源序号不比对）
+                    // 换源首清单只取直播边缘（闭环审查缺口二）：重竞速触发口径=120 秒无新分片，
+                    // 新源首张清单的滑动窗（一般 3–6 片≈10–30 秒）正常情况全在旧代末片之后、无重叠；
+                    // 但窗口超长的源（≥120 秒）或触发沿竞态会让新代头部与旧代尾部内容重叠——
+                    // 跨源序号空间不同无法按序号去重，换源后的第一张清单只捕最后一片（直播边缘），
+                    // 更早的内容旧代已录或属缺口，如实不重录
+                    if (nextSeq < 0 && segs.Count > 0 && !ReferenceEquals(seg, playlist[playlist.Count - 1]))
+                        continue;
                     var file = $"{sessionTag}_{seg.Seq:D6}.ts";
                     try
                     {
@@ -403,6 +416,13 @@ public sealed class HlsRecorder
         var keepIdx = global::TaoLive.App.RecTrim.SelectInWindow(trimAccount, startEpoch, endEpoch);
         var trimmed = keepIdx.Select(i => segs[i]).ToList();
         var manifestName = $"{sessionTag}.m3u8";
+        if (trimmed.Count == 0)
+        {
+            // 账实相符（闭环审查补）：录到了片但全在节目窗外（源时间锚与 EPG 窗严重偏离），
+            // 失败原因写明「窗外」而非冒充合成失败，临时分片照令必清
+            _trace($"[录制] 裁剪 0 片入窗（已录 {segs.Count} 片全在节目窗外），如实记失败");
+            return (manifestName, bitrate, recordedSec, false, $"节目窗内无分片（已录{segs.Count}片均在窗外）");
+        }
         WriteManifest(tmpDir, manifestName, trimmed);
         _trace($"[录制] 裁剪完成：{trimmed.Count}/{segs.Count} 片入产物，码率 {bitrate / 1_000_000.0:F1}Mbps");
 
@@ -427,6 +447,12 @@ public sealed class HlsRecorder
         }
         finally
         {
+            _storage.DeleteTempSessionDir(sessionTag);
+        }
+        }
+        finally
+        {
+            // 全路径必清（缺口一收口）：中途上抛路径也删临时会话目录，不留到下次启动清扫
             _storage.DeleteTempSessionDir(sessionTag);
         }
     }

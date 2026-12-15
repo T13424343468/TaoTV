@@ -193,7 +193,6 @@ public sealed class RecScheduler
                 // 录制，其余路即撤；冠军锁源录到停，任一时刻留片只来自单源不混片。
                 // 批次换源两处：「一帧未录」阶段批次全败或冠军起录即败换下一批；录制中途锚定源持续
                 // 无新分片由 reraceAsync 重竞速整段切换（Run#49486260860 实锤，已录部分保留缺口如实）。
-                var (ordered, channelId) = await ResolveSourcesAsync(t, cts.Token).ConfigureAwait(false);
                 var tickets = AppHost.Services.GetRequiredService<ITicketGate>();
                 Exception? last = null;
                 // 断流不限制次数（老板 2026-12-11 令「不管是播放还是录制」）：全部批次试尽不放弃——
@@ -201,6 +200,24 @@ public sealed class RecScheduler
                 // 前台服务不撤（Run#48792501005 实锤：起录即败→任务判败→撤服务→进程冻结，换源无机会跑）
                 while (DateTimeOffset.Now.ToUnixTimeSeconds() < t.EndEpoch + RecPrefs.LagSec)
                 {
+                    // 源解析随重试循环（闭环审查缺口三）：原口径 ResolveSourcesAsync 在循环外一次性解析，
+                    // 频道映射未就绪/清单服务抖动/瞬时无源等失败直接一枪毙任务——与「断流不限制次数」
+                    // 精神相悖。挪进循环内：解析失败歇 10 秒重试到节目窗收口；每轮重解析还顺带拾取
+                    // 新增源（源清单是活的，首轮全死不代表整场死）
+                    IReadOnlyList<SourceInfo> ordered;
+                    long channelId;
+                    try
+                    {
+                        (ordered, channelId) = await ResolveSourcesAsync(t, cts.Token).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException) { throw; }
+                    catch (Exception resolveEx)
+                    {
+                        last = resolveEx;
+                        Trace($"[录制] 源解析失败重试（断流不限制次数）：{resolveEx.Message}");
+                        await Task.Delay(TimeSpan.FromSeconds(10), cts.Token).ConfigureAwait(false);
+                        continue;
+                    }
                     for (int batchStart = 0; batchStart < ordered.Count; batchStart += RecRaceStart.BatchSize)
                     {
                         var batchNo = batchStart / RecRaceStart.BatchSize + 1;
