@@ -39,6 +39,11 @@ jobs:
             -p:RuntimeIdentifier=android-x64 -p:RuntimeIdentifiers=android-x64 -p:EmbedAssembliesIntoApk=true
           test -f src/TaoLive2.Shell/bin/Debug/net10.0-android36.0/android-x64/com.taotv.shell-Signed.apk
 
+      - name: 启用 KVM（漏掉此步模拟器被降级 -accel off 拒启，Run#49607766599 实锤）
+        run: |
+          ls -l /dev/kvm || true
+          sudo chmod 666 /dev/kvm
+
       - name: 云真机 S8 录制 × A/B 探针
         uses: reactivecircus/android-emulator-runner@v2
         with:
