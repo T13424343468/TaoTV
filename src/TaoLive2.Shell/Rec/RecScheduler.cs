@@ -201,6 +201,16 @@ public sealed class RecScheduler
                         {
                             var headers = ParseHeaders(winner.Source.Headers);
                             var recorder = new HlsRecorder(storage, albumHandle, headers, Trace);
+                            // 同源重取票口（Run#49328000895 实锤：svrtime 签名票约 5 分钟过期，冠军锁源后
+                            // 死磕同一票址 403 到节目窗收口，50 分钟节目只录 342 秒——录制中清单连续拉不到
+                            // 时同源重取新票续录，换票不换源，留片单源铁律不变；独立取票不读共享账口径不变）
+                            async Task<string> RefreshTicketAsync()
+                            {
+                                var fresh = await tickets.ResolveIndependentAsync(winner.Source, channelId, cts.Token)
+                                    .ConfigureAwait(false);
+                                if (string.IsNullOrEmpty(fresh)) throw new IOException("同源重取票空地址");
+                                return fresh;
+                            }
                             var lastPersistedMin = -1L;   // 实时进度落账节流游标（显示分钟粒度）
                             var (product, bitrate, recordedSec, remuxOk, remuxErr) = await recorder.RecordAsync(winner.MediaUrl, t.StartEpoch, t.EndEpoch, cts.Token,
                                 onTrimStart: () =>
@@ -226,7 +236,8 @@ public sealed class RecScheduler
                                         lastPersistedMin = sec / 60;
                                         ledger.Persist();
                                     }
-                                }).ConfigureAwait(false);
+                                },
+                                refreshMediaUrl: RefreshTicketAsync).ConfigureAwait(false);
                             if (remuxOk)
                             {
                                 t.State = RecTaskEntity.Done;
