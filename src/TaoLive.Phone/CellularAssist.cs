@@ -128,7 +128,13 @@ public sealed class CellularAssist : IAsyncDisposable
         try
         {
             var tm = (Android.Telephony.TelephonyManager?)(Android.App.Application.Context.GetSystemService(Context.TelephonyService));
-            return tm is not null && tm.PhoneType != Android.Telephony.PhoneType.None;
+            // SIM 就绪闸（2026-12-16 S7 慢出画云机防御）：PhoneType!=None 只证 ROM 有电话栈——
+            // 云测 x86 机/无卡平板同样报 GSM，蜂窝网回调也能沿到（虚拟网走宿主），第二网路照起
+            // 却与主网同吃一条物理网：池容量被对半劈（源数×2），竞速源多样性减半，单网环境起播
+            // 显著变慢（S7 慢出画六趟挂账嫌疑口径）。无 SIM=无蜂窝流量，辅助路本就无用——
+            // SimState.Ready 才认蜂窝，云机/无卡设备整条链路惰性旁路，真机插卡口径不变。
+            return tm is not null && tm.PhoneType != Android.Telephony.PhoneType.None
+                && tm.SimState == Android.Telephony.SimState.Ready;
         }
         catch { return false; }   // 探测失败按无蜂窝走：宁可不辅助，不误触发流量
     }

@@ -272,6 +272,9 @@ public sealed class PlaybackSession : IPlaybackSession
                 : hooks?.SecondNetTicketResolver?.Invoke(source, 1, token);
             return task ?? Task.FromResult<string?>(null);   // 无取票口=取票失败口径（null 票）
         };
+        // 入库认证对准读数（2026-12-16 同口径修）：备路首次入库认证取帧偏移按「窗口长−在屏播放深度」
+        // 推算（与换屏终检同口径），源帧与在屏帧同刻才比得出同画；随会话注入不跨会话污染
+        standbyOpts.PlaybackStockMs = () => Interlocked.Read(ref _bufferedStockMs);
         if (hooks is not null)
         {
             standbyOpts.SecondNetFetcherFactory = hooks.SecondNetFetcherFactory;

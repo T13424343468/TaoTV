@@ -511,7 +511,6 @@ public partial class MainActivity : Activity
         {
             var pulse = new FramePulse();
             DateTimeOffset lastReport = DateTimeOffset.UtcNow;
-            DateTimeOffset? prevTickAt = null; // 零帧账：相邻两拍间隔（满 10 秒=中间确有 10 秒无帧）
             DateTimeOffset? startupFirstTick = null; // 起播流畅台账：本内核首个出帧时刻
             bool startupStallSeen = false;           // 起播稳定窗内卡顿疑点
             bool startupReported = false;            // 台账只记一次
