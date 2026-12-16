@@ -282,7 +282,10 @@ public sealed class PlaybackSession : IPlaybackSession
         pool.RouteDied += OnPoolRouteDied;
         // 性能刀③「备路候而不跑」（2026-12-11 令全部落码）：主路忙闲探针=资源闸播放健康口径——
         // 在播且水位中线以上=健康，备路只轮清单不拉分片；竞速期/无播放/水位掉档探针放行，备路升全量。
-        StandbyWater.MainBusyHealthy = () => _gate is { } g && g.IsPlaybackActive && g.PlaybackHealthy;
+        // 2026-12-16 八刀之一（老板令）：升全量触发水位线提前——中线 50% 改 3/4 目标线，水位往下走
+        // 先升备路（候而不跑提前收队）；探活/外发闸的 PlaybackHealthy 口径不动。无水位读数照旧放行。
+        StandbyWater.MainBusyHealthy = () => _gate is { } g && g.IsPlaybackActive
+            && (g.PlaybackTargetMs <= 0 || g.PlaybackWaterMs >= g.PlaybackTargetMs * 3 / 4);
         _pool = pool;
         SetState(PlaybackState.Loading, "race_start");
         try

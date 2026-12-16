@@ -87,6 +87,11 @@ public sealed class ResourceGate : IResourceGate, ProbeScheduler.IProbeNetworkRe
         }
     }
 
+    /// <summary>2026-12-16 八刀之一（老板令）：备路升全量触发水位线提前——只读水位账，供备路探针
+    /// 用比中线更高的提前线（3/4 目标）判定，水位往下走先升备路；探活/外发闸口径不动。</summary>
+    public long PlaybackWaterMs => _waterMs;
+    public long PlaybackTargetMs => _targetMs;
+
     /// <summary>探活结果回报（ProbeScheduler 自动回传），驱动弱网档位。</summary>
     public void Report(bool success, int latencyMs)
     {
