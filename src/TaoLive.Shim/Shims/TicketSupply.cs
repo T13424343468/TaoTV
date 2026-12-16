@@ -695,7 +695,7 @@ public sealed class WebTicketDesk
         catch (Exception ex)
         {
             // 网络级失败不进冷却，返回 null 走会话自救；但必须落账
-            Reporter?.Invoke($"[取票] ysp 网络级失败：{ex.Message}");
+            EmitFailLog("ysp:net", $"[取票] ysp 网络级失败：{ex.Message}"); // 八刀之八：同因 10 秒限频+详级
             return (null, 0, null, null);
         }
         if (body is null) return (null, 0, null, null);
@@ -780,7 +780,7 @@ public sealed class WebTicketDesk
             using var resp = await _http.SendAsync(req).ConfigureAwait(false);
             body = await ReadCappedAsync(resp).ConfigureAwait(false) ?? "";
         }
-        catch (Exception ex) { Reporter?.Invoke($"[取票] kankan 网络级失败：{ex.Message}"); return null; }
+        catch (Exception ex) { EmitFailLog("kankan:net", $"[取票] kankan 网络级失败：{ex.Message}"); return null; } // 八刀之八：限频+详级
         var m = M3u8Regex.Match(body.Replace("\\/", "/"));
         // 日志瘦身令 2026-12-06：取票成功不落账
         return m.Success ? m.Value : null;
@@ -811,7 +811,7 @@ public sealed class WebTicketDesk
         catch (Exception ex)
         {
             // 网络级失败落账（2026-12-09 老板真机实锤：吞异常只剩「返回空」查不了因）
-            Reporter?.Invoke($"[取票] {(Uri.TryCreate(url, UriKind.Absolute, out var u) ? u.Host : "(bad-url)")} 网络级失败：{ex.Message}");
+            EmitFailLog($"net|{(Uri.TryCreate(url, UriKind.Absolute, out var u) ? u.Host : "(bad-url)")}", $"[取票] {(Uri.TryCreate(url, UriKind.Absolute, out var u2) ? u2.Host : "(bad-url)")} 网络级失败：{ex.Message}"); // 八刀之八：限频+详级
             return null;
         }
     }
@@ -877,13 +877,13 @@ public sealed class WebTicketDesk
             using var resp = await _http.SendAsync(req).ConfigureAwait(false);
             body = await ReadCappedAsync(resp).ConfigureAwait(false) ?? "";
         }
-        catch (Exception ex) { Reporter?.Invoke($"[取票] nmtv 网络级失败：{ex.Message}"); return null; }
+        catch (Exception ex) { EmitFailLog("nmtv:net", $"[取票] nmtv 网络级失败：{ex.Message}"); return null; } // 八刀之八：限频+详级
         try
         {
             var raw = Convert.FromBase64String(body.Trim().Trim('"'));
             return Encoding.UTF8.GetString(XxteaBox.Decrypt(raw));
         }
-        catch (Exception ex) { Reporter?.Invoke($"[取票] nmtv 整表解密失败：{ex.Message}"); return null; }
+        catch (Exception ex) { EmitFailLog("nmtv:decrypt", $"[取票] nmtv 整表解密失败：{ex.Message}"); return null; } // 八刀之八：限频+详级
     }
 
     private async Task<string?> FetchGxtvTableAsync()
@@ -900,7 +900,7 @@ public sealed class WebTicketDesk
             using var resp = await _http.SendAsync(req).ConfigureAwait(false);
             return await ReadCappedAsync(resp).ConfigureAwait(false);
         }
-        catch (Exception ex) { Reporter?.Invoke($"[取票] gxtv 网络级失败：{ex.Message}"); return null; }
+        catch (Exception ex) { EmitFailLog("gxtv:net", $"[取票] gxtv 网络级失败：{ex.Message}"); return null; } // 八刀之八：限频+详级
     }
 
     // ---- 缓存 / 退避账 ----------------------------------------------------------------

@@ -93,6 +93,20 @@ public static class CrashNet
         catch { }
     }
 
+
+    // 2026-12-16 八刀之八（老板令）：同因 10 秒限频——同键 10 秒内只落首条，其余静默；
+    // 详级口径同 Record。失败重试风暴不再刷屏，证据不丢（首条照常落台账）。
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, long> _throttleAt = new();
+
+    /// <summary>记录一条同因限频日志：同 cause 键 10 秒内只落首条（detail 口径同 Record）。</summary>
+    public static void RecordThrottled(string cause, string text, bool detail = false)
+    {
+        var now = System.Environment.TickCount64;
+        if (_throttleAt.TryGetValue(cause, out var last) && now - last < 10_000) return;
+        _throttleAt[cause] = now;
+        Record(text, detail);
+}
+
     /// <summary>同步落盘（不走批量队列）——仅供进程即死的兜底路径（未捕获异常处理器）使用。</summary>
     public static void RecordNow(string text)
     {

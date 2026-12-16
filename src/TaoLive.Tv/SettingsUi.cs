@@ -77,7 +77,8 @@ public partial class MainActivity
 
     private void OnSessionFailover(object? sender, FailoverEventArgs e)
     {
-        CrashNet.Record($"[换源] {e.From.Url} → {e.To.Url}（{e.Reason}）· 第 {e.Attempt} 次");
+        // 2026-12-16 八刀之八（老板令）：换源行同因 10 秒限频+详级（连切风暴不再刷屏，首条照常落台账）
+        CrashNet.RecordThrottled("换源", $"[换源] {e.From.Url} → {e.To.Url}（{e.Reason}）· 第 {e.Attempt} 次", detail: true);
         // 换源黑屏埋点起点（黑屏镜黄④ 11-15）：仅当前台记账，热备攒流不掺
         if (sender is SessionView s && ReferenceEquals(s, _manager.Current))
         {

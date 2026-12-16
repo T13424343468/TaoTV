@@ -867,16 +867,16 @@ public sealed class PlaybackSession : IPlaybackSession
     {
         SessionTrace.Emit($"[会话] 换屏动作进入：stopped={_stopped} pool={_pool is not null}", detail: true);
         if (_stopped || _pool is null) return false;
-        if (Interlocked.CompareExchange(ref _failoverInFlight, 1, 0) != 0) { SessionTrace.Emit("[会话] 换屏放弃：单飞守卫占用"); return false; }
+        if (Interlocked.CompareExchange(ref _failoverInFlight, 1, 0) != 0) { SessionTrace.Emit("[会话] 换屏放弃：单飞守卫占用", detail: true); return false; }
         try
         {
             var nowMs = _clock.GetTimestampMs();
             var target = _pool.BestReadyStandby(_currentSource?.SourceId);
-            if (target is null) { SessionTrace.Emit("[会话] 换屏放弃：无就绪热备在岗"); return false; }   // 热备没出画不换（铁律 8）：弱灌继续观察，断流交错误沿兜底
+            if (target is null) { SessionTrace.Emit("[会话] 换屏放弃：无就绪热备在岗", detail: true); return false; }   // 热备没出画不换（铁律 8）：弱灌继续观察，断流交错误沿兜底
             // 换屏终检（老板 2026-12-06 令）：不同内容不换屏不占闸额度——单帧比对未过直接放弃
             // 本次换屏（热备抓到的可能是广告位/彩条等异内容），防快切闸额度留给真换屏
-            if (!ContentCertify.VerifyFrame(target.Source.Url)) { SessionTrace.Emit("[会话] 换屏放弃：内容终检未过（异内容不换屏）"); return false; }
-            if (!TryTakeFailoverSlot(nowMs)) { SessionTrace.Emit("[会话] 换屏按住：防快切闸滑窗已满"); return false; }   // 防快切闸：滑窗内换屏达上限按住不切
+            if (!ContentCertify.VerifyFrame(target.Source.Url)) { SessionTrace.Emit("[会话] 换屏放弃：内容终检未过（异内容不换屏）", detail: true); return false; }
+            if (!TryTakeFailoverSlot(nowMs)) { SessionTrace.Emit("[会话] 换屏按住：防快切闸滑窗已满", detail: true); return false; }   // 防快切闸：滑窗内换屏达上限按住不切
             var from = _currentSource;
             var newSource = target.Source;
             var idx = _sources.FindIndex(s => s.SourceId == newSource.SourceId);
@@ -900,7 +900,7 @@ public sealed class PlaybackSession : IPlaybackSession
             var (switched, _, aborted) = await TryAtomicSwitchAsync(target, feedUrl, headers, alignOffsetMs, alignBackMs).ConfigureAwait(false);
             if (aborted)
             {
-                SessionTrace.Emit("[会话] 换屏放弃：跨源偏移超 ±0.1 秒对不齐（不达标不换屏）");
+                SessionTrace.Emit("[会话] 换屏放弃：跨源偏移超 ±0.1 秒对不齐（不达标不换屏）", detail: true);
                 _currentSource = from;   // 账回滚：旧源继续在播，换屏计数与换线账一并还原
                 _failoverCount--;
                 if (from is not null)

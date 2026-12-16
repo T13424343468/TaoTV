@@ -352,7 +352,7 @@ public sealed class StandbyWater : IAsyncDisposable
                 _depositChecked = true;   // 一源一验：认证一次管一个源生命周期，不逐段验
                 _depositBlocked = !await ContentCertify.ShouldDepositAsync(_source.Url).ConfigureAwait(false);
                 if (_depositBlocked)
-                    SessionTrace.Emit($"[共享水] 源级认证未过，该路由只准自播不入共享库：{_source.Url}");
+                    SessionTrace.EmitThrottled("共享水认证|" + _source.Url, $"[共享水] 源级认证未过，该路由只准自播不入共享库：{_source.Url}"); // 八刀之八：同因 10 秒限频+详级
             }
             if (_library is not null && !_depositBlocked)
             {

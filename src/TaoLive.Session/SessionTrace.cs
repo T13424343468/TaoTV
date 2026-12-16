@@ -15,4 +15,17 @@ public static class SessionTrace
     /// <summary>发一条追踪账。detail=true 为详级（设计内降级/兜底），照常落账但页面不显示。</summary>
     public static void Emit(string message, bool detail = false)
     { try { Sink?.Invoke(detail ? DetailTag + message : message); } catch { } }
+
+    // 2026-12-16 八刀之八（老板令）：同因 10 秒限频——同键 10 秒内只落首条，其余静默；
+    // 详级口径同 Emit（默认详级）。失败重试风暴不再刷屏，证据不丢（首条照常落台账）。
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, long> _throttleAt = new();
+
+    /// <summary>发一条同因限频追踪账（默认详级）：同 cause 键 10 秒内只落首条。</summary>
+    public static void EmitThrottled(string cause, string message, bool detail = true)
+    {
+        var now = System.Environment.TickCount64;
+        if (_throttleAt.TryGetValue(cause, out var last) && now - last < 10_000) return;
+        _throttleAt[cause] = now;
+        Emit(message, detail);
+    }
 }

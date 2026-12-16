@@ -51,7 +51,9 @@ public sealed class ExoPlayerPlayer : IPlayer
             OnFirstFrame?.Invoke(this, new PlayerFirstFrameEventArgs { AtUtc = DateTimeOffset.UtcNow });
         _kernel.ErrorOccurred += (_, e) =>
         {
-            Reporter?.Invoke($"[内核] {e.Code}: {e.Message}");
+            // 2026-12-16 八刀之八（老板令）：内核错误行同因 10 秒限频+详级（复用 EmitFailLog 口径）；
+            // OnVideoFault 快速信号照常每发必达，行为不变。
+            EmitFailLog("kernel:" + e.Code, $"[内核] {e.Code}: {e.Message}");
             OnVideoFault?.Invoke(this, $"{e.Code}: {e.Message}"); // 视频故障快速信号（老板 2026-12-02 令接线）：坏线秒级递进
             // 坏票轮换（vc165 口径，云测 46639412160 实锤补线）：清单 4xx（票失效/防盗链拒绝）或直播流
             // 提前结束，先按播放地址反查换新票重装同源——换不动或超封顶才上抛交自救，不吃缓存死票硬撞
