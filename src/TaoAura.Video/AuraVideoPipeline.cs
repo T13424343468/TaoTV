@@ -317,7 +317,9 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
         _texture.SetOnFrameAvailableListener(new FrameListener(this));
         _inputSurface = new Surface(_texture);
 
-        _thread = new Thread(RenderLoop) { Name = "AuraVideoPipeline", IsBackground = true };
+        // 2026-12-16 八刀之四（老板令）：渲染线程提优先级 Normal→AboveNormal——出画线程抢调度
+        // 优先于普通后台线程，降高负载下渲染拍被挤导致的出画抖动；仍 IsBackground 不阻退场。
+        _thread = new Thread(RenderLoop) { Name = "AuraVideoPipeline", IsBackground = true, Priority = ThreadPriority.AboveNormal };
         _thread.Start();
         StartMetronome(); // ③出画节拍器：vsync 拍源（起不来自动退回帧沿直出）
         // 档位即时生效订阅（2026-12-08 老板令）：切档广播只置旗（UI 线程不碰 GL），渲染线程下一帧消费
