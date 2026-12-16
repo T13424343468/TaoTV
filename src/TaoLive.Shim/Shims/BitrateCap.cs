@@ -3,6 +3,8 @@
 // 锚点均布=流畅1M/标清4M/高清10M/超清16M/蓝光32M；中间 2/8/12/14 是细步；
 // 智能爬升水好跳台阶（锚点间跳）、吃紧走细步、坏兆头先退细步再退档；按源自适应（锚点就近落），
 // 单码率源实说「本源一路」；手动档选档封顶到该档锚点，按源记账照旧。
+// 老板 2026-12-16 令：顶档（蓝光）改「不限」、智能档也要不限制爬升——爬到顶档台阶即撤上限，
+// 内核选源实有最高档；单码率源探得即不限。源最高码率高于 32M（4K/8K 源）从此可选到顶。
 namespace TaoLive.Session;
 
 /// <summary>画质档位表：智能=无固定上限（交智能账自适应），手动档按档钳码率（封顶到该档锚点）。</summary>
@@ -23,7 +25,7 @@ public static class BitrateCapLadder
     public static readonly long[] Caps = [Fluent, Sd, Hd, Fhd, Bluray];
     /// <summary>各档锚点在九级台阶中的索引（手动档封顶落点）。</summary>
     public static readonly int[] AnchorStepIndexes = [0, 2, 4, 7, 8];
-    public static readonly string[] Names = ["流畅 1M", "标清 4M", "高清 10M", "超清 16M", "蓝光 32M"];
+    public static readonly string[] Names = ["流畅 1M", "标清 4M", "高清 10M", "超清 16M", "蓝光 不限"];
     public const string SmartName = "智能（默认）";
     /// <summary>单码率源实说（老板定稿）：源只探得一档码率时如实说，不装多档。</summary>
     public const string SingleLaneName = "本源一路";
@@ -112,7 +114,7 @@ public sealed class SmartBitrate
     private long _freezeUntilMs; // 出画稳定窗（老板 2026-12-11 令「出画必须稳」）：出画沿起冻结爬升——
                                  // 升档=画质档位跳变=硬解重配置，出画后 1 秒内连升即卡。窗内画面先稳，画质晚几秒到位
 
-    /// <summary>爬升封顶台阶索引（手动档=该档锚点；智能档=顶档 32M 锚点）。</summary>
+    /// <summary>爬升封顶台阶索引（手动档=该档锚点；智能档=顶档；顶档台阶=不限，老板 12-16 令）。</summary>
     public int CeilingIndex { get; private set; }
 
     /// <summary>出画稳定窗冻结（老板 2026-12-11 令「出画必须稳」）：首帧出画沿起窗内爬升全停——
@@ -134,8 +136,13 @@ public sealed class SmartBitrate
         _waterPeakAtMs = nowMs;
     }
 
-    /// <summary>当前生效码率上限（智能账永远有上限，顶档=蓝光 32M 锚点）。</summary>
-    public long CurrentCap => _caps[_index];
+    /// <summary>当前生效码率上限（老板 2026-12-16 令「顶档不限、智能档也要不限制爬升」）：
+    /// 爬到顶档台阶（蓝光锚点位）=null 不限，内核选源实有最高档；单码率源探得即不限（只有一档，
+    /// 压上限无意义且有踢空风险）；其余台阶按台阶值封顶。</summary>
+    public long? CurrentCap
+        => SingleLane ? null
+         : _index >= _caps.Length - 1 ? null
+         : _caps[_index];
     public int Index => _index;
 
     /// <summary>换源起爬（老板令「第 1 片=最低档」）：档位归零重爬，封顶/手动口径随源设定；
@@ -183,10 +190,17 @@ public sealed class SmartBitrate
         if (nowMs - _lastDropAtMs < SettleToRaiseMs) return false; // 智能闸：近期有坏兆头，保持当前
         if (_waterAbundant)
         {
-            // 水好跳台阶：从当前位跳到上一锚点（锚点间跳，老板定稿），锚点就近落
+            // 水好跳台阶：从当前位跳到上一锚点（锚点间跳，老板定稿），锚点就近落；
+            // 顶档=不限（老板 12-16 令）：目标即顶档台阶时不就近落，直达不限选源最高档
             int target = CeilingIndex;
             foreach (var anchor in BitrateCapLadder.AnchorStepIndexes)
                 if (anchor > _index) { target = Math.Min(anchor, CeilingIndex); break; }
+            if (target >= _caps.Length - 1)
+            {
+                _index = _caps.Length - 1;
+                _lastRaiseAtMs = nowMs;
+                return true;
+            }
             long snapped = SnapToSource(_caps[target]);
             int snappedIdx = Array.FindIndex(_caps, c => c == snapped);
             int next = snappedIdx > _index ? snappedIdx : Math.Min(_index + 1, CeilingIndex);
