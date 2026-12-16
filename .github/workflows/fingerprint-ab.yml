@@ -54,7 +54,7 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
           script: |
-            bash scripts/fingerprint-ab.sh > shots/probe-live.log 2>&1 &
+            mkdir -p shots && bash scripts/fingerprint-ab.sh > shots/probe-live.log 2>&1 &
             ONLY=S8 bash scripts/cloud-device-test.sh
       - name: 上传截图与实验账
         if: always()
