@@ -585,14 +585,16 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
 
                 // ③出画节拍器 PTS 槽位判据：同槽重复帧不出画（屏保持），新槽才真出画；
                 // PTS 不可用（0）或无 vsync（_vsyncSeen=false）=退回原帧沿直出（兼容保底）。
-                // 2026-12-13 卡死定因修复（老板令「全修」）：加时间兜底——真帧压着 500ms 没出画=判据病了
+                // 2026-12-13 卡死定因修复（老板令「全修」）：加时间兜底——真帧压着兜底线没出画=判据病了
                 // （PTS 停走/重复时间戳会把所有真帧永判同槽，加工档插旧帧冻画面且帧停判官失明），
-                // 强制重锚出画，画面最坏 500ms 一跳不再冻死。
+                // 强制重锚出画，画面最坏兜底线一跳不再冻死。
+                // 2026-12-16 八刀之三（老板令）：兜底 500ms→120ms——让开 pacing 压帧上限（3拍≈60–80ms，
+                // 理论下限 20ms），120ms 仍远大于正常拍间隔，判据病时画面最坏 120ms 一跳。
                 long ptsNs = _texture.Timestamp;
                 bool metronomeActive = beatLocked && Volatile.Read(ref _lastVsyncNs) != 0 && ptsNs > 0;
                 if (metronomeActive && newFrame)
                 {
-                    bool slotStall = Environment.TickCount64 - _lastDrawMs > 500; // 真帧压着 500ms 没出画=兜底线
+                    bool slotStall = Environment.TickCount64 - _lastDrawMs > 120; // 真帧压着 120ms 没出画=兜底线
                     if (_metaLastPts == 0 || ptsNs < _metaAnchorPts || slotStall)
                     {
                         // 首帧/PTS 回退（换源、seek）/判据病兜底：重锚，本帧直接出画
