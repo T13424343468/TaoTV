@@ -33,6 +33,7 @@ public sealed class CellularAssist : IAsyncDisposable
     private readonly object _lock = new();
     private StandbyWater? _route;                          // 蜂窝攒水路（0 或 1 条）
     private SourceInfo? _routeSource;                      // 路所挂源（换源重建）
+    private long? _startLoggedSourceId;                    // 八刀之八：出手行单发账（同源重试静默，换源沿才再报）
     private long _bytesUsed;                               // 用量可见（定稿条 3）：蜂窝累计拉流字节
     private bool _disposed;
 
@@ -179,7 +180,11 @@ public sealed class CellularAssist : IAsyncDisposable
                 _ = route.StartAsync(CancellationToken.None);
                 _route = route;
                 _routeSource = source;
-                CrashNet.Record($"[蜂窝] 辅助出手（水位不足，WiFi 优先口径）：{source.Url}");
+                if (_startLoggedSourceId != source.SourceId) // 八刀之八：真状态沿单发——同源重试静默，换源沿才再报
+                {
+                    _startLoggedSourceId = source.SourceId;
+                    CrashNet.Record($"[蜂窝] 辅助出手（水位不足，WiFi 优先口径）：{source.Url}");
+                }
             }
             catch (Exception ex) { CrashNet.Record($"[蜂窝] 辅助路起失败不致命：{ex.Message}", detail: true); }
         }

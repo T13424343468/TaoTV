@@ -26,6 +26,7 @@ public sealed class WifiAssist : IAsyncDisposable
     private readonly object _lock = new();
     private StandbyWater? _route;                          // WiFi 攒水路（0 或 1 条）
     private SourceInfo? _routeSource;                      // 路所挂源（换源重建）
+    private long? _startLoggedSourceId;                    // 八刀之八：出手行单发账（同源重试静默，换源沿才再报）
     private System.Net.Http.HttpClient? _routeHttp;        // 路所配 HTTP 客户端（退下随路回收，防换源泄漏）
     private bool _disposed;
 
@@ -140,7 +141,11 @@ public sealed class WifiAssist : IAsyncDisposable
                 _route = route;
                 _routeHttp = http;
                 _routeSource = source;
-                CrashNet.Record($"[WiFi辅路] 双通道出手（水位不足，网线主路口径）：{source.Url}");
+                if (_startLoggedSourceId != source.SourceId) // 八刀之八：真状态沿单发——同源重试静默，换源沿才再报
+                {
+                    _startLoggedSourceId = source.SourceId;
+                    CrashNet.Record($"[WiFi辅路] 双通道出手（水位不足，网线主路口径）：{source.Url}");
+                }
             }
             catch (Exception ex) { CrashNet.Record($"[WiFi辅路] 辅助路起失败不致命：{ex.Message}", detail: true); }
         }

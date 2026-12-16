@@ -6,7 +6,7 @@ using TaoLive.Services;
 using Xunit;
 using PlaybackService = app::TaoLive.App.PlaybackService;
 
-namespace TaoTV.Tests;
+namespace TaoLive.Tests;
 
 // ============ 假仓储（内存实现） ============
 
@@ -219,13 +219,16 @@ internal sealed class FakeGate : IResourceGate, ProbeScheduler.IProbeNetworkRepo
     public bool PlaybackActive;
     public long WaterMs;
     public bool IsWeakNetwork => !Allow;
-    public bool IsPlaybackActive => PlaybackActive;
     public bool TryAcquire(string purpose, out IDisposable lease) { lease = new L(); return Allow; }
     private sealed class L : IDisposable { public void Dispose() { } }
     public void Report(bool success, int latencyMs) { }
     public void SetPlaybackActive(bool active) => PlaybackActive = active;
-    public void SetPlaybackWaterMs(long bufferedMs, long targetMs) => WaterMs = bufferedMs;
+    public bool IsPlaybackActive => PlaybackActive;
+    public void SetPlaybackWaterMs(long bufferedMs, long targetMs) { WaterMs = bufferedMs; TargetMs = targetMs; }
+    public long TargetMs; // 2026-12-16 八刀之一（老板令）：接口新增只读水位/目标属性，测试桩按账直读
     public bool PlaybackHealthy => !PlaybackActive || WaterMs >= 1;
+    public long PlaybackWaterMs => WaterMs;
+    public long PlaybackTargetMs => TargetMs;
 }
 
 /// <summary>假 HTTP：按 URL 字典响应；支持 404 / 异常（超时）。</summary>

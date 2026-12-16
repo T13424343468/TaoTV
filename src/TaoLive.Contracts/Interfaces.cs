@@ -242,6 +242,11 @@ public interface IResourceGate
     void SetPlaybackWaterMs(long bufferedMs, long targetMs);
     /// <summary>后台动作放行判定（老板 2026-12-02 令）：无播放放行；有播放仅水位中线（目标一半）以上放行。</summary>
     bool PlaybackHealthy { get; }
+    /// <summary>2026-12-16 八刀之一（老板令）：只读水位账（毫秒）——备路探针用比中线更高的提前线判定
+    /// 升全量时机；探活/外发闸口径不动。</summary>
+    long PlaybackWaterMs { get; }
+    /// <summary>当前缓冲档位满水位（毫秒）：八刀之一提前线的分母。</summary>
+    long PlaybackTargetMs { get; }
 }
 
 /// <summary>

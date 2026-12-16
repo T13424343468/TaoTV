@@ -892,7 +892,7 @@ public sealed class PlaybackSession : IPlaybackSession
     {
         SessionTrace.Emit($"[会话] 换屏动作进入：stopped={_stopped} pool={_pool is not null}", detail: true);
         if (_stopped || _pool is null) return false;
-        if (Interlocked.CompareExchange(ref _failoverInFlight, 1, 0) != 0) { SessionTrace.Emit("[会话] 换屏放弃：单飞守卫占用"); return false; }
+        if (Interlocked.CompareExchange(ref _failoverInFlight, 1, 0) != 0) { SessionTrace.Emit("[会话] 换屏放弃：单飞守卫占用", detail: true); return false; }
         try { return await SwitchToStandbyCoreAsync(reason, ct).ConfigureAwait(false); }
         finally { Interlocked.Exchange(ref _failoverInFlight, 0); }
     }
@@ -904,7 +904,7 @@ public sealed class PlaybackSession : IPlaybackSession
         if (_stopped || _pool is null) return false;
         var nowMs = _clock.GetTimestampMs();
         var target = _pool.BestReadyStandby(_currentSource?.SourceId);
-        if (target is null) { SessionTrace.Emit("[会话] 换屏放弃：无就绪热备在岗"); return false; }   // 热备没出画不换（铁律 8）：弱灌继续观察，断流交错误沿兜底
+        if (target is null) { SessionTrace.Emit("[会话] 换屏放弃：无就绪热备在岗", detail: true); return false; }   // 热备没出画不换（铁律 8）：弱灌继续观察，断流交错误沿兜底
         // 喂水窗口对齐 + 对准准备先行（换屏终检对齐口径 2026-12-09）：终检源帧须与在屏同刻
         // 才比得出同画——窗口先按旧播放深度收窄、PDT 锚点先裁头，取帧偏移据此推算
         target.SetFeedWindowMs(Interlocked.Read(ref _bufferedStockMs));
@@ -918,8 +918,8 @@ public sealed class PlaybackSession : IPlaybackSession
         var checkOffsetMs = alignOffsetMs > 0
             ? alignOffsetMs
             : Math.Max(0, target.WindowDurationMs - Interlocked.Read(ref _bufferedStockMs));
-        if (!ContentCertify.VerifyFrame(target.ProxyUrl ?? target.Source.Url, checkOffsetMs * 1000)) { SessionTrace.Emit("[会话] 换屏放弃：内容终检未过（异内容不换屏）"); return false; }
-        if (!TryTakeFailoverSlot(nowMs)) { SessionTrace.Emit("[会话] 换屏按住：防快切闸滑窗已满"); return false; }   // 防快切闸：滑窗内换屏达上限按住不切
+        if (!ContentCertify.VerifyFrame(target.ProxyUrl ?? target.Source.Url, checkOffsetMs * 1000)) { SessionTrace.Emit("[会话] 换屏放弃：内容终检未过（异内容不换屏）", detail: true); return false; }
+        if (!TryTakeFailoverSlot(nowMs)) { SessionTrace.Emit("[会话] 换屏按住：防快切闸滑窗已满", detail: true); return false; }   // 防快切闸：滑窗内换屏达上限按住不切
         var from = _currentSource;
         var newSource = target.Source;
         var idx = _sources.FindIndex(s => s.SourceId == newSource.SourceId);
@@ -939,7 +939,7 @@ public sealed class PlaybackSession : IPlaybackSession
         var (switched, _, aborted) = await TryAtomicSwitchAsync(target, feedUrl, headers, alignOffsetMs, alignBackMs).ConfigureAwait(false);
         if (aborted)
         {
-            SessionTrace.Emit("[会话] 换屏放弃：跨源偏移超 ±0.1 秒对不齐（不达标不换屏）");
+            SessionTrace.Emit("[会话] 换屏放弃：跨源偏移超 ±0.1 秒对不齐（不达标不换屏）", detail: true);
             _currentSource = from;   // 账回滚：旧源继续在播，换屏计数与换线账一并还原
             _failoverCount--;
             if (from is not null)

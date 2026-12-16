@@ -252,6 +252,14 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
     private Java.Nio.FloatBuffer? _texMatrixBuf; // vc167 刀④：矩阵上传缓冲（绑定只认 FloatBuffer 重载）
     private readonly byte[] _statsBuf;             // 统计读回缓冲（尺寸跟 _statsSize 走，构造期定）
     private readonly Java.Nio.ByteBuffer _statsBb;
+    // 2026-12-16 八刀之二（老板令）：统计读回改异步——PBO 双槽+栅栏。GlReadPixels 落 PBO 队列后立即返回，
+    // 渲染线程不再被强制 GPU 同步拖停；下一拍收上一拍账（栅栏就绪才收，未就绪沿用旧账），读数口径不变，
+    // 统计账延迟一拍（30/60/30 帧周期下可忽略）。懒初始化（渲染线程首次 UpdateStats 建）。
+    private int[]? _statsPbo;                      // 双槽 PBO（GlPixelPackBuffer，GlStreamRead）
+    private long[]? _statsFence;                   // 每槽栅栏（GlFenceSync 句柄）
+    private bool[]? _statsPboPending;              // 槽内账是否待收
+    private int _statsPboIdx;                      // 下一拍写入槽
+    private const int StatsPboBytes = StatsReadSize * StatsReadSize * 4;
     private AuraHdrUniforms _uniforms = new(1f, 1.15f, 1.1f, 0f, 0f, 0f, 2.2f);
     // 档位即时生效旗（2026-12-08 老板令「档位旋钮必须即时生效」）：切档置位，渲染线程下一帧消费——
     // 源质=立即置中性直出；加工档=立即重算统计参数，不等统计周期。
@@ -309,7 +317,9 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
         _texture.SetOnFrameAvailableListener(new FrameListener(this));
         _inputSurface = new Surface(_texture);
 
-        _thread = new Thread(RenderLoop) { Name = "AuraVideoPipeline", IsBackground = true };
+        // 2026-12-16 八刀之四（老板令）：渲染线程提优先级 Normal→AboveNormal——出画线程抢调度
+        // 优先于普通后台线程，降高负载下渲染拍被挤导致的出画抖动；仍 IsBackground 不阻退场。
+        _thread = new Thread(RenderLoop) { Name = "AuraVideoPipeline", IsBackground = true, Priority = ThreadPriority.AboveNormal };
         _thread.Start();
         StartMetronome(); // ③出画节拍器：vsync 拍源（起不来自动退回帧沿直出）
         // 档位即时生效订阅（2026-12-08 老板令）：切档广播只置旗（UI 线程不碰 GL），渲染线程下一帧消费
@@ -577,14 +587,16 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
 
                 // ③出画节拍器 PTS 槽位判据：同槽重复帧不出画（屏保持），新槽才真出画；
                 // PTS 不可用（0）或无 vsync（_vsyncSeen=false）=退回原帧沿直出（兼容保底）。
-                // 2026-12-13 卡死定因修复（老板令「全修」）：加时间兜底——真帧压着 500ms 没出画=判据病了
+                // 2026-12-13 卡死定因修复（老板令「全修」）：加时间兜底——真帧压着兜底线没出画=判据病了
                 // （PTS 停走/重复时间戳会把所有真帧永判同槽，加工档插旧帧冻画面且帧停判官失明），
-                // 强制重锚出画，画面最坏 500ms 一跳不再冻死。
+                // 强制重锚出画，画面最坏兜底线一跳不再冻死。
+                // 2026-12-16 八刀之三（老板令）：兜底 500ms→120ms——让开 pacing 压帧上限（3拍≈60–80ms，
+                // 理论下限 20ms），120ms 仍远大于正常拍间隔，判据病时画面最坏 120ms 一跳。
                 long ptsNs = _texture.Timestamp;
                 bool metronomeActive = beatLocked && Volatile.Read(ref _lastVsyncNs) != 0 && ptsNs > 0;
                 if (metronomeActive && newFrame)
                 {
-                    bool slotStall = Environment.TickCount64 - _lastDrawMs > 500; // 真帧压着 500ms 没出画=兜底线
+                    bool slotStall = Environment.TickCount64 - _lastDrawMs > 120; // 真帧压着 120ms 没出画=兜底线
                     if (_metaLastPts == 0 || ptsNs < _metaAnchorPts || slotStall)
                     {
                         // 首帧/PTS 回退（换源、seek）/判据病兜底：重锚，本帧直接出画
@@ -1124,11 +1136,49 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
             GLES20.GlUniform1i(_copyLocTex, 0);
             UploadMatrix(_copyLocTexMatrix, _fxIdentity); // vc30 热修：2D→2D 恒等矩阵（漏传=零矩阵，读回单像素）
             DrawQuad();
-            GLES20.GlReadPixels(0, 0, StatsReadSize, StatsReadSize, GlRgba, GlUnsignedByte, _statsBb);
             GLES20.GlBindFramebuffer(GlFramebuffer, 0);
-            _statsBb.Rewind();
-            _statsBb.Get(_statsBuf);
-            _statsBb.Rewind();
+
+            // ②' 八刀之二：异步读回——先收上一拍账（栅栏就绪才收，未就绪沿用旧账），再把本拍读回落 PBO 队列。
+            if (_statsPbo == null)
+            {
+                _statsPbo = new int[2];
+                _statsFence = new long[2];
+                _statsPboPending = new bool[2];
+                GLES20.GlGenBuffers(2, _statsPbo, 0);
+                for (int i = 0; i < 2; i++)
+                {
+                    GLES30.GlBindBuffer(GLES30.GlPixelPackBuffer, _statsPbo[i]);
+                    GLES30.GlBufferData(GLES30.GlPixelPackBuffer, StatsPboBytes, null, GLES30.GlStreamRead);
+                }
+                GLES30.GlBindBuffer(GLES30.GlPixelPackBuffer, 0);
+            }
+            int statsRead = (_statsPboIdx + 1) % 2; // 上一拍写入的槽
+            if (_statsPboPending![statsRead])
+            {
+                var wait = GLES30.GlClientWaitSync(_statsFence![statsRead], 0, 2_000_000); // 最多等 2ms
+                if (wait == GLES30.GlAlreadySignaled || wait == GLES30.GlConditionSatisfied)
+                {
+                    GLES30.GlBindBuffer(GLES30.GlPixelPackBuffer, _statsPbo![statsRead]);
+                    var mapped = GLES30.GlMapBufferRange(GLES30.GlPixelPackBuffer, 0, StatsPboBytes, GLES30.GlMapReadBit);
+                    if (mapped is Java.Nio.ByteBuffer mappedBb)
+                    {
+                        mappedBb.Rewind();
+                        mappedBb.Get(_statsBuf);
+                        GLES30.GlUnmapBuffer(GLES30.GlPixelPackBuffer);
+                    }
+                    GLES30.GlBindBuffer(GLES30.GlPixelPackBuffer, 0);
+                    GLES30.GlDeleteSync(_statsFence[statsRead]);
+                    _statsPboPending[statsRead] = false;
+                }
+                // 未就绪：本拍沿用旧账（_statsBuf 不动），槽保持 pending，下拍再收
+            }
+            GLES30.GlBindBuffer(GLES30.GlPixelPackBuffer, _statsPbo[_statsPboIdx]);
+            GLES30.GlReadPixels(0, 0, StatsReadSize, StatsReadSize, GlRgba, GlUnsignedByte, 0); // 落 PBO 队列，不强制同步
+            GLES30.GlBindBuffer(GLES30.GlPixelPackBuffer, 0);
+            if (_statsFence![_statsPboIdx] != 0) GLES30.GlDeleteSync(_statsFence[_statsPboIdx]);
+            _statsFence[_statsPboIdx] = GLES30.GlFenceSync(GLES30.GlSyncGpuCommandsComplete, 0);
+            _statsPboPending[_statsPboIdx] = true;
+            _statsPboIdx = (_statsPboIdx + 1) % 2;
 
             // 亮度分布统计（RGBA8 → 亮度）
             int px = StatsReadSize * StatsReadSize;

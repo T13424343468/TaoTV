@@ -398,6 +398,16 @@ public sealed class ExoPlayerKernel : KernelBase, IPlayerKernel, IPlayerKernelEx
             try
             {
                 var sinkBuilder = new DefaultAudioSink.Builder(context!);
+                // 2026-12-16 八刀之五（老板令）：音频缓冲下限抬高——AudioTrack 缓冲按格式默认算式放大 4 倍
+                // （典型 48kHz 立体声 16bit≈40ms 档抬到 ~160ms 档），降 AudioUnderrun 断供拖停
+                // （音频时钟卡=画面跟着冻）。延迟代价：音频出口缓冲上限同比抬高，端到端听感延迟相应增加；
+                // 音画同步由内核时间线对齐兜底（AudioSink 延迟入时钟账），不破坏同步只加固定延迟。
+#pragma warning disable CS0618   // 八刀之五：绑定层仍暴露此废弃算式（media3 1.11 缓冲算式唯一入口），废弃告警按零警口径压掉（同令③口径）
+                sinkBuilder.SetAudioTrackBufferSizeProvider(
+                    new DefaultAudioTrackBufferSizeProvider.Builder()!
+                        .SetPcmBufferMultiplicationFactor(4)!
+                        .Build()!);
+#pragma warning restore CS0618
                 sinkBuilder.SetEnableFloatOutput(enableFloatOutput);
 #pragma warning disable CS0618   // 变速参数显式落 builder（令③口径）：绑定层仍暴露此方法，废弃告警按零警口径压掉
                 sinkBuilder.SetEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams);
