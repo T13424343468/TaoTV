@@ -409,9 +409,11 @@ public sealed class ExoPlayerKernel : KernelBase, IPlayerKernel, IPlayerKernelEx
                 {
                     new AudioGateProcessor(() => !EngineSinkAttached || (AudioGateQuery?.Invoke() ?? true))
                 };
-                chain.Add(new BandRecoveryProcessor()); // 频带重建级（音质线第 3 轮，先补频带后归一响度后抽样）
-                chain.Add(new LoudnessProcessor()); // 响度归一级（音质线第 2 轮，先闸后归一后抽样）
                 chain.Add(_fp); // 指纹旁路在闸门后级（先闸后抽样）
+                // 卡顿归因测试包（老板 2026-12-16 令「出」）：频带重建+响度归一两级摘除，音频链退回 vc30 口径
+                // （vc30=闸门+指纹旁路，无逐块 DSP）。单变量归因：本包只动音频链，其余一概不动。
+                //chain.Add(new BandRecoveryProcessor()); // 频带重建级（音质线第 3 轮，先补频带后归一响度后抽样）
+                //chain.Add(new LoudnessProcessor()); // 响度归一级（音质线第 2 轮，先闸后归一后抽样）
                 sinkBuilder.SetAudioProcessors(chain.ToArray());
                 return sinkBuilder.Build();
             }
