@@ -129,16 +129,17 @@ public static class AdvancedTuning
     public const long DefaultOngoingWatermarkMs = 60_000;
     public const long DefaultMaxBufferMs = MaxBufferUnlimitedSentinelMs;
     // 统一发令处饥饿提升阈值（老板 2026-12-02 拍板「60s/120s 同意且要加旋钮」；
-    // 2026-12-06 道序调整令对调：预取道 60 秒、探活道 120 秒）
-    public const int DefaultStarveProbeSec = 120;
+    // 2026-12-06 道序调整令对调：预取道 60 秒、探活道 120 秒；
+    // 2026-12-16 旋钮重排令：出厂默认固化真机当前值——探活 300 秒、预热 60 秒）
+    public const int DefaultStarveProbeSec = 300;
     public const int DefaultStarvePreheatSec = 60;
     /// <summary>缓冲上限「不限制」档哨兵：0=不设上限（内核转 int.MaxValue + 内存软顶兜底）。</summary>
     public const long MaxBufferUnlimitedSentinelMs = 0;
     // 状态循环两判据（老板 2026-12-11 令「状态＋循环判定」+「有旋钮的必须用旋钮值，而不是写死」；
     // 12-11 追令「首帧定胜负」：装载推进线数值判据整个摘除，界面与代码不再有此机制）：
     // 进阶调优页可调（老板 12-02 令「没接线的全部接线」），毫秒存档、界面按秒展示（对齐缓冲三档口径）
-    public const int DefaultStateLoopTickMs = 500;          // 状态循环拍间隔（出厂 500ms）
-    public const long DefaultDrawnNoFrameHealMs = 4_000;    // 出画后无帧自愈线（出厂 4 秒；装载期判假活观察窗同吃此线）
+    public const int DefaultStateLoopTickMs = 250;          // 状态循环拍间隔（2026-12-16 旋钮重排令：出厂固化真机当前值 250ms）
+    public const long DefaultDrawnNoFrameHealMs = 2_000;    // 出画后无帧自愈线（2026-12-16 旋钮重排令：出厂固化真机当前值 2 秒；装载期判假活观察窗同吃此线）
 
     public static int SelfHealFailGate { get; private set; } = DefaultFailGate;
     public static long SelfHealReprobeMs { get; private set; } = DefaultReprobeMs;

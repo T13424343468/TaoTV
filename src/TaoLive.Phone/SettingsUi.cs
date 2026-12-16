@@ -1689,23 +1689,24 @@ public partial class MainActivity
 
     /// <summary>旋钮档位（vc111 v10 原型：点行弹底部档位选择，点选即生效）。改动即存偏好并即时生效（方案书收口令：ProxyPort 假旋钮已删）。
     /// vc12 死旋钮清理令：自愈门槛/回探/重试节奏/预取库存四组档位随行拆除（行无消费点，旋钮已死）。</summary>
-    private static readonly int[] AdvLagSecSteps = { 0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60 }; // 落后目标 5 秒一档（老板令 2026-11-16）
-    private static readonly int[] AdvFailoverCapSteps = { 1, 2, 3, 4, 5, 6, 8, 10 }; // 防快切闸：下限 1 次/分钟全局钳死（蓝图 v2.5），上限 10
-    private static readonly int[] AdvFailGateSteps = { 3, 4, 5, 6, 8, 10, 30, 0 }; // 断流重试次数：出画后连续致命错误判死档；0=不限制哨兵（老板 12-04 令：加 30/不限制两档，默认不限制）
+    private static readonly int[] AdvLagSecSteps = { 0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60 }; // 落后目标 5 秒一档（老板令 2026-11-16）；默认 0=最小档整组升序（2026-12-16 旋钮重排令）
+    private static readonly int[] AdvFailoverCapSteps = { 10, 8, 6, 5, 4, 3, 2, 1 }; // 防快切闸：下限 1 次/分钟全局钳死（蓝图 v2.5），上限 10；默认 10=最大档整组降序（2026-12-16 旋钮重排令）
+    private static readonly int[] AdvFailGateSteps = { 0, 30, 10, 8, 6, 5, 4, 3 }; // 断流重试次数：出画后连续致命错误判死档；0=不限制哨兵（老板 12-04 令：加 30/不限制两档，默认不限制）；默认不限制=最大档整组降序、哨兵放第一位（2026-12-16 旋钮重排令）
 
     /// <summary>断流重试次数文案：哨兵 0 显「不限制」，其余按次（与缓冲上限 MaxBufText 同口径）。</summary>
     private static string FailGateText(int v) => v == AdvancedTuning.FailGateUnlimitedSentinel ? "不限制" : $"{v} 次";
 
-    private static readonly int[] AdvStarveProbeSteps = { 30, 60, 120, 300 }; // 统一发令处探活道饥饿阈值（老板 2026-12-02 拍板加旋钮）
-    private static readonly int[] AdvStarvePreheatSteps = { 60, 120, 300, 600 }; // 预热/订阅道饥饿阈值
-    // 缓冲三档（老板 2026-12-02 定稿接旋钮；起播默认改 7s：老板 12-04 令加 7 秒档并设为默认；毫秒存档，界面按秒展示）
-    private static readonly int[] AdvBufStartSteps = { 600, 800, 1000, 1200, 1500, 2000, 3000, 7000 };
-    private static readonly int[] AdvBufOngoingSteps = { 8000, 15000, 30000, 45000, 60000 };
-    private static readonly int[] AdvBufMaxSteps = { 60000, 120000, 240000, 0 }; // 0=不限制哨兵（Foundation.MaxBufferUnlimitedSentinelMs）
+    private static readonly int[] AdvStarveProbeSteps = { 300, 120, 60, 30 }; // 统一发令处探活道饥饿阈值（老板 2026-12-02 拍板加旋钮）；默认 300=最大档整组降序（2026-12-16 旋钮重排令）
+    private static readonly int[] AdvStarvePreheatSteps = { 60, 120, 300, 600 }; // 预热/订阅道饥饿阈值；默认 60=最小档整组升序（2026-12-16 旋钮重排令）
+    // 缓冲三档（老板 2026-12-02 定稿接旋钮；起播默认改 7s：老板 12-04 令加 7 秒档并设为默认；毫秒存档，界面按秒展示；
+    // 2026-12-16 旋钮重排令：起播/播放中默认=最大档整组降序，上限默认不限制=最大档整组降序、哨兵放第一位）
+    private static readonly int[] AdvBufStartSteps = { 7000, 3000, 2000, 1500, 1200, 1000, 800, 600 };
+    private static readonly int[] AdvBufOngoingSteps = { 60000, 45000, 30000, 15000, 8000 };
+    private static readonly int[] AdvBufMaxSteps = { 0, 240000, 120000, 60000 }; // 0=不限制哨兵（Foundation.MaxBufferUnlimitedSentinelMs）
     // 状态循环两判据（老板 2026-12-11 令「状态＋循环判定」+「有旋钮的必须用旋钮值」；毫秒存档，界面按秒展示。
     // 12-11 追令「首帧定胜负」：装载推进线数值判据整个摘除，界面与代码不再有此机制）
-    private static readonly int[] AdvStateLoopSteps = { 250, 500, 1000 }; // 拍间隔：半秒一拍出厂，250ms 更勤/1s 更省
-    private static readonly int[] AdvHealSteps = { 2000, 3000, 4000, 6000, 8000, 10000 }; // 帧停自愈线
+    private static readonly int[] AdvStateLoopSteps = { 250, 500, 1000 }; // 拍间隔：半秒一拍出厂，250ms 更勤/1s 更省；默认 250=最小档整组升序（2026-12-16 旋钮重排令）
+    private static readonly int[] AdvHealSteps = { 2000, 3000, 4000, 6000, 8000, 10000 }; // 帧停自愈线；默认 2 秒=最小档整组升序（2026-12-16 旋钮重排令）
 
     /// <summary>毫秒→秒文案：整秒不带小数，非整秒保留一位（1.2 秒口径）。</summary>
     private static string MsSecText(long ms) => ms % 1000 == 0 ? $"{ms / 1000}" : (ms / 1000.0).ToString("0.#");

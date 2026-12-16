@@ -437,17 +437,20 @@ public sealed class PlaybackSession : IPlaybackSession
         _stateLoop = _clock.CreateTimer(StateLoopTick, null, TimeSpan.FromMilliseconds(LoopTickMs), TimeSpan.FromMilliseconds(LoopTickMs));
     }
 
-    /// <summary>循环拍入口：单飞不叠拍，拍体后台跑（拍内动作有装载等待，不占计时器线程）。</summary>
+    /// <summary>循环拍入口：单飞不叠拍（性能优化 2026-12-16：计时器回调本就在线程池线程，
+    /// 直接起异步拍体，去掉每拍一次 Task.Run 排队与闭包分配；单飞守卫照旧防叠拍，机制不变）。</summary>
     private void StateLoopTick(object? state)
     {
         if (_stopped) return;
         if (Interlocked.CompareExchange(ref _loopTickInFlight, 1, 0) != 0) return;
-        _ = Task.Run(async () =>
-        {
-            try { await RunStateLoopOnceAsync().ConfigureAwait(false); }
-            catch (Exception _ex) { SessionTrace.Emit($"[状态循环] 拍异常不致命：{_ex.Message}", detail: true); }
-            finally { Interlocked.Exchange(ref _loopTickInFlight, 0); }
-        });
+        _ = RunStateLoopTickAsync();
+
+    async Task RunStateLoopTickAsync()
+    {
+        try { await RunStateLoopOnceAsync().ConfigureAwait(false); }
+        catch (Exception _ex) { SessionTrace.Emit($"[状态循环] 拍异常不致命：{_ex.Message}", detail: true); }
+        finally { Interlocked.Exchange(ref _loopTickInFlight, 0); }
+    }
     }
 
     /// <summary>状态循环一拍：读真实状态（出画账、水位、解码帧账、当前源），统一判定推进。

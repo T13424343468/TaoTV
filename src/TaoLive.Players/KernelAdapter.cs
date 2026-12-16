@@ -30,6 +30,20 @@ public sealed class ExoPlayerPlayer : IPlayer
 
     public static Action<string>? Reporter { get; set; }
 
+    // —— 日志降级（性能批 2026-12-16 老板令）：异常路径失败重试行改详级＋同因限频——
+    // [详] 前缀与会话层 SessionTrace.DetailTag 同值（适配层不依赖会话层故用字面量，同内核层口径），
+    // 照常落台账、诊断页不显示、一键复制给全量；同因 10 秒只记一条，失败重试风暴不再刷屏、证据不丢。
+    private const int FailLogThrottleMs = 10_000;
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, long> FailLogAtMs = new();
+
+    private static void EmitFailLog(string cause, string message)
+    {
+        var now = System.Environment.TickCount64;
+        if (FailLogAtMs.TryGetValue(cause, out var last) && now - last < FailLogThrottleMs) return;
+        FailLogAtMs[cause] = now;
+        Reporter?.Invoke("[详]" + message);
+    }
+
     public ExoPlayerPlayer(Context context)
     {
         _kernel = new ExoPlayerKernel(context);
@@ -46,7 +60,7 @@ public sealed class ExoPlayerPlayer : IPlayer
                 var attempt = Interlocked.Increment(ref _reissueCount);
                 if (attempt <= MaxReissuePerPlay)
                 {
-                    Reporter?.Invoke($"[内核] 坏票轮换：换新票重试（第 {attempt} 次）");
+                    EmitFailLog("reissue", $"[内核] 坏票轮换：换新票重试（第 {attempt} 次）");
                     _ = ReissueAndReloadAsync();
                     return; // 轮换中不上抛：自救让路
                 }
@@ -139,7 +153,7 @@ public sealed class ExoPlayerPlayer : IPlayer
                 var resolved = await _streamResolver(endpoint).ConfigureAwait(false);
                 if (string.IsNullOrEmpty(resolved))
                 {
-                    Reporter?.Invoke($"[内核] 取票失败，报错收口：{_channelName}");
+                    EmitFailLog("ticketfail", $"[内核] 取票失败，报错收口：{_channelName}");
                     OnError?.Invoke(this, new PlayerErrorEventArgs { Code = "TicketFailed", Message = $"取票失败：{_channelName}" });
                     return;
                 }
@@ -175,7 +189,7 @@ public sealed class ExoPlayerPlayer : IPlayer
             var newUrl = await fresh.ConfigureAwait(false);
             if (string.IsNullOrEmpty(newUrl))
             {
-                Reporter?.Invoke("[内核] 坏票轮换：换不到新票，上抛自救");
+                EmitFailLog("reissue-dry", "[内核] 坏票轮换：换不到新票，上抛自救");
                 OnError?.Invoke(this, new PlayerErrorEventArgs { Code = "Internal", Message = "坏票轮换失败" });
                 return;
             }
@@ -186,7 +200,7 @@ public sealed class ExoPlayerPlayer : IPlayer
         }
         catch (Exception ex)
         {
-            Reporter?.Invoke($"[内核] 坏票轮换重装失败：{ex.Message}");
+            EmitFailLog("reissue-reload", $"[内核] 坏票轮换重装失败：{ex.Message}");
             OnError?.Invoke(this, new PlayerErrorEventArgs { Code = "Internal", Message = ex.Message });
         }
     }

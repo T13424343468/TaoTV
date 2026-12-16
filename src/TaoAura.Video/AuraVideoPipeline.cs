@@ -105,6 +105,8 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
     private Android.OS.Handler? _vsyncHandler;
     private Android.Views.Choreographer? _choreographer;
     private MetaFrameCallback? _vsyncCallback;
+    private volatile bool _metronomeWanted;   // 渲染循环判定：锁拍态才要拍（性能优化 2026-12-16：按需启停）
+    private volatile bool _metronomePosted;   // 回调在班账：在班=每 vsync 一拍，停班=不占拍
 
     // 整倍匹配判据（老板 2026-12-14 拍板）：源帧率×1–4 倍里找屏刷新率实有值，命中才锁拍匀节奏；
     // 源帧率未稳（账空）或刷新率无效=不锁，一律帧沿直出
@@ -373,7 +375,9 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
             owner._vsyncSeen = true;
             try { owner._vsyncTick.Set(); }
             catch (ObjectDisposedException) { } // 释放竞态兜底（同 FrameListener 口径）
-            c.PostFrameCallback(this); // 重排下一拍（严格跟屏刷新循环）
+            // 按需启停（性能优化 2026-12-16）：只在锁拍态续拍；直出态停班不重排，不每秒 60 次空发拍
+            if (owner._metronomeWanted)
+                c.PostFrameCallback(this); // 重排下一拍（严格跟屏刷新循环）
         }
     }
 
@@ -396,8 +400,10 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
                     }
                     _choreographer = choreographer;
                     _vsyncCallback = new MetaFrameCallback(this);
+                    // 按需启停（性能优化 2026-12-16）：首拍只作探针（落 _vsyncSeen 账），不常驻重排——
+                    // 渲染循环判整倍匹配后才经 UpdateMetronome 挂回调续拍，直出态零拍开销
                     choreographer.PostFrameCallback(_vsyncCallback);
-                    AuraLog.Sink?.Invoke("[Aura] 出画节拍器上线（vsync 拍源就绪）");
+                    AuraLog.Sink?.Invoke("[Aura] 出画节拍器上线（vsync 拍源就绪，锁拍态才续拍）");
                 }
                 catch (Exception ex)
                 {
@@ -408,6 +414,37 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
         catch (Exception ex)
         {
             AuraLog.Sink?.Invoke($"[Aura] 节拍器线程起不来，退回帧沿直出：{ex.Message}");
+        }
+    }
+
+    /// <summary>节拍器按需启停（性能优化 2026-12-16）：渲染循环每拍判定——整倍匹配才挂 Choreographer
+    /// 回调续拍（每 vsync 一拍），帧沿直出态摘回调停拍（原常驻每秒 60 次发拍、只有锁拍态才用=白烧）。
+    /// 挂/摘经 vsync Handler 排队（Choreographer 账在其 Looper 线程），幂等：状态未变不动。</summary>
+    private void UpdateMetronome(bool active)
+    {
+        if (_disposed) return;
+        _metronomeWanted = active;
+        var handler = _vsyncHandler;
+        if (handler is null) return;
+        if (active && !_metronomePosted)
+        {
+            _metronomePosted = true;
+            try { handler.Post(() =>
+            {
+                var c = _choreographer; var cb = _vsyncCallback;
+                if (c is null || cb is null || !_metronomeWanted || _disposed) return;
+                try { c.PostFrameCallback(cb); } catch { /* 排队竞态无害：下一拍重判 */ }
+            }); } catch { }
+        }
+        else if (!active && _metronomePosted)
+        {
+            _metronomePosted = false;
+            try { handler.Post(() =>
+            {
+                var c = _choreographer; var cb = _vsyncCallback;
+                if (c is null || cb is null) return;
+                try { c.RemoveFrameCallback(cb); } catch { }
+            }); } catch { }
         }
     }
 
@@ -470,6 +507,7 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
                 bool memcEngaged = MemcEngaged();
                 int waitMs = memcEngaged ? AuraAdaptivePolicy.WaitBudgetMs(AuraVideoEngine.DisplayRefresh) : 100;
                 bool beatLocked = _vsyncSeen && IsBeatLockMatched();
+                UpdateMetronome(beatLocked); // 按需启停（性能优化 2026-12-16）：锁拍才续拍，直出态停拍不空烧
                 if (beatLocked)
                 {
                     // 锁拍态（整倍匹配）：只等 vsync 拍出画，出画锁到屏刷新沿；拍加新鲜度账（gen）——
