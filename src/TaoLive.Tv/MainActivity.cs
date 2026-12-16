@@ -333,7 +333,10 @@ public partial class MainActivity : Activity
         {
             // vc72 审查清零 P1：帧回调在渲染线程，VeilFrameTick 写遮罩代/出画倒计时账与主线程
             // 遮罩倒计时并发——过 _main 归主线程（L162 注释「回调落主线程」自本修起为真）。
-            kernel.FrameTick += (_, _) => _main.Post(() => Shell?.VeilFrameTick(kernel));
+            // 2026-12-16 八刀之六（老板令）：逐帧分配清零——帧拍 10Hz 每拍新建闭包投主线程，
+            // 改缓存委托只建一次（无载荷，行为不变）。
+            var postVeil = (Action)(() => Shell?.VeilFrameTick(kernel));
+            kernel.FrameTick += (_, _) => _main.Post(postVeil);
         }
 
         // vc66 审查修正（老板审批方案第三刀「根因上屏」）：内核报错即把零帧账直接判过期（回拨 60 秒），
@@ -412,7 +415,9 @@ public partial class MainActivity : Activity
                 _gateDot = GateDotState.Faulted;
                 gateDotRecoverStreak = 0; // 翻红即清恢复账，重新数连续出帧
             });
-            kernel.FrameTick += (_, _) => _main.Post(() =>
+            // 2026-12-16 八刀之六（老板令）：逐帧分配清零——门灯恢复账每拍新建闭包投主线程，
+            // 改缓存委托只建一次（无载荷，行为不变）。
+            Action gateDotTick = () =>
             {
                 if (_manager.Current is not { } c || !ReferenceEquals(c.Kernel, kernel)) return;
                 if (_gateDot != GateDotState.Faulted) return;
@@ -421,7 +426,8 @@ public partial class MainActivity : Activity
                     _gateDot = GateDotState.Opened; // 画面恢复连续出帧，自动翻回绿（六条拍板令）
                     gateDotRecoverStreak = 0;
                 }
-            });
+            };
+            kernel.FrameTick += (_, _) => _main.Post(gateDotTick);
         }
 
         // 画面平稳无感量化埋点（v20）：帧回调进滑窗，每 10 秒取数落 [画面平稳] 日志行；
