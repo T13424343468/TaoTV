@@ -541,7 +541,7 @@ public partial class MainActivity
     {
         _prefs.Edit()?.PutFloat("ui_scale", DisplaySizeSteps[idx])?.Apply();
         CollapseSettingsOptions();
-        Recreate(); // 重建走 OnCreate 重定标，全套令牌按新档位重算（会话跨 Recreate 存活不断流）
+        RebuildInPlace(); // 2026-12-16 八刀之七（老板令）：原地换皮——同页重建视图树，SurfaceView 不拆不重挂零黑屏
     }
 
     /// <summary>返回键收口：展开态先收选项（焦点回父行），再按才收面板（v20 操作逻辑账）。</summary>
@@ -818,12 +818,13 @@ public partial class MainActivity
         _prefs.GetFloat("ui_scale", 17f / 36f))];
 
     /// <summary>大→中→小循环，档位记忆；界面重建即时生效——真机反馈批#15 原地换皮：会话跨 Recreate 存活，
-    /// 正在看的台不断流不重连。</summary>
+    /// 正在看的台不断流不重连。2026-12-16 八刀之七（老板令）：升级为真原地——不再 Recreate，
+    /// 同页重建视图树，SurfaceView 不拆不重挂零黑屏。</summary>
     private void CycleDisplaySize()
     {
         int next = (DisplaySizeIndex(_prefs.GetFloat("ui_scale", 17f / 36f)) + 1) % DisplaySizeSteps.Length;
         _prefs.Edit()?.PutFloat("ui_scale", DisplaySizeSteps[next])?.Apply();
-        Recreate(); // 重建走 OnCreate 重定标，全套令牌按新档位重算
+        RebuildInPlace(); // 原地重建浮层三段，播放层原样保留
     }
 
     // —— 画质档位（接线4，老板 2026-12-02 令「按源设置」）：设置行点按循环换档，按当前源记账落盘即时生效 ——

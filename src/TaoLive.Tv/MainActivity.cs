@@ -1215,6 +1215,14 @@ public partial class MainActivity : Activity
         _root.AddView(_playerPage, new FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
 
+        BuildOverlays();
+    }
+
+    /// <summary>根布局浮层三段（跑马灯条/切台信息条/频道抽屉）：BuildRoot 与原地换皮共用。
+    /// 2026-12-16 八刀之七（老板令）：从 BuildRoot 抽出——显示档原地重建只重建这三段，
+    /// 播放层 _playerPage 连同 SurfaceView 原样保留不拆不重挂。</summary>
+    private void BuildOverlays()
+    {
         // 2. 顶部节目单跑马灯（2026-12-13 老板令·原型09：节目单条挪顶部单行跑马灯——
         //    台名+正播节目名｜实时水位+画面时刻｜接下来一档；超宽匀速滚动、水位秒泵跟刷不重置滚动位置；
         //    设置面板打开保留，抽屉与全屏页打开照旧收起；换台台名顶条闪现退役并入行首。
@@ -1370,6 +1378,23 @@ public partial class MainActivity : Activity
             PlayUserAt(_channels.ToList().FindIndex(c => c.Id == channel.Id)); // 已展开再按：直接出画
         };
         _listPage.AddView(_list, new LinearLayout.LayoutParams(-1, 0, 1f));
+    }
+
+    /// <summary>显示档原地换皮（2026-12-16 八刀之七，老板令）：不再 Recreate 整个 Activity——
+    /// 同页重建视图树：只重建跑马灯条/切台信息条/频道抽屉三段浮层，根布局与播放层
+    /// _playerPage 连同 SurfaceView 原样保留不拆不重挂（零黑屏），会话/内核/画面全不动；
+    /// 全套令牌按新档位重算（UiScale.Factor 重读，浮层重建即用新档）。</summary>
+    private void RebuildInPlace()
+    {
+        UiScale.Factor = _prefs.GetFloat("ui_scale", 17f / 36f); // 新档位令牌重算（屏宽基准同屏不变）
+        if (_settingsPanelOpen) CloseSettingsPanel(); // 在开浮层先收（设置面板随旧档作废）
+        _settingsPanel = null;                        // 旧档位面板作废，下次打开按新档重建
+        if (_epgPanel != null) { _root.RemoveView(_epgPanel); _epgPanel = null!; }
+        if (_toast != null) { _root.RemoveView(_toast); _toast = null!; }
+        if (_listPage != null) { _root.RemoveView(_listPage); _listPage = null!; }
+        BuildOverlays(); // 三段浮层按新档重建（_playerPage 不碰，SurfaceView 面不丢）
+        // 重挂当前页：列表开着回列表，否则回播放页（与 Recreate 后 OnCreate 的 ShowList+ShowPlayer 口径一致）
+        if (_listOpen) ShowList(); else ShowPlayer();
     }
 
     /// <summary>频道抽屉呼出（vc53 口径）：半透明面板盖画面，播放不中断（不摘输出面，画面在面板下继续）。</summary>
