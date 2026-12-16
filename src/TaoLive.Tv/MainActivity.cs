@@ -290,7 +290,10 @@ public partial class MainActivity : Activity
         _ = WireCatalogAfterBootAsync(InitAppHostSafe(
             () =>
             {
-                var kernel = new TaoLive.Kernel.Android.ExoPlayerKernel(ApplicationContext!);
+                // 换内核对照测试包（老板 2026-12-16 令「出个换内核的测试包 电视32的」）：工厂换系统 MediaPlayer 内核，
+                // 与 ExoPlayer 版同流对照——它满帧=ExoPlayer 管线问题；它也半率=设备驱动/系统层。
+                // 已知缺口：MediaPlayer 无请求头通道，UA/Referer 注入不生效（会话层照注，内核侧忽略）。
+                var kernel = new TaoLive.Kernel.Android.MediaPlayerKernel();
                 // 缓冲三档下发（老板令 2026-12-01 拍板接线）：契约线接通——出厂 1.2s/30s/120s，进阶调优可调；
                 // 内核装载（LoadCore）建播放器时读配置，首播前落值即全程生效
                 kernel.SetBufferConfigAsync(new TaoLive.Contracts.BufferConfig
@@ -328,18 +331,21 @@ public partial class MainActivity : Activity
         // 改挂待撤旗：本台第一帧真渲染的帧节拍才准撤——键位对账：只有「当前会话本内核」的帧节拍
         // 有资格（L3 单会话单内核，ReferenceEquals 即对账）；渲染线程回调落主线程执行，遮罩代数防快速连切串代。
         // #15：经 Shell 路由——内核跨 Recreate 存活，帧节拍必须打到当前壳，不钉死建内核时的那个壳
-        void WireVeilReveal(TaoLive.Kernel.Android.ExoPlayerKernel kernel)
+        void WireVeilReveal(TaoLive.Playback.KernelBase kernel)
         {
             // vc72 审查清零 P1：帧回调在渲染线程，VeilFrameTick 写遮罩代/出画倒计时账与主线程
             // 遮罩倒计时并发——过 _main 归主线程（L162 注释「回调落主线程」自本修起为真）。
             kernel.FrameTick += (_, _) => _main.Post(() => Shell?.VeilFrameTick(kernel));
+            // 换内核测试包（2026-12-16）：MediaPlayer 无逐帧节拍，首帧真出画走
+            // MEDIA_INFO_VIDEO_RENDERING_START（真渲染起点，非 Ready）——同账撤遮罩，不挂死 Loading。
+            kernel.FirstFrameRendered += (_, _) => _main.Post(() => Shell?.VeilFrameTick(kernel));
         }
 
         // vc66 审查修正（老板审批方案第三刀「根因上屏」）：内核报错即把零帧账直接判过期（回拨 60 秒），
         // 守卫 3 秒泵下一拍即走重建→切线路→强制换源递进，不再硬等 20 秒窗。只动账不动状态机：
         // 换线动作 L3 会话层自救统一执行（出过画升级换线/未出画报错收口），与内核错误沿天然竞速但方向一致。
         // 信号回调在内核播放线程：过 _main 回主线程，与守卫泵读写零帧账不并发。
-        void WireVideoFault(TaoLive.Kernel.Android.ExoPlayerKernel kernel)
+        void WireVideoFault(TaoLive.Playback.KernelBase kernel)
         {
             kernel.ErrorOccurred += (_, e) => _main.Post(() =>
             {
@@ -365,7 +371,7 @@ public partial class MainActivity : Activity
 
         // 视频真实宽高接线（老板 2026-12-02 令）：内核探得流宽高即记账并重算画面比例——
         // 守卫 ReferenceEquals 当前会话内核，非当前内核的尺寸不掺和
-        void WireVideoSize(TaoLive.Kernel.Android.ExoPlayerKernel kernel)
+        void WireVideoSize(TaoLive.Playback.KernelBase kernel)
         {
             kernel.VideoSizeChanged += (_, e) => _main.Post(() =>
             {
@@ -380,7 +386,7 @@ public partial class MainActivity : Activity
         // 逐片爬升接线（老板 2026-12-02 令「每一次爬升先过智能判断闸」）：内核每取完一片媒体块，
         // 端壳过闸尝试升一档——判据与智能档同一套（近期无快跌/断水/抖动/报错才放行），
         // 放行才套新上限（下一片生效）；封顶或冷静期未满保持当前。非当前内核的脉冲不掺和。
-        void WireSegmentPulse(TaoLive.Kernel.Android.ExoPlayerKernel kernel)
+        void WireSegmentPulse(TaoLive.Playback.KernelBase kernel)
         {
             kernel.SegmentLoaded += (_, _) => _main.Post(() =>
             {
@@ -394,7 +400,7 @@ public partial class MainActivity : Activity
         // 开画闸圆点接线（老板 2026-12-02 定稿）：首帧已出=绿（救回也走这条变绿）；内核报错=红。
         // 2026-12-04 六条拍板令「圆点报错翻红后，画面恢复连续出帧自动翻回绿」（电视端同步手机）：
         // 红态下连续 3 拍有帧（≈画面恢复连续出帧）即自动翻绿，不等下次首帧事件；守卫 ReferenceEquals 当前会话内核
-        void WireGateDot(TaoLive.Kernel.Android.ExoPlayerKernel kernel)
+        void WireGateDot(TaoLive.Playback.KernelBase kernel)
         {
             kernel.FirstFrameRendered += (_, _) => _main.Post(() =>
             {
@@ -426,7 +432,7 @@ public partial class MainActivity : Activity
         // 画面平稳无感量化埋点（v20）：帧回调进滑窗，每 10 秒取数落 [画面平稳] 日志行；
         // P95≤250ms 且连续 3 窗超阈即写「疑似卡顿」——真机验收按此行核，不靠人工观感。
         // 内核进程级单实例（vc8 主链切换），闭包生命周期随内核，无跨会话账。
-        void WireFramePulse(TaoLive.Kernel.Android.ExoPlayerKernel kernel)
+        void WireFramePulse(TaoLive.Playback.KernelBase kernel)
         {
             var pulse = new FramePulse();
             DateTimeOffset lastReport = DateTimeOffset.UtcNow;
@@ -456,7 +462,8 @@ public partial class MainActivity : Activity
                 // 12-04 真机实锤（老板点破）：账必须数内核全量出帧（每帧自增），不能数本事件 10Hz 节流拍——
                 // 数拍把 25 帧源记成 8，假低。拍只当采样钟，帧数取 RenderedFrames 差值。
                 long fpsNowMs = System.Environment.TickCount64;
-                long totalNow = kernel.RenderedFrames;
+                // 换内核测试包：MediaPlayer 无逐帧计账，RenderedFrames 取不到——按 0 走（帧节拍本就不触发，读数留空=如实）
+                long totalNow = (kernel as TaoLive.Kernel.Android.ExoPlayerKernel)?.RenderedFrames ?? 0;
                 if (_fpsWinStartMs is null || fpsNowMs - _fpsWinStartMs.Value >= 2000)
                 {
                     if (_fpsWinStartMs is { } ws && fpsNowMs > ws && totalNow >= _fpsWinLastTotal)
@@ -2165,6 +2172,9 @@ public partial class MainActivity : Activity
 
     private void PumpAudioOnlyGuard()
     {
+        // 换内核测试包（2026-12-16）：MediaPlayer 无帧节拍通道，零帧账不会续——看门狗不判，
+        // 真机目测为准；误杀重建循环比漏判更毁对照测试。
+        if (_processKernel is not TaoLive.Kernel.Android.ExoPlayerKernel) return;
         if (_manager.Current is not { } cur
             || cur.State != PlaybackState.Playing
             || cur.CurrentChannel is not { } ch)
