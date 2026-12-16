@@ -29,6 +29,7 @@ public sealed class WifiAssist : IAsyncDisposable
     private System.Net.Http.HttpClient? _routeHttp;        // 路所配 HTTP 客户端（退下随路回收，防换源泄漏）
     private bool _disposed;
 
+    /// <summary>构造：注入源读数与共享水库，双通道出手时建 WiFi 攒水路用。</summary>
     public WifiAssist(Func<SourceInfo?> sourceReader, SharedSegmentLibrary library)
     {
         _sourceReader = sourceReader;
@@ -75,8 +76,10 @@ public sealed class WifiAssist : IAsyncDisposable
         cm.RegisterNetworkCallback(request, new WatchCallback(transport));
     }
 
+    /// <summary>网络回调账：OnAvailable 记网、OnLost 同网才清（防网络切换沿误清他网账）。</summary>
     private sealed class WatchCallback(TransportType transport) : ConnectivityManager.NetworkCallback
     {
+        /// <summary>网络可用沿：按传输类型各记各的账（WiFi 记辅路账、网线记主路账）。</summary>
         public override void OnAvailable(Network network)
         {
             if (transport == TransportType.Wifi) Volatile.Write(ref _wifiNetwork, network);

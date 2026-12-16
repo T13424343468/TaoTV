@@ -7,7 +7,8 @@
     <LangVersion>latest</LangVersion>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <ApplicationId>com.taolive.tv</ApplicationId>
-    <ApplicationVersion>4</ApplicationVersion>
+    <!-- 2026-12-12 修：内部版本号与手机端一并对齐交付线 vc36（原 4），日志自证版本与交付命名一致，此后随包递增 -->
+    <ApplicationVersion>36</ApplicationVersion>
     <ApplicationDisplayVersion>1.0</ApplicationDisplayVersion>
     <AndroidApplication>true</AndroidApplication>
     <SupportedOSPlatformVersion>24</SupportedOSPlatformVersion>

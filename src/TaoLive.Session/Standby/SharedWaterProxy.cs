@@ -192,12 +192,13 @@ public sealed class SharedWaterProxy : IAsyncDisposable
         if (_library.TryGetPdt(segUrl, out var startSec, out var durMs))
         {
             var resolution = Volatile.Read(ref _currentResolution);
-            if (_library.TryTakeByPdt(startSec, durMs, out var aligned, out _, out var alignedPdt, resolution, bandwidth))
+            // 真取水走独占口（性能优化 2026-12-16）：字节收走归本请求所有，就地改写安全不拷贝
+            if (_library.TryTakeByPdtExclusive(startSec, durMs, out var aligned, out _, out var alignedPdt, resolution, bandwidth))
                 return await ServeAlignedAsync(aligned, segUrl, startSec, durMs, alignedPdt, ct).ConfigureAwait(false);
             // 缺号短候（令 2「缺号等到了再补，绝不跳段」）：本源进水活跃才候——进水死透不白等
             if (_library.HasRecentDeposit(CrossFeedActiveMs) && await WaitForAlignedSegmentAsync(startSec, durMs, resolution, bandwidth, ct).ConfigureAwait(false))
             {
-                if (_library.TryTakeByPdt(startSec, durMs, out var late, out _, out var latePdt, resolution, bandwidth))
+                if (_library.TryTakeByPdtExclusive(startSec, durMs, out var late, out _, out var latePdt, resolution, bandwidth))
                     return await ServeAlignedAsync(late, segUrl, startSec, durMs, latePdt, ct).ConfigureAwait(false);
             }
         }
@@ -221,9 +222,11 @@ public sealed class SharedWaterProxy : IAsyncDisposable
         byte[] payload = data;
         if (Math.Abs(matchedPdtSec - startSec) > 0.001)
         {
-            // 别源时间基：PTS/PCR 统一平移（offset=主源段 PDT−别源段 PDT），时间轴与主源连续
-            var rewritten = TsTimestampRewriter.Rewrite(data, startSec - matchedPdtSec);
-            if (rewritten is not null) payload = rewritten;
+            // 别源时间基：PTS/PCR 统一平移（offset=主源段 PDT−别源段 PDT），时间轴与主源连续。
+            // 就地改写（性能优化 2026-12-16）：data 已是独占缓冲（TryTakeByPdtExclusive 收走），
+            // 原数组直接改写省整段拷贝；重写不确定=整段还原原样喂（不挡播放），口径不变。
+            if (!TsTimestampRewriter.RewriteInPlace(data, startSec - matchedPdtSec))
+                payload = data;   // 重写不确定：原样喂（缓冲已还原，绝不半改）
         }
         NoteServed(segUrl);
         return payload;
@@ -248,18 +251,21 @@ public sealed class SharedWaterProxy : IAsyncDisposable
             lock (_seamLock) _lastServedEndPdtSec = p + d / 1000.0;
     }
 
-    /// <summary>缺号短候（令 2；12-11 令短候降窗；老板 12-14 令只候本源池）：每 50ms 探一次本段是否已入
-    /// 本源池，最长 AlignWaitMs（200 毫秒）；等到返回 true（调用方重取），超窗返回 false 交回源兜底。</summary>
+    /// <summary>缺号短候（令 2；12-11 令短候降窗；老板 12-14 令只候本源池）：等本段入本源池，
+    /// 最长 AlignWaitMs（200 毫秒）。事件驱动（性能优化 2026-12-16）：段入库即唤醒重查，
+    /// 不再每 50ms 空转轮询；等到返回 true（调用方重取），超窗返回 false 交回源兜底。
+    /// 探路查询走非收走口径 TryTakeByPdt，真取水由调用方走独占口。</summary>
     private async Task<bool> WaitForAlignedSegmentAsync(double startSec, long durationMs,
         string? requestResolution, long? requestBandwidth, CancellationToken ct)
     {
         var deadline = Environment.TickCount64 + AlignWaitMs;
-        while (Environment.TickCount64 < deadline)
+        while (true)
         {
-            await Task.Delay(50, ct).ConfigureAwait(false);
             if (_library.TryTakeByPdt(startSec, durationMs, out _, out _, out _, requestResolution, requestBandwidth)) return true;
+            var remaining = deadline - Environment.TickCount64;
+            if (remaining <= 0) return false;
+            await _library.WaitForDepositAsync((int)Math.Min(remaining, int.MaxValue), ct).ConfigureAwait(false);
         }
-        return false;
     }
 
     /// <summary>清单透传改写：非注释行（分片）与 KEY 行 URI 改指本地，其余标签原样保留

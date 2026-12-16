@@ -25,16 +25,35 @@ public static class TsTimestampRewriter
         if (offsetTicks == 0) return ts;   // 无偏移：原样（同源同账）
         var output = new byte[ts.Length];
         Buffer.BlockCopy(ts, 0, output, 0, ts.Length);
-        for (var pos = 0; pos + PacketSize <= output.Length; pos += PacketSize)
-        {
-            if (output[pos] != SyncByte) return null;   // 同步字节丢：整段放弃，绝不半改
-            if (!RewritePacket(output, pos, offsetTicks)) return null;
-        }
-        return output;
+        return RewriteInPlace(output, offsetSec) ? output : null;   // 传原始秒：RewriteInPlace 内部自行换算 ticks（勿传已换算的 offsetTicks=二次缩放）
     }
 
-    /// <summary>单包改写：adaptation field 的 PCR/OPCR 与 PES 头的 PTS/DTS。返回 false=结构不认识。</summary>
-    private static bool RewritePacket(byte[] buf, int pos, long offsetTicks)
+    /// <summary>就地改写（性能优化 2026-12-16：喂水热路径省整段拷贝——调用方持独占缓冲时直接原数组
+    /// 改写，输出字节与拷贝版逐字节一致）。返回 true=改写完成；解析不确定=返回 false 且缓冲整段还原
+    /// 未动（回滚账保证绝不半改，调用方原样喂）。offsetTicks=0 视为无偏移直接成功。</summary>
+    public static bool RewriteInPlace(byte[] ts, double offsetSec)
+    {
+        if (ts.Length == 0 || ts.Length % PacketSize != 0) return false;
+        var offsetTicks = (long)Math.Round(offsetSec * TicksPerSec);
+        if (offsetTicks == 0) return true;   // 无偏移：原样（同源同账）
+        // 回滚账（绝不半改）：记下已改字节原值，任一包解析不确定即整段还原，缓冲与进账前逐字节一致
+        var journal = new List<(int Pos, byte Val)>(64);
+        for (var pos = 0; pos + PacketSize <= ts.Length; pos += PacketSize)
+        {
+            if (ts[pos] != SyncByte) { Restore(ts, journal); return false; }   // 同步字节丢：整段放弃，绝不半改
+            if (!RewritePacket(ts, pos, offsetTicks, journal)) { Restore(ts, journal); return false; }
+        }
+        return true;
+    }
+
+    private static void Restore(byte[] buf, List<(int Pos, byte Val)> journal)
+    {
+        for (var i = journal.Count - 1; i >= 0; i--) buf[journal[i].Pos] = journal[i].Val;
+    }
+
+    /// <summary>单包改写：adaptation field 的 PCR/OPCR 与 PES 头的 PTS/DTS。返回 false=结构不认识。
+    /// journal 非空时（就地版）每次写前记原值，供失败整段还原。</summary>
+    private static bool RewritePacket(byte[] buf, int pos, long offsetTicks, List<(int Pos, byte Val)>? journal)
     {
         // 头 4 字节：sync(1) + TEI/PUSI/priority(1) + PID(13bit) + 控制位(2+2+4)
         var pid = ((buf[pos + 1] & 0x1F) << 8) | buf[pos + 2];
@@ -56,11 +75,11 @@ public static class TsTimestampRewriter
             if (adaptEnd > buf.Length) return false;
             if (adaptLen >= 7 && (buf[cursor] & 0x10) != 0)   // PCR flag
             {
-                if (!RewritePcr(buf, cursor + 1, offsetTicks)) return false;
+                if (!RewritePcr(buf, cursor + 1, offsetTicks, journal)) return false;
             }
             if (adaptLen >= 7 && (buf[cursor] & 0x08) != 0 && cursor + 7 + 6 <= adaptEnd)   // OPCR flag
             {
-                if (!RewritePcr(buf, cursor + 7 + 1, offsetTicks)) return false;
+                if (!RewritePcr(buf, cursor + 7 + 1, offsetTicks, journal)) return false;
             }
             cursor = adaptEnd;
         }
@@ -87,42 +106,49 @@ public static class TsTimestampRewriter
         if (flags.Item1)
         {
             if (ptsPos + 5 > buf.Length || pesHeaderDataLen < 5) return false;
-            RewriteTimestamp(buf, ptsPos, offsetTicks);
+            RewriteTimestamp(buf, ptsPos, offsetTicks, journal);
             if (flags.Item2)
             {
                 if (ptsPos + 10 > buf.Length || pesHeaderDataLen < 10) return false;
-                RewriteTimestamp(buf, ptsPos + 5, offsetTicks);
+                RewriteTimestamp(buf, ptsPos + 5, offsetTicks, journal);
             }
         }
         return true;
     }
 
+    /// <summary>写前记账（就地版回滚账）：记原值再落笔，失败整段还原用。</summary>
+    private static void WriteByte(byte[] buf, int pos, byte val, List<(int Pos, byte Val)>? journal)
+    {
+        if (journal is not null) journal.Add((pos, buf[pos]));
+        buf[pos] = val;
+    }
+
     /// <summary>PCR 改写：6 字节 base(33bit)+reserved(6)+ext(9)+extension。base 平移，extension 原样。</summary>
-    private static bool RewritePcr(byte[] buf, int pos, long offsetTicks)
+    private static bool RewritePcr(byte[] buf, int pos, long offsetTicks, List<(int Pos, byte Val)>? journal)
     {
         if (pos + 6 > buf.Length) return false;
         var baseVal = ((long)buf[pos] << 25) | ((long)buf[pos + 1] << 17) | ((long)buf[pos + 2] << 9)
             | ((long)buf[pos + 3] << 1) | (long)(buf[pos + 4] >> 7);
         baseVal = ((baseVal + offsetTicks) % PcrModulo + PcrModulo) % PcrModulo;
-        buf[pos] = (byte)((baseVal >> 25) & 0xFF);
-        buf[pos + 1] = (byte)((baseVal >> 17) & 0xFF);
-        buf[pos + 2] = (byte)((baseVal >> 9) & 0xFF);
-        buf[pos + 3] = (byte)((baseVal >> 1) & 0xFF);
-        buf[pos + 4] = (byte)(((long)(buf[pos + 4] & 0x7F)) | ((baseVal & 0x1) << 7));
+        WriteByte(buf, pos, (byte)((baseVal >> 25) & 0xFF), journal);
+        WriteByte(buf, pos + 1, (byte)((baseVal >> 17) & 0xFF), journal);
+        WriteByte(buf, pos + 2, (byte)((baseVal >> 9) & 0xFF), journal);
+        WriteByte(buf, pos + 3, (byte)((baseVal >> 1) & 0xFF), journal);
+        WriteByte(buf, pos + 4, (byte)(((long)(buf[pos + 4] & 0x7F)) | ((baseVal & 0x1) << 7)), journal);
         return true;
     }
 
     /// <summary>PTS/DTS 改写（5 字节编码：4 前缀/标志位 + 33bit 值分三段）：值平移，标志位原样。</summary>
-    private static void RewriteTimestamp(byte[] buf, int pos, long offsetTicks)
+    private static void RewriteTimestamp(byte[] buf, int pos, long offsetTicks, List<(int Pos, byte Val)>? journal)
     {
         var value = ((long)(buf[pos] & 0x0E) << 29) | ((long)buf[pos + 1] << 22)
             | ((long)(buf[pos + 2] >> 1) << 15) | ((long)buf[pos + 3] << 7)
             | (long)(buf[pos + 4] >> 1);
         value = ((value + offsetTicks) % PtsModulo + PtsModulo) % PtsModulo;
-        buf[pos] = (byte)(((long)(buf[pos] & 0xF0)) | ((value >> 29) & 0x0E) | 0x1L);
-        buf[pos + 1] = (byte)((value >> 22) & 0xFF);
-        buf[pos + 2] = (byte)(((value >> 15) & 0x7FL) << 1 | 0x1L);
-        buf[pos + 3] = (byte)((value >> 7) & 0xFF);
-        buf[pos + 4] = (byte)(((value & 0x7F) << 1) | 0x1L);
+        WriteByte(buf, pos, (byte)(((long)(buf[pos] & 0xF0)) | ((value >> 29) & 0x0E) | 0x1L), journal);
+        WriteByte(buf, pos + 1, (byte)((value >> 22) & 0xFF), journal);
+        WriteByte(buf, pos + 2, (byte)(((value >> 15) & 0x7FL) << 1 | 0x1L), journal);
+        WriteByte(buf, pos + 3, (byte)((value >> 7) & 0xFF), journal);
+        WriteByte(buf, pos + 4, (byte)(((value & 0x7F) << 1) | 0x1L), journal);
     }
 }

@@ -27,7 +27,7 @@ public static class CrashNet
     /// <summary>挂接未捕获异常：托管域 + Java 侧线程（含内核渲染线程）双入口，记日志后照常交系统，不吞异常。</summary>
     public static void Install()
     {
-        Record($"[启动] TaoLive {VersionTag()} 进程启动——此行起日志归属该包（vc99 令：日志自证版本，杜绝新旧包混淆）");
+        Record($"[启动] ══════ TaoLive {VersionTag()} 进程启动 ══════（台账追加写：最新一次启动在文件末尾）");
         AppDomain.CurrentDomain.UnhandledException += (_, e) =>
             RecordNow($"未捕获异常 {e.ExceptionObject}");
         var next = Java.Lang.Thread.DefaultUncaughtExceptionHandler;
@@ -35,7 +35,8 @@ public static class CrashNet
             Java.Lang.Thread.DefaultUncaughtExceptionHandler = new UncaughtCrashPeer(next);
     }
 
-    /// <summary>包版本标识（vc99 令：崩溃日志面板标题与启动行均带，真机截图一眼分清新旧包）。</summary>
+    /// <summary>包版本标识（崩溃日志面板标题与启动行均带，真机截图一眼分清新旧包）。
+    /// 2026-12-12 对齐手机端口径：补 vc 内部号（ApplicationVersion 对齐交付线 vc36）。</summary>
     public static string VersionTag()
     {
         try
@@ -43,8 +44,8 @@ public static class CrashNet
             var ctx = global::Android.App.Application.Context!;
 #pragma warning disable CA1422, CS0612, CS0619
             var pkg = ctx.PackageManager!.GetPackageInfo(ctx.PackageName!, 0)!;
+            return $"v{pkg.VersionName}(vc{pkg.VersionCode})";
 #pragma warning restore CA1422, CS0612, CS0619
-            return $"v{pkg.VersionName}";
         }
         catch { return "v?"; }
     }

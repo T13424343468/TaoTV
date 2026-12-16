@@ -34,7 +34,7 @@ public static class CrashNet
         // 未捕获异常处理器重复挂=每条崩溃记两遍。进程级只装一次。
         if (_installed) return;
         _installed = true;
-        Record($"[启动] TaoTV {VersionTag()} 进程启动——此行起日志归属该包（vc99 令：日志自证版本，杜绝新旧包混淆）");
+        Record($"[启动] ══════ TaoTV {VersionTag()} 进程启动 ══════（台账追加写：最新一次启动在文件末尾；此行起日志归属该包，杜绝新旧包混淆）");
         AppDomain.CurrentDomain.UnhandledException += (_, e) =>
         {
             var text = $"未捕获异常 {e.ExceptionObject}";

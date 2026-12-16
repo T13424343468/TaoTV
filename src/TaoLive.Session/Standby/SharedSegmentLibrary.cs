@@ -30,6 +30,8 @@ public sealed class SharedSegmentLibrary
     private sealed record Entry(byte[] Data, long DurationMs, double? PdtStartSec, long DepositedAtMs, string? Resolution, long? Bandwidth);
 
     private readonly object _lock = new();
+    private readonly object _waitLock = new();     // 入库信号账锁（性能优化 2026-12-16：缺号短候事件驱动）
+    private List<TaskCompletionSource<bool>> _depositWaiters = [];   // 等下次入库的短候方（一次性广播）
     private readonly long _maxBytes;
     private readonly Dictionary<string, Entry> _segments = new(StringComparer.Ordinal);   // 段 URL → 账
     private readonly Dictionary<string, (double StartSec, long DurationMs)> _pdtMap = new(StringComparer.Ordinal); // 段 URL → 绝对时刻账（清单观察）
@@ -113,6 +115,39 @@ public sealed class SharedSegmentLibrary
             Interlocked.Exchange(ref _lastDepositAtMs, nowMs);
             EvictLocked(nowMs);
         }
+        SignalDeposit();   // 入库即唤醒短候方（事件驱动，性能优化 2026-12-16）
+    }
+
+    /// <summary>等下一次入库信号（性能优化 2026-12-16：缺号短候从每 50ms 轮询改事件驱动——
+    /// 段入库即唤醒重查，不再空转轮询）。返回 true=窗内有入库（调用方重查取水）；
+    /// 超时返回 false；ct 取消抛 OperationCanceledException（口径与原轮询一致）。</summary>
+    public async Task<bool> WaitForDepositAsync(int waitMs, CancellationToken ct)
+    {
+        var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (_waitLock) _depositWaiters.Add(tcs);
+        try
+        {
+            var completed = await Task.WhenAny(tcs.Task, Task.Delay(waitMs, ct)).ConfigureAwait(false);
+            if (completed == tcs.Task) return true;
+            ct.ThrowIfCancellationRequested();
+            return false;
+        }
+        finally
+        {
+            lock (_waitLock) _depositWaiters.Remove(tcs);
+        }
+    }
+
+    private void SignalDeposit()
+    {
+        List<TaskCompletionSource<bool>>? toSignal;
+        lock (_waitLock)
+        {
+            if (_depositWaiters.Count == 0) return;
+            toSignal = _depositWaiters;
+            _depositWaiters = [];   // 换新账：本次唤醒后旧等待方不再收新信号
+        }
+        foreach (var w in toSignal) w.TrySetResult(true);
     }
 
     /// <summary>清单观察（共享水代理解析主清单时记 URL→绝对时刻账）：跨源对齐的取水依据。</summary>
@@ -199,6 +234,49 @@ public sealed class SharedSegmentLibrary
             if (!_pdtMap.TryGetValue(url, out var m)) return false;
             startSec = m.StartSec;
             durationMs = m.DurationMs;
+            return true;
+        }
+    }
+
+    /// <summary>独占取水（性能优化 2026-12-16，配 TS 就地改写）：命中判定与 TryTakeByPdt 全参版
+    /// 完全一致，差别只在命中即把该段从池中收走——交出的字节数组从此只归调用方所有（池内不再留账），
+    /// 调用方可安全就地改写（跨源喂水 PTS/PCR 平移），不再整段拷贝。探路查询（短候等到了没）仍走
+    /// TryTakeByPdt 非收走口径，只有真取水走本口。</summary>
+    public bool TryTakeByPdtExclusive(double startSec, long durationMs, out byte[] data, out string? sourceUrl,
+        out double matchedPdtSec, string? requestResolution, long? requestBandwidth = null)
+    {
+        data = [];
+        sourceUrl = null;
+        matchedPdtSec = 0;
+        if (!MasterEnabled || durationMs <= 0) return false;
+        var nowMs = _clock.GetTimestampMs();
+        lock (_lock)
+        {
+            string? best = null;
+            double bestSkew = double.MaxValue;
+            foreach (var (url, e) in _segments)
+            {
+                if (e.PdtStartSec is not { } pdt) continue;
+                if (nowMs - e.DepositedAtMs > EntryTtlMs) continue;
+                var skew = Math.Abs(pdt - startSec);
+                if (skew > PdtAlignToleranceSec) continue;   // 段序对不上：缺号，绝不硬凑
+                if (Math.Abs(e.DurationMs - durationMs) > 1_500) continue;   // 时长不相当：不是同一段
+                if (requestResolution is not null && e.Resolution is not null
+                    && !string.Equals(e.Resolution, requestResolution, StringComparison.Ordinal))
+                    continue;   // 参数兼容闸：画面参数不一致不直喂（回源，不让解码器重配出顿）
+                if (requestBandwidth is { } reqBw && (e.Bandwidth is not { } entryBw || entryBw != reqBw))
+                    continue;   // 码率闸（老板 12-14 令「必须是同一码率」）：码率账缺失或不等一律不喂
+                if (skew < bestSkew) { bestSkew = skew; best = url; }
+            }
+            if (best is null) return false;
+            var entry = _segments[best];
+            if (nowMs - entry.DepositedAtMs > EntryTtlMs) { DropLocked(best); return false; }
+            data = entry.Data;
+            sourceUrl = best;
+            matchedPdtSec = entry.PdtStartSec ?? startSec;
+            Interlocked.Add(ref _servedBytes, data.Length);
+            Interlocked.Increment(ref _servedCount);
+            DropLocked(best);   // 收走：字节独占交调用方（就地改写安全），池内不再留账
             return true;
         }
     }

@@ -428,6 +428,20 @@ public sealed class WebTicketDesk
 
     public static Action<string>? Reporter { get; set; }
 
+    // —— 日志降级（性能批 2026-12-16 老板令）：异常路径失败重试行改详级＋同因限频——
+    // [详] 前缀与会话层 SessionTrace.DetailTag 同值（适配层不依赖会话层故用字面量，同内核层口径），
+    // 照常落台账、诊断页不显示、一键复制给全量；同因 10 秒只记一条，失败重试风暴不再刷屏、证据不丢。
+    private const int FailLogThrottleMs = 10_000;
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, long> FailLogAtMs = new();
+
+    private static void EmitFailLog(string cause, string message)
+    {
+        var now = System.Environment.TickCount64;
+        if (FailLogAtMs.TryGetValue(cause, out var last) && now - last < FailLogThrottleMs) return;
+        FailLogAtMs[cause] = now;
+        Reporter?.Invoke("[详]" + message);
+    }
+
     private string Guid
     {
         get
@@ -480,7 +494,7 @@ public sealed class WebTicketDesk
         var cooled = independent ? false : InCooldown(endpoint.Url, DateTime.UtcNow);
         if (cooled)
         {
-            Reporter?.Invoke($"[取票] {host} 退避冷却中，快速失败交自救");
+            EmitFailLog($"cooldown|{host}", $"[取票] {host} 退避冷却中，快速失败交自救");
             return null;
         }
 
@@ -518,7 +532,7 @@ public sealed class WebTicketDesk
         }
         if (string.IsNullOrEmpty(url))
         {
-            Reporter?.Invoke($"[取票] {host} 失败（返回空）");
+            EmitFailLog($"empty|{host}", $"[取票] {host} 失败（返回空）");
             return null;
         }
         if (independent) return url;   // 独立口径不回写共享账：这张票只喂竞速路自己，坏了自己重取
@@ -585,7 +599,7 @@ public sealed class WebTicketDesk
                 SaveCacheToDiskLocked();
             }
         }
-        Reporter?.Invoke("[取票] 坏票轮换：旧票作废重取");
+        EmitFailLog("reissue", "[取票] 坏票轮换：旧票作废重取");
         // 闸四修复（P1-7）：换票查表用台名——原口径把 channelKey（数字台 ID）当台名传，
         // 整表源（Nmtv/Gxtv）坏票轮换按 ID 查表必失灵；旧缓存无台名时退回 channelKey 兜底。
         return await ResolveAsync(endpoint!, channelKey!, string.IsNullOrEmpty(channelName) ? channelKey! : channelName!).ConfigureAwait(false);

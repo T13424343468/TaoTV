@@ -79,6 +79,23 @@ public class TripleStandbySessionTests
     private static SourceInfo Src(long id, string host) =>
         new(id, $"http://{host}/live.m3u8", SourceType.Hls, null, SourceStatus.Ok, 50, 0);
 
+    /// <summary>票种源构造（老板 12-12 终态令测试夹具）：web 型源带票种，取票后落 HLS 清单。</summary>
+    private static SourceInfo SrcTicket(long id, string host) =>
+        new(id, $"http://{host}/tv/api", SourceType.Other, null, SourceStatus.Ok, 50, 0, "ysp_ckey");
+
+    /// <summary>假取票口（会话级注入）：按源可编程返回票址；net1 走钩子第二取票口不经此。
+    /// 独立取票口径同共享（测试桩无票账可共享）；代理别名登记空实现。</summary>
+    private sealed class FakeTicketGate : ITicketGate
+    {
+        public Func<SourceInfo, string?>? Resolver { get; set; }
+        public string FallbackUserAgent => "test-ua";
+        public Task<string?> ResolveAsync(SourceInfo source, long channelId, CancellationToken ct)
+            => Task.FromResult(Resolver?.Invoke(source));
+        public Task<string?> ReissueAsync(string failingUrl, CancellationToken ct)
+            => Task.FromResult<string?>(null);
+        public void RegisterProxyAlias(string proxyUrl, string ticketUrl) { }
+    }
+
     private static L3StandbyWaterOptions FastOptions(TimeSpan? raceTimeout = null) => new()
     {
         PollIntervalMs = 50,
@@ -1043,29 +1060,30 @@ public class TripleStandbySessionTests
     }
 
     [Fact]
-    public async Task 备路掉线_先同源同网静默重连_超封顶再晋升()
+    public async Task 备路掉线_首死立即重连_连死才入冷却()
     {
-        // 令 6「哪张网断了重连哪张（同源同网）」：死槽先原源原网重建，超封顶才走补位晋升
+        // 首死重连、连死冷却（老板 12-12 令）：首次判死立即同源同网静默重连顶槽（不烧新候选、
+        // 不罚 5 分钟白等）；重连后再死（连死）才入 5 分钟冷却并晋升新候选补槽。
+        // 期满探活回池由冷却任务自驱（5 分钟窗测试不等，进程级冷却账跨池存活）。
         var fetcher = new ScriptedFetcher();
+        // 杀独立源 sk1.example（不与别用例共 URL）：连死账是进程级静态，独享源免用例间串账
         var pool = new L3TripleStandbyPool(
-            [Src(1, "a.example"), Src(2, "b.example"), Src(3, "c.example"), Src(4, "d.example")], [], 3,
+            [Src(1, "a.example"), Src(2, "sk1.example"), Src(3, "c.example"), Src(4, "d.example")], [], 3,
             _ => fetcher.Delegate, options: FastOptions());
         await pool.StartAsync(CancellationToken.None);
         await WaitUntilAsync(() => pool.Routes.Count >= 3);
 
         var bDied = new TaskCompletionSource();
         pool.RouteDied += (_, r) => { if (r.Source.SourceId == 2) bDied.TrySetResult(); };
-        fetcher.DeadPrefixes.Add("http://b.example/");                  // 杀热备 b
+        fetcher.DeadPrefixes.Add("http://sk1.example/");                // 杀热备 sk1（第 1 次死）
         await bDied.Task.WaitAsync(TimeSpan.FromSeconds(8));            // 死沿除账
-        fetcher.DeadPrefixes.Remove("http://b.example/");               // 断流恢复：静默重连原源原网
-        await WaitUntilAsync(() => pool.Routes.Any(r => r.Source.SourceId == 2 && r.IsReady), 8000);
 
-        // 静默重连：原源原网重建（候选 4 不动——留给后续真耗尽）
+        // 首死口径：sk1 立即同源同网重连回池（不等冷却、不烧候选 4）
+        await WaitUntilAsync(() => pool.Routes.Any(r => r.Source.SourceId == 2), 8000);
         Assert.Contains(pool.Routes, r => r.Source.SourceId == 2);
-        Assert.DoesNotContain(pool.Routes, r => r.Source.SourceId == 4);
 
-        // 超封顶：静默重连名额（2 次）耗尽后才走补位晋升——候选 4 顶上，b 除账
-        fetcher.DeadPrefixes.Add("http://b.example/");
+        // 连死口径：重连路仍取死源再死，入冷却除账，候选 4 晋升补槽
+        await WaitUntilAsync(() => !pool.Routes.Any(r => r.Source.SourceId == 2), 8000);
         await WaitUntilAsync(() => pool.Routes.Any(r => r.Source.SourceId == 4 && r.IsReady), 8000);
         Assert.DoesNotContain(pool.Routes, r => r.Source.SourceId == 2);
     }
@@ -1096,5 +1114,106 @@ public class TripleStandbySessionTests
             L3Session.Standby.SharedSegmentLibrary.MasterEnabled = old;
             L3Session.Standby.SharedSegmentLibrary.ClearAllPools();
         }
+    }
+
+    // ============ 24. 票种源进池竞速（老板 12-12 终态令「双网跟源走，只要 是源就可以双网，取决于用户开关」） ============
+
+    [Fact]
+    public async Task 票种源进池_取票即拉流就绪参竞()
+    {
+        // 池侧终态：票种源=水路，起跑先取票，取到的清单与 HLS 同口径攒水，就绪即参竞
+        var fetcher = new ScriptedFetcher();
+        var options = FastOptions();
+        options.RouteTicketResolver = (_, _, _) => Task.FromResult<string?>("http://ticket.example/live.m3u8");
+        var pool = new L3TripleStandbyPool([SrcTicket(1, "api.example")], [], 2,
+            _ => fetcher.Delegate, options: options);
+
+        await pool.StartAsync(CancellationToken.None);
+        await WaitUntilAsync(() => pool.Routes.Any(r => r.IsReady));
+
+        var route = pool.Routes.Single();
+        Assert.True(route.IsReady);
+        Assert.True(route.WaterMs >= 1_200);                            // 取票后真攒水，非探活假就绪
+        Assert.StartsWith("http://127.0.0.1:", route.ProxyUrl!);        // 本地水服务在位（换屏喂水口）
+    }
+
+    [Fact]
+    public async Task 票种源取票失败_判死交补位不空转()
+    {
+        // 取不到票=取票失败口径（令 7）：快速判死除账，不拿 API 地址当清单空转三败
+        var fetcher = new ScriptedFetcher();
+        var options = FastOptions();
+        options.RouteTicketResolver = (_, _, _) => Task.FromResult<string?>(null);
+        var pool = new L3TripleStandbyPool([SrcTicket(1, "api.example")], [], 2,
+            _ => fetcher.Delegate, options: options);
+        var died = new TaskCompletionSource();
+        pool.RouteDied += (_, r) => died.TrySetResult();
+
+        await pool.StartAsync(CancellationToken.None);
+        await died.Task.WaitAsync(TimeSpan.FromSeconds(8));
+        await WaitUntilAsync(() => pool.Routes.Count == 0, 8000);       // 死沿除账异步收尾
+        Assert.Empty(pool.Routes);                                      // 死路除账（无候选可晋升→耗尽上抛）
+    }
+
+    [Fact]
+    public async Task 多票种源台_单网池_取票竞速上屏()
+    {
+        // 单网口径（无钩子）票种源也进池：net0 走主取票口，不再被闸在池外空转
+        var kernel = new Playback.FakeKernel();
+        var sources = new FakeSourceService { Rows = [SrcTicket(1, "api1.example"), SrcTicket(2, "api2.example")] };
+        var fetcher = new ScriptedFetcher();
+        var tickets = new FakeTicketGate { Resolver = s => $"http://ticket{s.SourceId}.example/live.m3u8" };
+        var session = new L3PlaybackSession(1, kernel, sources, new FakeWatchStats(), TimeProvider.System,
+            tickets: tickets, fetcherFactory: _ => fetcher.Delegate, standbyOptions: FastOptions());
+
+        await session.StartAsync(CancellationToken.None);
+        await WaitUntilAsync(() => kernel.LoadCount >= 1 && session.State == PlaybackState.Playing);
+
+        Assert.NotNull(session.Pool);                                   // 票种台进池竞速（止血闸已拆）
+        Assert.StartsWith("http://127.0.0.1:", kernel.LastLoadedUrl);   // 冠军本地水整包喂入
+    }
+
+    [Fact]
+    public async Task 单票种源台_双网钩子_两路各取各票()
+    {
+        // 老板 12-12 终态令：单源走双网（令 1「单源=2 路」），票种源 net0/net1 各取各票（令 7）
+        var kernel = new Playback.FakeKernel();
+        var sources = new FakeSourceService { Rows = [SrcTicket(1, "api.example")] };
+        var fetcher = new ScriptedFetcher();
+        var hooks = new FakeHooks();
+        var tickets = new FakeTicketGate { Resolver = _ => "http://ticket-net0.example/live.m3u8" };
+        var session = new L3PlaybackSession(1, kernel, sources, new FakeWatchStats(), TimeProvider.System,
+            tickets: tickets, fetcherFactory: _ => fetcher.Delegate, standbyOptions: FastOptions(), networkHooks: hooks.ToHooks());
+        await session.StartAsync(CancellationToken.None);
+        await WaitUntilAsync(() => kernel.LoadCount >= 1 && session.State == PlaybackState.Playing);
+
+        Assert.NotNull(session.Pool);
+        Assert.Equal(2, session.Pool!.Routes.Count);                    // 单源 ×2 网
+        Assert.All(session.Pool.Routes, r => Assert.Equal(1, r.Source.SourceId));
+        Assert.Equal([0, 1], session.Pool.Routes.Select(r => r.NetworkIndex).OrderBy(i => i));
+        lock (hooks.Net1Tickets) Assert.NotEmpty(hooks.Net1Tickets);    // net1 走第二取票口各取各票
+        Assert.StartsWith("http://127.0.0.1:", kernel.LastLoadedUrl);   // 冠军本地水整包喂入
+    }
+
+    [Fact]
+    public async Task 零源台_带钩子不建空池_快速收口()
+    {
+        // 空候选守卫（终态复查补）：零源台（目录层 endpoints.Count==0 已 continue，理论上 UI 不可达）
+        // 拆闸后若带钩子建空池会白吃满段竞速超时——直接顺序装载越界 AllSourcesFailed 快速收口
+        var kernel = new Playback.FakeKernel();
+        var sources = new FakeSourceService { Rows = [] };
+        var fetcher = new ScriptedFetcher();
+        var hooks = new FakeHooks();
+        var session = new L3PlaybackSession(1, kernel, sources, new FakeWatchStats(), TimeProvider.System,
+            fetcherFactory: _ => fetcher.Delegate, standbyOptions: FastOptions(), networkHooks: hooks.ToHooks());
+        var reasons = new List<string>();
+        session.StateChanged += (_, e) => reasons.Add(e.Reason);
+
+        await Assert.ThrowsAsync<TaoLiveException>(() => session.StartAsync(CancellationToken.None));
+        await WaitUntilAsync(() => session.State == PlaybackState.Error, 3000);
+
+        Assert.Null(session.Pool);                                      // 未建空池
+        Assert.Contains("all_sources_failed", ReasonOf(session, reasons), StringComparison.Ordinal);
+        Assert.Equal(0, kernel.LoadCount);
     }
 }

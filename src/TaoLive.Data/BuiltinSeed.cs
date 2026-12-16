@@ -251,9 +251,6 @@ public static class BuiltinSeed
     }
 
     /// <summary>错挂备源清退（2026-12-02 vc17 归并回归实锤）：CGTN 西语台官方流
-    /// （espanol-liveali.cgtn.com）被旧底账带回，挂到阿语/法语台当备源——主源一断就播西语画面
-    /// （vc16 修过一次，归并时复发）。口径：只拆「该源 × 非西语台」的错挂链接，源本身保留
-    /// （西语台在用的活源，铁令不删源）；种子同步删两条错挂，存量升级库由此清退兜底。</summary>
     public const string CgtnEspanolHost = "espanol-liveali.cgtn.com";
     public const string CgtnEspanolChannel = "CGTN西班牙语";
 

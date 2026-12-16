@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using Android.App;
+using Android.Animation;
 using Android.Content;
 using Android.Content.PM;
 using Android.Graphics;
@@ -166,7 +167,7 @@ public partial class MainActivity : Activity
     private bool _epgMarqueeRunning;         // 滚动泵在班
     private float _epgScrollX;               // 当前滚动偏移（文本更新不动它=不重置滚动位置）
     private long _epgScrollLastMs;           // 滚动泵上一拍时刻
-    private Action? _epgScrollTick;          // 16ms 滚动泵任务
+    private ValueAnimator? _epgScrollAnim;   // 滚动属性动画（性能优化 2026-12-16：16ms 自管 tick 改系统属性动画，vsync 对齐驱动）
     private const int EpgMarqueeTickMs = 16;
     private const float EpgMarqueeSpeedDp = 72f; // 匀速滚动速度（dp/秒）
     private const float EpgMarqueeGapDp = 48f;   // 滚出左边到从右边重进的间歇
@@ -1967,27 +1968,38 @@ public partial class MainActivity : Activity
     /// <summary>v22 第 13 项：抽屉打开收跑马灯（隐藏+停滚动泵），节目单条压在抽屉下且不叠字。</summary>
     private void SuppressEpgForDrawer() => UpdateEpgVisibility();
 
-    // —— 顶部跑马灯滚动泵（2026-12-13 老板令·原型09）：16ms 自管 tick 改 translationX 匀速滚动，
-    //    文本更新只换字不动偏移（水位秒泵跟刷不重置滚动位置）；放得下不滚。 ——
+    // —— 顶部跑马灯滚动泵（2026-12-13 老板令·原型09）：translationX 匀速滚动，
+    //    文本更新只换字不动偏移（水位秒泵跟刷不重置滚动位置）；放得下不滚。
+    //    性能优化 2026-12-16：主线程 16ms 自管 tick 改 ValueAnimator 属性动画（vsync 对齐驱动，
+    //    免 Handler 空转排队）；显隐单点 UpdateEpgVisibility 已按页面遮挡起停=页面不可见即暂停，视觉不变。 ——
 
     private void StartEpgMarquee()
     {
         if (_epgMarqueeRunning || _epgMarquee is null) return;
         _epgMarqueeRunning = true;
         _epgScrollLastMs = System.Environment.TickCount64;
-        _epgScrollTick ??= EpgMarqueeTick;
-        _main.PostDelayed(_epgScrollTick, EpgMarqueeTickMs);
+        var anim = _epgScrollAnim;
+        if (anim is null)
+        {
+            anim = ValueAnimator.OfFloat(0f, 1f)!;   // 绑定标注可空，实际不返回空（2026-12-16 电视编译 CS8602 修复）
+            anim.SetDuration(EpgMarqueeTickMs);      // 16ms 一帧步进（与原 tick 同频，视觉不变）
+            anim.RepeatCount = ValueAnimator.Infinite;
+            anim.RepeatMode = ValueAnimatorRepeatMode.Restart;
+            anim.Update += (_, _) => EpgMarqueeStep();
+            _epgScrollAnim = anim;
+        }
+        anim.Start();
     }
 
     private void StopEpgMarquee()
     {
         if (!_epgMarqueeRunning) return;
         _epgMarqueeRunning = false;
-        if (_epgScrollTick != null) _main.RemoveCallbacks(_epgScrollTick);
+        _epgScrollAnim?.Cancel();
         if (_epgFlashText is not null) { _epgFlashText = null; _lastEpgDrawn = null; } // 闪现中断：还账，下次亮出重画节目内容
     }
 
-    private void EpgMarqueeTick()
+    private void EpgMarqueeStep()
     {
         if (!_epgMarqueeRunning || _epgMarquee is null) return;
         // 提示闪现到期：还节目内容（强制重画+还字色，防「没变不刷」跳过还原）
@@ -2021,7 +2033,7 @@ public partial class MainActivity : Activity
                 _epgMarquee.TranslationX = _epgScrollX;
             }
         }
-        _main.PostDelayed(_epgScrollTick!, EpgMarqueeTickMs);
+
     }
 
     private void AttachSurfaceIfShown()
@@ -2311,7 +2323,10 @@ public partial class MainActivity : Activity
             // 2026-12-10 老板令改口径：K 制按短边定档（1080→1K、1440→2K、2160→4K、4320→8K）；
             // 短边 <1080 仍按 P 制（888P/720P）（电视端同步手机）
             string res = w > 0 ? ResLabel(Math.Max(w, h), Math.Min(w, h)) : "";
-            string fr = fps > 0 ? ((int)Math.Round(fps)).ToString(System.Globalization.CultureInfo.InvariantCulture) + "FPS" : "";
+            // 软硬解标识（2026-12-15 选路令，晚改口：分隔符统一用圆点与读数其余段一致）：帧率段后追加 ·HW/·SW；解码器未初始化不加后缀
+            bool? decSw = (_processKernel as TaoLive.Kernel.Android.ExoPlayerKernel)?.VideoDecoderIsSoftware;
+            string decTag = decSw is null ? "" : (decSw.Value ? "·SW" : "·HW");
+            string fr = fps > 0 ? ((int)Math.Round(fps)).ToString(System.Globalization.CultureInfo.InvariantCulture) + "FPS" + decTag : "";
             string core = res.Length == 0 ? fr : (fr.Length == 0 ? res : $"{res}·{fr}");
             return core.Length == 0 ? "—" : core;
         }
