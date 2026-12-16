@@ -1981,7 +1981,7 @@ public partial class MainActivity : Activity
         var anim = _epgScrollAnim;
         if (anim is null)
         {
-            anim = ValueAnimator.OfFloat(0f, 1f);
+            anim = ValueAnimator.OfFloat(0f, 1f)!;   // 绑定标注可空，实际不返回空（2026-12-16 电视编译 CS8602 修复）
             anim.SetDuration(EpgMarqueeTickMs);      // 16ms 一帧步进（与原 tick 同频，视觉不变）
             anim.RepeatCount = ValueAnimator.Infinite;
             anim.RepeatMode = ValueAnimatorRepeatMode.Restart;
