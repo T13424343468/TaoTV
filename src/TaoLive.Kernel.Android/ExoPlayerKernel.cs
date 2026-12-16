@@ -261,7 +261,7 @@ public sealed class ExoPlayerKernel : KernelBase, IPlayerKernel, IPlayerKernelEx
         builder.SetLoadControl(loadBuilder.Build()!);
         // 音频属性声明（音质打磨线第 1 轮，老板 2026-12-09 22:1x 令「另一路去打磨音质 也是杜比」）：
         // 主内核此前未声明 AudioAttributes，系统侧按默认策略处理（音效引擎不激活/路由次优风险）。
-        // 口径与备用内核 MediaPlayerKernel 统一：Usage=Media + ContentType=Movie；
+        // 口径：Usage=Media + ContentType=Movie；
         // handleAudioFocus=false：直播场景不抢焦不打断，属性仅声明路由与音效意图。
         try
         {
