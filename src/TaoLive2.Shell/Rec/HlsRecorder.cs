@@ -236,6 +236,44 @@ public sealed class HlsRecorder
             catch (Exception rex) { _trace($"[录制] 同源重取票未成，继续原票重试：{rex.Message}"); }
         }
 
+        // 中途重竞速换源（原内联块提取：清单级连败升级与 120 秒无新分片两路触发共用）。
+        // 返回 true=已切换新冠军源（账本清零复位）；false=无源可用或竞速失败（退回原源换票重试口径）。
+        async Task<bool> TryReraceAsync(string reason)
+        {
+            lastReraceUtc = DateTime.UtcNow;
+            _trace($"[录制] {reason}（已录 {segs.Count} 片保留）");
+            try
+            {
+                var rer = await reraceAsync!(ct).ConfigureAwait(false);
+                if (rer is null)
+                {
+                    _trace("[录制] 中途重竞速无源可用，继续原源换票重试（断流不限制次数口径不变）");
+                    return false;
+                }
+                // 先建阶梯后锚定：阶梯建不成保持原锚原源，行为不劣于修复前。
+                // 新冠军锁域锁 UA 与起录同口径（Run#49522339354 实锤 UA 继承）：
+                // 阶梯请求锁新票自身域名＋新冠军探活 UA，不逐请求轮取轮换
+                var rerHostInPool = Uri.TryCreate(rer.Value.MediaUrl, UriKind.Absolute, out var rerUri)
+                    && Array.IndexOf(global::TaoLive.Catalog.CdnHostPool.Hosts, rerUri!.Host) >= 0;
+                var newLadder = await VariantLadderAsync(rer.Value.MediaUrl, ct, RecTestParams.BitrateBps, _trace, rer.Value.Headers,
+                    rerHostInPool ? rerUri!.Host : null, rer.Value.RacerUa).ConfigureAwait(false);
+                AnchorSource(rer.Value.MediaUrl, rer.Value.Headers, rer.Value.RacerUa);
+                _refresh = rer.Value.Refresh;
+                variantLadder = newLadder;
+                ladderIndex = 0;
+                currentMediaUrl = newLadder[0];
+                nextSeq = -1;          // 新源序号空间独立，旧 nextSeq 不适用
+                genSeqs.Clear();       // 跨源序号不比对，去重只在本代内
+                playlistFailStreak = 0;
+                segFailStreak = 0;
+                lastCaptureUtc = DateTime.UtcNow;
+                _trace($"[录制] 中途换源成功：整段切换新冠军续录（已录 {segs.Count} 片/{liveSec:F0}s 保留，缺口如实）");
+                return true;
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception rex) { _trace($"[录制] 中途重竞速失败，继续原源重试：{rex.Message}"); return false; }
+        }
+
         async Task RecordLoopAsync()
         {
             while (true)
@@ -274,39 +312,7 @@ public sealed class HlsRecorder
                     && DateTime.UtcNow - lastCaptureUtc >= TimeSpan.FromSeconds(120)
                     && DateTime.UtcNow - lastReraceUtc >= TimeSpan.FromSeconds(90))
                 {
-                    lastReraceUtc = DateTime.UtcNow;
-                    _trace($"[录制] 锚定源 {(DateTime.UtcNow - lastCaptureUtc).TotalSeconds:F0} 秒无新分片，中途重竞速换源（已录 {segs.Count} 片保留）");
-                    try
-                    {
-                        var rer = await reraceAsync(ct).ConfigureAwait(false);
-                        if (rer is not null)
-                        {
-                            // 先建阶梯后锚定：阶梯建不成保持原锚原源，行为不劣于修复前。
-                            // 新冠军锁域锁 UA 与起录同口径（Run#49522339354 实锤 UA 继承）：
-                            // 阶梯请求锁新票自身域名＋新冠军探活 UA，不逐请求轮取轮换
-                            var rerHostInPool = Uri.TryCreate(rer.Value.MediaUrl, UriKind.Absolute, out var rerUri)
-                                && Array.IndexOf(global::TaoLive.Catalog.CdnHostPool.Hosts, rerUri!.Host) >= 0;
-                            var newLadder = await VariantLadderAsync(rer.Value.MediaUrl, ct, RecTestParams.BitrateBps, _trace, rer.Value.Headers,
-                                rerHostInPool ? rerUri!.Host : null, rer.Value.RacerUa).ConfigureAwait(false);
-                            AnchorSource(rer.Value.MediaUrl, rer.Value.Headers, rer.Value.RacerUa);
-                            _refresh = rer.Value.Refresh;
-                            variantLadder = newLadder;
-                            ladderIndex = 0;
-                            currentMediaUrl = newLadder[0];
-                            nextSeq = -1;          // 新源序号空间独立，旧 nextSeq 不适用
-                            genSeqs.Clear();       // 跨源序号不比对，去重只在本代内
-                            playlistFailStreak = 0;
-                            segFailStreak = 0;
-                            lastCaptureUtc = DateTime.UtcNow;
-                            _trace($"[录制] 中途换源成功：整段切换新冠军续录（已录 {segs.Count} 片/{liveSec:F0}s 保留，缺口如实）");
-                        }
-                        else
-                        {
-                            _trace("[录制] 中途重竞速无源可用，继续原源换票重试（断流不限制次数口径不变）");
-                        }
-                    }
-                    catch (OperationCanceledException) { throw; }
-                    catch (Exception rex) { _trace($"[录制] 中途重竞速失败，继续原源重试：{rex.Message}"); }
+                    await TryReraceAsync($"锚定源 {(DateTime.UtcNow - lastCaptureUtc).TotalSeconds:F0} 秒无新分片，中途重竞速换源").ConfigureAwait(false);
                 }
 
                 List<MediaSeg> playlist;
@@ -337,7 +343,30 @@ public sealed class HlsRecorder
                     // 口径不变：不抛、一直重试到节目收口，网络恢复即无缝续录
                     if (segs.Count == 0 && playlistFailStreak >= 10)
                         throw new SourceUnavailableException($"清单连续{playlistFailStreak}次拉取失败（一帧未录），源不可用：{ex.Message}");
-                    await Task.Delay(TimeSpan.FromSeconds(3), ct).ConfigureAwait(false);
+                    // 清单级连败升级（对齐播放自救阶梯「同源重试上限→切备源」，PlaybackSession.MaxRetryPerSource
+                    // 同一机制账）：已录到片后原口径只有固定 3 秒硬拉，升级只认「120 秒无新分片」——
+                    // 403 风暴实锤 703 次清单全 403 仍每 3 秒死磕同一封禁地址整档收口。清单连败本身就是
+                    // 断供实证（判活说了算，不等 120 秒）：连败 10 次（与一帧未录档同口径，约 30 秒）即触发
+                    // 重竞速换健康源；90 秒节流沿用防对票务口连环打票。换源成功直接进下一轮抓新分片
+                    if (segs.Count > 0 && playlistFailStreak >= 10 && reraceAsync is not null
+                        && DateTime.UtcNow - lastReraceUtc >= TimeSpan.FromSeconds(90))
+                    {
+                        if (await TryReraceAsync($"清单连续{playlistFailStreak}次拉取失败（已录到片），清单级断供实证即重竞速换源").ConfigureAwait(false))
+                            continue;
+                    }
+                    // 重试密度封顶（对齐播放「防空转由封顶管着」机制——不是退避认输，断流不限次口径不变，
+                    // 一直重试到节目收口）：连败头几轮保持 3 秒快拉（网络抖动秒级恢复不误事），升级后仍无源
+                    // 可用（如 IP 被封、换票换源全试尽）按 3→6→12→30→60 秒封顶拉长轮询间隔，清单拉到或
+                    // 换源成功即复位。固定 3 秒对同一封禁地址死磕 703 次正是风控升级诱因（Run#49522339354）
+                    var failWait = playlistFailStreak switch
+                    {
+                        <= 3 => 3,
+                        <= 5 => 6,
+                        <= 7 => 12,
+                        <= 9 => 30,
+                        _ => 60,
+                    };
+                    await Task.Delay(TimeSpan.FromSeconds(failWait), ct).ConfigureAwait(false);
                     continue;
                 }
 
