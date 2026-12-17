@@ -125,6 +125,18 @@ tap_switch(){
   if [ -n "$b" ]; then adb shell input tap $b; sleep 1; echo "TAPSW[$sg]: $label"; else red "$sg" "switch $label"; fi
 }
 
+# Run#50024682717 实锤：模拟器 Graphics ColorBuffer 故障期 uiautomator dump 连败（3 败删本地 ui.xml），
+# 残留选择器收层循环与最终验证全靠 dump 判界面，dump 一败即误判「无选择器/未授权」静默收工。
+# 兜底：dump 败改用前台活动判（documentsui 在前台=系统选择器仍挡着）。
+picker_front(){
+  if dump; then
+    if python3 scripts/tapfind.py "Can't use this folder" >/dev/null 2>&1 \
+       || python3 scripts/tapfind.py "USE THIS FOLDER" >/dev/null 2>&1 \
+       || python3 scripts/tapfind.py "CREATE NEW FOLDER" >/dev/null 2>&1; then return 0; else return 1; fi
+  fi
+  adb shell dumpsys activity activities 2>/dev/null | tr -d '\r' | grep -q "mResumedActivity.*documentsui" && return 0 || return 1
+}
+
 # ---------- S0 准备：安装·启动·SAF 目录授权 ----------
 seg_S0(){
 seg S0 "准备：安装·启动·SAF目录授权"
@@ -153,17 +165,43 @@ else
   tapo S0 "Downloads" 2
   dump
 fi
-if python3 scripts/tapfind.py "Can't use this folder" >/dev/null 2>&1 || python3 scripts/tapfind.py "USE THIS FOLDER" >/dev/null 2>&1; then
+if picker_front; then
   dump; NB=$(python3 scripts/tapfind.py "CREATE NEW FOLDER" 2>/dev/null || true)
   if [ -n "$NB" ]; then
     adb shell input tap $NB; sleep 2
     type_dialog S0 "TaoTVRoot" "OK"
-    dump; OKB=$(python3 scripts/tapfind.py "CREATE" 2>/dev/null || python3 scripts/tapfind.py "OK" 2>/dev/null || true)
-    if [ -n "$OKB" ]; then adb shell input tap $OKB; sleep 2; fi
+    # Run#50024682717 实锤：建夹 OK 后选择器可能停在根目录不自动进夹，且 type_dialog 已点过 OK——
+    # 盲目补点 CREATE 会再开建夹弹窗（CREATE 前缀匹配 CREATE NEW FOLDER）。仅当弹窗仍在时补点确认。
+    dump || true
+    if python3 scripts/tapfind.py --edittext >/dev/null 2>&1 || python3 scripts/tapfind.py "New folder" >/dev/null 2>&1; then
+      OKB=$(python3 scripts/tapfind.py "CREATE" 2>/dev/null || python3 scripts/tapfind.py "OK" 2>/dev/null || true)
+      if [ -n "$OKB" ]; then adb shell input tap $OKB; sleep 2; echo "TAP[S0]: 建夹确认补点"; fi
+    fi
+    # Run#50024682717 实锤：OK 后仍在根目录（Can't use this folder 隐私拒选）——点列表 TaoTVRoot 行进夹再选
+    for _ei in 1 2; do
+      dump || true
+      if python3 scripts/tapfind.py "Can't use this folder" >/dev/null 2>&1; then
+        RB2=$(python3 scripts/tapfind.py "TaoTVRoot" 2>/dev/null || true)
+        if [ -n "$RB2" ]; then adb shell input tap $RB2; sleep 2; echo "ENTER[S0]: 进 TaoTVRoot 夹#$_ei"; continue; fi
+      fi
+      break
+    done
   fi
 fi
-dump; FB=$(python3 scripts/tapfind.py "USE THIS FOLDER" 2>/dev/null || python3 scripts/tapfind.py "使用此文件夹" 2>/dev/null || true)
-if [ -n "$FB" ]; then adb shell input tap $FB; sleep 2; else red S0 "选择器无 USE THIS FOLDER"; fi
+# 进夹闸：Can't use this folder 未消失不点 USE THIS FOLDER（根目录点了被 Android 隐私拒=白点）
+FB=""
+for _ei in 1 2 3; do
+  dump; FB=$(python3 scripts/tapfind.py "USE THIS FOLDER" 2>/dev/null || python3 scripts/tapfind.py "使用此文件夹" 2>/dev/null || true)
+  if [ -n "$FB" ]; then
+    if python3 scripts/tapfind.py "Can't use this folder" >/dev/null 2>&1; then
+      RB2=$(python3 scripts/tapfind.py "TaoTVRoot" 2>/dev/null || true)
+      if [ -n "$RB2" ]; then adb shell input tap $RB2; sleep 2; echo "ENTER[S0]: 根目录拒选，先进 TaoTVRoot#$_ei"; continue; fi
+    fi
+    adb shell input tap $FB; sleep 2; echo "TAP[S0]: USE THIS FOLDER"; break
+  fi
+  sleep 2
+done
+if [ -z "$FB" ]; then red S0 "选择器无 USE THIS FOLDER"; fi
 # Run#43 实锤：选完文件夹弹系统授权框（Allow TaoLive 2.0 to access files in TaoTVRoot?），点 ALLOW
 dump; AB=$(python3 scripts/tapfind.py "ALLOW" 2>/dev/null || true)
 if [ -n "$AB" ]; then adb shell input tap $AB; sleep 2; echo "TAP[S0]: ALLOW"; fi
@@ -173,16 +211,14 @@ if [ -n "$AB" ]; then adb shell input tap $AB; sleep 2; echo "TAP[S0]: ALLOW"; f
 # 15:29:39.835），底层残留选择器回前台挡住壳，授权结果排队不落账 → content:///录制任务 全查无 = S0 假红级联。
 # 授权后选择器仍在前台即系统返回逐层收残留层，壳回前台补收排队结果（TakePersistableUriPermission 照常生效）。
 for _pi in 1 2 3; do
-  dump
-  if python3 scripts/tapfind.py "Can't use this folder" >/dev/null 2>&1 \
-     || python3 scripts/tapfind.py "USE THIS FOLDER" >/dev/null 2>&1 \
-     || python3 scripts/tapfind.py "CREATE NEW FOLDER" >/dev/null 2>&1; then
+  if picker_front; then
     adb shell input keyevent 4; sleep 2; echo "BACK[S0]: 收残留选择器#$_pi"
   else
     break
   fi
 done
-dump; if python3 scripts/tapfind.py "content://" >/dev/null 2>&1; then grn S0 "录制总目录已授权"; fi
+dump || true
+if python3 scripts/tapfind.py "content://" >/dev/null 2>&1; then grn S0 "录制总目录已授权"; fi
 # Run#49272432991 实锤：开箱即用授权后应用自动回主页，content:// 只在设置页可见——主页标记（录制任务）可见即授权闸已过；
 # 此时按返回键会把应用退到桌面（主页返回=退出），S1-S7 全对桌面点=级联假红。仅在设置页才按返回。
 if ! python3 scripts/tapfind.py "content://" >/dev/null 2>&1 && python3 scripts/tapfind.py "录制任务" >/dev/null 2>&1; then
