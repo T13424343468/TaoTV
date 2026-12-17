@@ -16,8 +16,29 @@ FAIL=0
 declare -A SEGRED
 
 seg(){ echo "===== SEG $1 $2 ====="; }
-red(){ SEGRED[$1]=1; FAIL=1; echo "RED[$1]: $2"; }
-grn(){ echo "GREEN[$1]: $2"; }
+# 分步吐账（老板令 2026-12-17 19:58「不是能不能 是必须」）：平台日志收官才落盘，
+# 每条红绿一出立刻写进仓库 cloud-progress/last-run.log，随时可拉；任何失败不阻塞测试。
+PROGFILE="cloud-progress/last-run.log"
+prog(){
+  local line sha
+  line="[$(date -u '+%Y-%m-%dT%H:%M:%SZ')] $*"
+  mkdir -p "$(dirname "$PROGFILE")"
+  echo "$line" >> "$PROGFILE"
+  [ -n "${GITHUB_TOKEN:-}" ] && [ -n "${GITHUB_REPOSITORY:-}" ] || return 0
+  sha=$(curl -s -m 15 -H "Authorization: bearer $GITHUB_TOKEN" \
+    "https://api.github.com/repos/${GITHUB_REPOSITORY}/contents/${PROGFILE}" \
+    | python3 -c "import json,sys;print(json.load(sys.stdin).get('sha',''))" 2>/dev/null) || true
+  python3 -c '
+import base64,json,sys
+payload={"message":"progress [skip ci]","content":base64.b64encode(open(sys.argv[1],"rb").read()).decode()}
+if sys.argv[2]: payload["sha"]=sys.argv[2]
+print(json.dumps(payload))' "$PROGFILE" "$sha" > /tmp/prog.json 2>/dev/null || return 0
+  curl -s -m 15 -X PUT -H "Authorization: bearer $GITHUB_TOKEN" \
+    -H "Content-Type: application/json" --data @/tmp/prog.json \
+    "https://api.github.com/repos/${GITHUB_REPOSITORY}/contents/${PROGFILE}" >/dev/null || true
+}
+red(){ SEGRED[$1]=1; FAIL=1; echo "RED[$1]: $2"; prog "$1" "RED: $2"; }
+grn(){ echo "GREEN[$1]: $2"; prog "$1" "GREEN: $2"; }
 # 每段出结果马上取证（老板令 2026-12-09）：段尾即存本段 logcat 快照，~1 秒不阻塞下一段
 evd(){ adb logcat -d > "shots/logcat-$1.txt" 2>&1 || true; }
 
@@ -1064,10 +1085,14 @@ else
 fi
 for s in $RUN_SEGS; do "seg_$s"; done
 
+prog "RUN: 分段执行完毕 segs=$RUN_SEGS commit=${GITHUB_SHA:-unknown}"
+
 echo "===== 云真机分段全测结果 ====="
 for s in $RUN_SEGS; do
   if [ "${SEGRED[$s]:-0}" = "1" ]; then echo "RED  $s"; else echo "GREEN $s"; fi
 done
+prog "FINAL: $(for s in $RUN_SEGS; do if [ "${SEGRED[$s]:-0}" = "1" ]; then printf 'RED %s ' "$s"; else printf 'GREEN %s ' "$s"; fi; done)"
+
 ls -la shots/
 if [ "$FAIL" = "0" ]; then echo "GREEN: 全部分段通过"; else echo "RED: 存在失败段，见上方 RED 行"; fi
 exit $FAIL

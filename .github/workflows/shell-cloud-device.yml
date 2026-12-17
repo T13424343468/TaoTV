@@ -18,6 +18,8 @@ jobs:
     name: 云真机·壳十一页逐页亲验
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    permissions:
+      contents: write
     steps:
       - name: 检出代码
         uses: actions/checkout@v4
@@ -57,6 +59,8 @@ jobs:
 
       - name: 云真机逐页验证
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         with:
           api-level: 34
           arch: x86_64
