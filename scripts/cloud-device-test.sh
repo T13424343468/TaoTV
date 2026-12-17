@@ -189,6 +189,17 @@ picker_front(){
   fi
   adb shell dumpsys activity activities 2>/dev/null | tr -d '\r' | grep -q "mResumedActivity.*documentsui" && return 0 || return 1
 }
+# Run#50132934079 实锤：S0 残留选择器未收净时 S1-S8 全对选择器盲点=整趟级联假红。
+# 每段开段守护：选择器在前台先逐层收掉，壳不在前台确定性拉起（零随机事件），再开测。
+ensure_shell_front(){
+  local _pi
+  for _pi in 1 2 3; do
+    if picker_front; then adb shell input keyevent 4; sleep 2; echo "GUARD: 收选择器#${_pi}"; else break; fi
+  done
+  if ! adb shell dumpsys activity activities 2>/dev/null | tr -d '\r' | grep -q "mResumedActivity.*com.taotv.shell"; then
+    launch_shell; sleep 4; echo "GUARD: 拉壳回前台"
+  fi
+}
 
 # ---------- S0 准备：安装·启动·SAF 目录授权 ----------
 seg_S0(){
@@ -205,6 +216,10 @@ dump; read SCREEN_W SCREEN_H <<< "$(python3 scripts/tapfind.py --size 2>/dev/nul
 echo "SCREEN: ${SCREEN_W}x${SCREEN_H}"
 swipe_up(){ adb shell input swipe $((SCREEN_W/2)) $((SCREEN_H*3/4)) $((SCREEN_W/2)) $((SCREEN_H/3)) 400; }
 swipe_down(){ adb shell input swipe $((SCREEN_W/2)) $((SCREEN_H/3)) $((SCREEN_W/2)) $((SCREEN_H*3/4)) 400; }
+# Run#50132934079 实锤：ALLOW 后底层残留选择器带「Can't use this folder」回前台挡壳（dump 连败期收层循环与
+# 最终验证全误判），S0 记红后 S1-S8 全对选择器盲点=整趟级联假红；S7 靠自身拉壳翻绿反证壳与授权链路无恙。
+# 授权流抽成 s0_auth 整段可重入（幂等：选择器在则直达，不在则走设置页），未过即收净选择器拉壳重走。
+s0_auth(){
 # Run#49272432991 实锤：626b000 开箱即用在启动时自动弹 SAF 选择器，先判选择器已在前台再决定走设置页，
 # 否则 tap 设置 MISS 记假红（选择器挡着，设置点不到）
 dump
@@ -254,7 +269,7 @@ for _ei in 1 2 3; do
   fi
   sleep 2
 done
-if [ -z "$FB" ]; then red S0 "选择器无 USE THIS FOLDER"; fi
+if [ -z "$FB" ]; then echo "RED[S0]: 选择器无 USE THIS FOLDER"; return 1; fi
 # Run#43 实锤：选完文件夹弹系统授权框（Allow TaoLive 2.0 to access files in TaoTVRoot?），点 ALLOW
 dump; AB=$(python3 scripts/tapfind.py "ALLOW" 2>/dev/null || true)
 if [ -n "$AB" ]; then adb shell input tap $AB; sleep 2; echo "TAP[S0]: ALLOW"; fi
@@ -271,14 +286,26 @@ for _pi in 1 2 3; do
   fi
 done
 dump || true
-if python3 scripts/tapfind.py "content://" >/dev/null 2>&1; then grn S0 "录制总目录已授权"; fi
+if python3 scripts/tapfind.py "content://" >/dev/null 2>&1; then grn S0 "录制总目录已授权"; return 0; fi
 # Run#49272432991 实锤：开箱即用授权后应用自动回主页，content:// 只在设置页可见——主页标记（录制任务）可见即授权闸已过；
 # 此时按返回键会把应用退到桌面（主页返回=退出），S1-S7 全对桌面点=级联假红。仅在设置页才按返回。
 if ! python3 scripts/tapfind.py "content://" >/dev/null 2>&1 && python3 scripts/tapfind.py "录制任务" >/dev/null 2>&1; then
-  grn S0 "录制总目录已授权（开箱即用授权后已回主页，授权闸已过）"
-elif ! python3 scripts/tapfind.py "content://" >/dev/null 2>&1; then
-  red S0 "目录授权未生效"
+  grn S0 "录制总目录已授权（开箱即用授权后已回主页，授权闸已过）"; return 0
 fi
+return 1
+}
+# 授权重试驱动：s0_auth 未过即收净选择器→确定性拉壳→整段授权流重走一次（Run#50132934079 级联假红收口）
+s0_ok=0
+for _ai in 1 2; do
+  if s0_auth; then s0_ok=1; break; fi
+  [ "$_ai" = 2 ] && break
+  echo "S0: 授权未过，收净选择器拉壳后整段重走#${_ai}"
+  for _pi in 1 2 3; do
+    if picker_front; then adb shell input keyevent 4; sleep 2; echo "BACK[S0]: 重试前收选择器#${_ai}-${_pi}"; else break; fi
+  done
+  launch_shell; sleep 6
+done
+[ "$s0_ok" = 1 ] || red S0 "目录授权未生效（收选择器拉壳重走一次后仍未过）"
 shot 00b-storage-granted
 if python3 scripts/tapfind.py "更改录制目录" >/dev/null 2>&1; then
   adb shell input keyevent 4; sleep 2  # 返回钮已删（老板令），系统返回逐级回退——授权后从设置页退回主页（Run#62→#64 全红根因：evd 重构误删本行，S0 停设置页 S1 起连锁红）
@@ -289,6 +316,7 @@ evd S0
 # ---------- S1 主页：页签·收藏链路 ----------
 seg_S1(){
 seg S1 "主页：页签·收藏链路"
+ensure_shell_front
 shot 01-home
 tapo S1 "收藏"; sleep 1; shot 01b-fav-empty
 find_txt "收藏夹是空的" && grn S1 "收藏空态" || red S1 "收藏空态文案"
@@ -309,6 +337,7 @@ evd S1
 # ---------- S2 合集管理：新建·重命名·删除 ----------
 seg_S2(){
 seg S2 "合集管理：新建·重命名·删除"
+ensure_shell_front
 tap S2 "合集"
 tap S2 "＋ 新建合集" 2
 type_dialog S2 "CloudTmp"
@@ -347,6 +376,7 @@ evd S2
 # ---------- S3 录制文件：回放·重命名·删除全链路 ----------
 seg_S3(){
 seg S3 "录制文件：回放·重命名·删除全链路"
+ensure_shell_front
 tap S3 "＋ 新建合集" 2
 type_dialog S3 "CloudAlbum"
 wait_txt "CloudAlbum" 5 || red S3 "建合集失败"
@@ -415,6 +445,7 @@ evd S3
 # ---------- S4 录制任务：空态 ----------
 seg_S4(){
 seg S4 "录制任务：空态"
+ensure_shell_front
 tap S4 "录制任务"
 shot 05-tasks
 find_txt "还没有录制任务" && grn S4 "任务空态" || red S4 "任务空态文案"
@@ -425,6 +456,7 @@ evd S4
 # ---------- S5 设置与子页：开关·诊断·子页 ----------
 seg_S5(){
 seg S5 "设置与子页：开关·诊断·子页"
+ensure_shell_front
 tap S5 "设置"
 shot 06-settings
 # 通用开关真实接线验证（2026-12-09 收口：四开关接 taolive_prefs——拨两次回原位，验证可拨不崩）
@@ -674,6 +706,7 @@ open_guide_zj(){
 # ---------- S6 节目单：EPG·预约 ----------
 seg_S6(){
 seg S6 "节目单：EPG·预约"
+ensure_shell_front
 # Run#49223586240 定因收口：测试码率注入先于预约（空间估算按测试码率，16M 满档估算长档必被空间闸拒）
 inject_test_bitrate S6
 # Run#45 实锤：跑测时刻（UTC 16:05=北京 00:05）当日档全播完，Bookable=EndEpoch>now 全 false，无可预约档。
@@ -758,6 +791,7 @@ evd S6
 # ---------- S7 播放页：进台·真实拉流起播·退出·重复进台 ----------
 seg_S7(){
 seg S7 "播放页：进台·真实拉流起播·退出·重复进台"
+ensure_shell_front
 # Run#49295239489 实锤：S6 首次预约触发的电池白名单弹窗若漏处理，会占前台致点台全点空（退后台/退出实锤）
 battery_allow S7 || true
 # Run#61 实锤：静置后壳可能被冻结（点台无响应假死），进台前强制回前台
@@ -838,6 +872,7 @@ evd S7
 # ---------- S8 实弹录制：预约→到点→真录一集（老板令 2026-12-11「找个台真录一集看效果」） ----------
 seg_S8(){
 seg S8 "实弹录制：预约→到点→真录一集"
+ensure_shell_front
 # 2026-12-11 沙箱实锤：海外出口取票 iretcode=0（cnlid=2024078201/livepid=600001859，
 # vkey_renew_interval=14400，HLS 分片 2.6MB 真实 TS）——Run#57「海外无票」系 livepid 用错
 # （2000247901 是测试向量值，非频道表真值），「有EPG的台连不上流」两难不存在，实弹录制云测可验。
