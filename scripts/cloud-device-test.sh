@@ -529,8 +529,26 @@ open_guide_zj(){
   # 进节目单前先拉起壳，已在前台时 monkey 无害
   adb shell monkey -p com.taotv.shell -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1 || true
   sleep 2
-  tapo "$sg" "卫视" 2
-  for i in 1 2 3 4 5; do
+  # 页签整名精确点击（Run#50014103199 实锤：tapo「卫视」部分匹配命中「北京卫视」频道行
+  # 进错台，其 EPG 官方无数据=无可预约档——页签必须 --exact 整名命中，命中后验页签生效：
+  # 列表现出卫视台行（东方/湖南/江苏任一整名）才算切成功；页签不在屏/未生效不硬点，
+  # 直接靠下方滚动兜底（全部页签列表同样能滚到浙江卫视行，整名匹配不依赖页签）
+  dump
+  local tb; tb=$(python3 scripts/tapfind.py --exact "卫视" 2>/dev/null) || true
+  if [ -n "$tb" ]; then
+    adb shell input tap $tb; sleep 2
+    dump
+    if python3 scripts/tapfind.py --exact "东方卫视" >/dev/null 2>&1 \
+       || python3 scripts/tapfind.py --exact "湖南卫视" >/dev/null 2>&1 \
+       || python3 scripts/tapfind.py --exact "江苏卫视" >/dev/null 2>&1; then
+      echo "TABS[$sg]: 卫视页签已切（整名精确命中＋列表验证过）"
+    else
+      echo "WARN[$sg]: 卫视页签点击未验生效，靠滚动兜底找浙江卫视行"
+    fi
+  else
+    echo "WARN[$sg]: 卫视页签整名未现形，靠滚动兜底找浙江卫视行"
+  fi
+  for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
     dump
     rb=$(python3 scripts/tapfind.py --rightof "浙江卫视" 2>/dev/null) || true
     # 行钮 y 闸（Run#49998921869 实锤：错窗/陈旧 dump 把「频道节目单 · 浙江卫视」标题当行命中，
@@ -552,7 +570,7 @@ open_guide_zj(){
     fi
     swipe_up; sleep 1
   done
-  echo "MISS[$sg]: 浙江卫视行未现形（卫视页签滚动5轮）"
+  echo "MISS[$sg]: 浙江卫视行未现形（滚动12轮）"
   return 1
 }
 

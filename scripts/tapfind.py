@@ -120,8 +120,18 @@ def main():
             sys.exit(0)
         sys.exit(1)
 
+    # --exact <text>：只认整名精确命中（Run#50014103199 实锤：tapo「卫视」部分匹配命中
+    # 「北京卫视」频道行进错台，其 EPG 官方无数据致 S6/S8 红——页签点击必须整名精确，
+    # 不落「卫视 ⊂ 北京卫视」的包含匹配）
+    if len(sys.argv) > 2 and sys.argv[1] == '--exact':
+        for n in root.iter('node'):
+            if on_screen(n, root) and node_text(n) == sys.argv[2]:
+                print(*center(n))
+                sys.exit(0)
+        sys.exit(1)
+
     if len(sys.argv) < 2:
-        print('用法: tapfind.py <text> [nth] | --edittext | --rightof <text> | --list', file=sys.stderr)
+        print('用法: tapfind.py <text> [nth] | --edittext | --rightof <text> | --exact <text> | --list', file=sys.stderr)
         sys.exit(2)
 
     want = sys.argv[1]
