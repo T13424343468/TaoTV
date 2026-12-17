@@ -550,7 +550,9 @@ open_guide_zj(){
   fi
   for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
     dump
-    rb=$(python3 scripts/tapfind.py --rightof "浙江卫视" 2>/dev/null) || true
+    # 行钮定位（Run#50019327703 实锤：--rightof 按「屏宽−90」推算坐标，点击落进频道行=点行
+    # 播放湖北卫视，节目单未开——改 --rowicon 取行内 ☰ 图标节点真实 bounds 中心）
+    rb=$(python3 scripts/tapfind.py --rowicon "浙江卫视" "☰" 2>/dev/null) || true
     # 行钮 y 闸（Run#49998921869 实锤：错窗/陈旧 dump 把「频道节目单 · 浙江卫视」标题当行命中，
     # y=91 落顶栏页签区，点击后假成功——节目单行钮必在列表区，顶栏/页签命中一律不算）
     if [ -n "$rb" ] && [ "${rb#* }" -gt 150 ] 2>/dev/null; then
@@ -560,10 +562,16 @@ open_guide_zj(){
         # 2 秒后重验标题仍在屏，复验失败按未开处理重试
         sleep 2
         if find_txt "频道节目单 · 浙江卫视"; then
-          echo "TAPO[$sg]: 浙江卫视节目单已开（行尾图标 @ $rb，双验过）"
+          echo "TAPO[$sg]: 浙江卫视节目单已开（行内 ☰ 图标 @ $rb，双验过）"
           return 0
         fi
         echo "WARN[$sg]: 节目单开而复关（单验假成功疑），重试"
+      fi
+      # 播放页防御（Run#50019327703 实锤：误点行=起播「正在连接 xx」，不退回则后续 12 轮
+      # 全在播放页空烧——检出播放页先 Back 回列表再重试）
+      if find_txt "正在连接"; then
+        echo "WARN[$sg]: 误入播放页（点行起播实锤），Back 回列表重试"
+        adb shell input keyevent 4; sleep 2
       fi
       # 仅当节目单标题在屏才退回（Run#49998921869 实锤：页面不在节目单时盲按 Back=退出壳到桌面）
       find_txt "频道节目单 · 浙江卫视" && { adb shell input keyevent 4; sleep 2; }
@@ -871,6 +879,13 @@ shot 09-task-booked
 # 120 分钟预算覆盖；真实等待期间设备钟与 CDN 直播窗口天然对齐，不再投毒）
 NOW_EPOCH=$(adb shell date +%s | tr -d '\r')
 WAITSEC=$(( START_EPOCH - 90 - NOW_EPOCH ))
+# 起等上界闸（Run#50019327703 防呆：兜底路径「首个可预约档」无 90 分钟上界，极端情况真实等待
+# 拖到 job 超时一轮白烧 2 小时——起等超 90 分钟上限如实记红快败，不陪烧）
+if [ -n "$START_EPOCH" ] && [ "$WAITSEC" -gt 5400 ]; then
+  red S8 "预约档起等 ${WAITSEC}s 超 90 分钟上限（兜底首档过远），如实记红不陪烧"
+  echo "LEDGER[S8]: $(ledger_dump | tr '\n' ' ' | head -c 700)"
+  shot diag-S8-far-slot; evd S8; return 0
+fi
 # Run#49272432991 实锤：调度泵在起录线前约 90s 即起录（预录缓冲），起录日志先于等待结束落 logcat——
 # 清 logcat 必须放在真实等待之前，放等待后会把起录实锤日志清掉，判「未起录」假红
 adb logcat -c 2>/dev/null || true

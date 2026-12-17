@@ -130,8 +130,34 @@ def main():
                 sys.exit(0)
         sys.exit(1)
 
+    # --rowicon <rowtext> <icondesc>：整名定位行文本，再取同行（y 中心最近且 ≤120px）的
+    # 指定 content-desc 图标钮真实中心（Run#50019327703 实锤：--rightof 按「屏宽−90」推算
+    # 行钮位，点击落进频道行=点行播放湖北卫视，节目单未开——行钮必须用图标节点真实 bounds，
+    # 不再按屏宽推算坐标）
+    if len(sys.argv) > 3 and sys.argv[1] == '--rowicon':
+        want, icon = sys.argv[2], sys.argv[3]
+        row = None
+        for n in root.iter('node'):
+            if on_screen(n, root) and node_text(n) == want:
+                row = n
+                break
+        if row is None:
+            sys.exit(1)
+        ry = center(row)[1]
+        best = None
+        for n in root.iter('node'):
+            if n.get('content-desc') == icon and on_screen(n, root):
+                d = abs(center(n)[1] - ry)
+                if d <= 120 and (best is None or d < best[0]):
+                    best = (d, n)
+        if best is not None:
+            print(*center(best[1]))
+            print(f'ROWICON: row={want}@{ry} icon_d={best[0]}px', file=sys.stderr)
+            sys.exit(0)
+        sys.exit(1)
+
     if len(sys.argv) < 2:
-        print('用法: tapfind.py <text> [nth] | --edittext | --rightof <text> | --exact <text> | --list', file=sys.stderr)
+        print('用法: tapfind.py <text> [nth] | --edittext | --rightof <text> | --exact <text> | --rowicon <text> <desc> | --list', file=sys.stderr)
         sys.exit(2)
 
     want = sys.argv[1]
