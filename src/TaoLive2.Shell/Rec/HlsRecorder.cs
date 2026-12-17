@@ -656,27 +656,34 @@ public sealed class HlsRecorder
     }
 
     // PDT 解析（Run#50040675846 S8 整档实锤定因：浙江源吐 naive 北京时间 PDT，原口径 AssumeUniversal
-    // 当 UTC 解析整体 +8h，裁剪 716 片全判窗外 0 片入窗）。改 DateTimeOffset 解析：
-    // 字符串带时区偏移按原值；naive（无偏移）按大陆直播源口径 +08:00 解释。
+    // 当 UTC 解析整体 +8h，裁剪 716 片全判窗外 0 片入窗）。解析口径：
+    // 字符串带显式时区（Z 或 ±HH:mm 后缀）按原值解析；naive（无偏移）必须先于 DateTimeOffset 解析
+    // 判定——DateTimeOffset 对 naive 串按机器本地时区解释（UTC 云机上=错读 UTC），不能让它短路。
     internal static bool TryParsePdt(string text, out DateTime pdt)
     {
         pdt = default;
         var trimmed = text.Trim();
         if (trimmed.Length == 0) return false;
+        var hasExplicitOffset = trimmed.EndsWith("Z", StringComparison.OrdinalIgnoreCase)
+            || System.Text.RegularExpressions.Regex.IsMatch(trimmed, @"[+-]\d{2}:\d{2}$");
+        if (!hasExplicitOffset)
+        {
+            // naive：无时区后缀按北京时间解释（大陆直播源口径）
+            if (DateTime.TryParse(trimmed, CultureInfo.InvariantCulture,
+                    DateTimeStyles.None, out var naive))
+            {
+                pdt = TimeZoneInfo.ConvertTime(
+                    DateTime.SpecifyKind(naive, DateTimeKind.Unspecified),
+                    TimeZoneInfo.FindSystemTimeZoneById("China Standard Time"),
+                    TimeZoneInfo.Local);
+                return true;
+            }
+            return false;
+        }
         if (DateTimeOffset.TryParse(trimmed, CultureInfo.InvariantCulture,
                 DateTimeStyles.None, out var dto))
         {
             pdt = dto.LocalDateTime;
-            return true;
-        }
-        // naive 兜底：无时区后缀按北京时间解释（大陆直播源口径）
-        if (DateTime.TryParse(trimmed, CultureInfo.InvariantCulture,
-                DateTimeStyles.None, out var naive))
-        {
-            pdt = TimeZoneInfo.ConvertTime(
-                DateTime.SpecifyKind(naive, DateTimeKind.Unspecified),
-                TimeZoneInfo.FindSystemTimeZoneById("China Standard Time"),
-                TimeZoneInfo.Local);
             return true;
         }
         return false;
