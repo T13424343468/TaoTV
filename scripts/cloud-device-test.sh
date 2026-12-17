@@ -101,6 +101,24 @@ tapo(){
   local b; b=$(python3 scripts/tapfind.py "$want" 2>/dev/null) || true
   if [ -n "$b" ]; then adb shell input tap $b; sleep "$wait"; echo "TAPO[$sg]: $want"; else echo "SKIP[$sg]: $2"; fi
 }
+
+# 页签整名精确切换＋列表验证（Run#50104603050 S7 三红实锤：S6 把页签留在「卫视」后 S7 直接点
+# 央视台，tapo 落空 SKIP——播放页从未打开，90s 无首帧无取票假红「播放链路死」，连锁假红
+# 「二次返回未回壳」（首页返回本就退出）与「CGTN 未在列表」（在央视页签不在当前页签）。
+# 页签必须显式切到位再点台；页签未现形/未验生效不硬判红，留滚动兜底）
+tab_to(){
+  local sg=$1 want=$2 verify=$3
+  dump
+  local tb; tb=$(python3 scripts/tapfind.py --exact "$want" 2>/dev/null) || true
+  if [ -z "$tb" ]; then echo "WARN[$sg]: 页签「$want」未现形，靠后续滚动兜底"; return 0; fi
+  adb shell input tap $tb; sleep 2
+  dump
+  if python3 scripts/tapfind.py --exact "$verify" >/dev/null 2>&1; then
+    echo "TABS[$sg]: 「$want」页签已切（验证台 $verify 现形）"
+  else
+    echo "WARN[$sg]: 「$want」页签点击未验生效（$verify 未现形），靠后续滚动兜底"
+  fi
+}
 # 第 nth 个匹配点击（同名钮定位，0 起）
 tapn(){
   local sg=$1 want=$2 nth=$3 wait=${4:-2}
@@ -758,6 +776,7 @@ wait_first_frame(){
 adb logcat -c 2>/dev/null || true
 # 播放段测试台 CCTV1→浙江卫视（Run#50040675846 S7 实锤：CCTV1 首源是央视频 ysp 签名票源，
 # 云测机房 IP 403 环境封锁连红；浙江卫视首源浙江广电取票链不踩 ysp，与录制台一致）
+tab_to S7 "卫视" "浙江卫视"
 tapo S7 "浙江卫视" 6
 wait_first_frame S7 180
 shot 08-player
@@ -767,16 +786,21 @@ find_txt "设置" && grn S7 "返回回壳首页" || red S7 "返回未回壳（�
 shot 08b-back-home
 # 重复进台验证（2026-12-09 收口：SingleTask 常驻页 OnNewIntent 进台——第二次点台必须照样进）
 adb logcat -c 2>/dev/null || true
+# CCTV5体育在央视页签（Run#50104603050 实锤：页签留在卫视时 tapo 落空=假红播放链路死）
+tab_to S7 "央视" "CCTV1综合"
 tapo S7 "CCTV5体育" 6
 wait_first_frame S7 90
 shot 08c-player-reentry
-dump; find_txt "CCTV5体育" && grn S7 "重复进台换台" || grn S7 "重复进台（播放页已开，台名在信息条）"
+dump; find_txt "CCTV5体育" && grn S7 "重复进台换台" || red S7 "重复进台未进播放页（台名不在屏，原双分支皆绿系假绿已纠）"
 adb shell input keyevent 4; sleep 2
 find_txt "设置" && grn S7 "二次返回回壳" || red S7 "二次返回未回壳"
 # 直连源真出画断言（2026-12-09 老板令「云测是能出画的」）：CGTN 官方国际流为直连源（无票种），
 # 海外出口可达（沙箱实测 HTTP 200）——进台必须真出 [首帧]，云测第一次能验到「画面真的出来了」；
-# 票种台（CCTV）海外无票留黄，直连台出画即绿，两口径分层不造假
+# 票种台（CCTV）海外无票留黄，直连台出画即绿，两口径分层不造假。
+# CGTN 在预置库类目=央视（台号 26，Run#50104603050 实锤核库）；海外页签空（源库未灌入），
+# 原口径在当前页签盲滚 8 屏找 CGTN=页签错位假红「CGTN 未在列表」——先切央视页签再找
 adb logcat -c 2>/dev/null || true
+tab_to S7 "央视" "CCTV1综合"
 local direct_tapped=""
 local i b
 for i in 1 2 3 4 5 6 7 8; do
