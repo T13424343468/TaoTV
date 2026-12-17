@@ -192,13 +192,20 @@ picker_front(){
 # Run#50132934079 实锤：S0 残留选择器未收净时 S1-S8 全对选择器盲点=整趟级联假红。
 # 每段开段守护：选择器在前台先逐层收掉，壳不在前台确定性拉起（零随机事件），再开测。
 ensure_shell_front(){
-  local _pi
+  local _pi _ri
   for _pi in 1 2 3; do
     if picker_front; then adb shell input keyevent 4; sleep 2; echo "GUARD: 收选择器#${_pi}"; else break; fi
   done
-  if ! adb shell dumpsys activity activities 2>/dev/null | tr -d '\r' | grep -q "mResumedActivity.*com.taotv.shell"; then
-    launch_shell; sleep 4; echo "GUARD: 拉壳回前台"
-  fi
+  # Run#50151769741 实锤：BACK 收选择器可能误退壳（picker_front 独立 dump 与判定有时序差），
+  # 拉壳后必须复验前台，不在前台再拉，闭环到壳确认在前台才放行开测。
+  for _ri in 1 2 3; do
+    if adb shell dumpsys activity activities 2>/dev/null | tr -d '\r' | grep -q "mResumedActivity.*com.taotv.shell"; then
+      [ "$_ri" -gt 1 ] && echo "GUARD: 复验前台#${_ri} 通过"
+      return 0
+    fi
+    launch_shell; sleep 4; echo "GUARD: 拉壳回前台#${_ri}"
+  done
+  echo "GUARD: 三轮拉壳仍未回前台（如实留证，交本段断言判定）"
 }
 
 # ---------- S0 准备：安装·启动·SAF 目录授权 ----------
@@ -884,8 +891,7 @@ ensure_shell_front
 # 强杀重启后任务页账本空（rec_tasks.json 存疑），故本段加账本文件诊断取证。
 # Run#48725919820 实锤：su 0 sh -c "..." 的引号被 adb shell 二次解析吃掉（ls 落到 / 列出根目录），
 # 诊断与注入一律改 su 0 <cmd> 直传参数，不经 sh -c。
-launch_shell
-sleep 2
+# Run#50151769741 实锤：此处原残留裸 launch_shell（04:37 班插 GUARD 时未删旧行），多余 START 退壳窗口，删。
 ledger_dump(){
   adb shell su 0 ls -la /data/user/0/com.taotv.shell/files/ 2>&1 | grep -E "rec_tasks|total|No such" | head -3
   echo ---
@@ -909,7 +915,14 @@ except Exception:
 echo "CLOCK[S8]: $(adb shell date | tr -d '\r')（全程不拨钟，真实时间等待）"
 # 主路径：S6 已预约落账（每趟必绿）——直接进录制任务页读预约卡起时刻，拨钟到点真录；
 # Run#495522b/5275aa5 实锤 S8 重进节目单找档两轮全败（EPG 页 4-5KB 空态，找档链路 flaky），不再依赖二次找档。
-adb shell input keyevent 4; sleep 2
+# Run#50151769741 实锤：原盲发 keyevent 4 在壳根页直接退壳到桌面（logcat 20:53:06.620 BACK#2，
+# 焦点落 nexuslauncher，tap「录制任务」MISS）——改先找入口，找不到才收一次层并复验前台再找。
+dump; TB=$(python3 scripts/tapfind.py "录制任务" 2>/dev/null || true)
+if [ -z "$TB" ]; then
+  adb shell input keyevent 4; sleep 2
+  ensure_shell_front
+  dump; TB=$(python3 scripts/tapfind.py "录制任务" 2>/dev/null || true)
+fi
 tap S8 "录制任务" 2 || true
 sleep 2
 dump
