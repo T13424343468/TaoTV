@@ -488,7 +488,7 @@ book_submit(){
 }
 
 book_short_or_first(){
-  local TAG="$1" TARGET ST ET RNG BB i
+  local TAG="$1" TARGET ST ET RNG BB i sz NJ=0 LASTSZ=""
   BOOKED=0
   TARGET=$(pick_best_epg)
   if [ -n "$TARGET" ]; then
@@ -499,10 +499,17 @@ book_short_or_first(){
       dump
       BB=$(pick_book_tap "$RNG" 2>/dev/null || true)
       if [ -n "$BB" ]; then adb shell input tap $BB; sleep 2; book_submit "$TAG"; BOOKED=1; echo "TAP[$TAG]: 预约录制（短档 $RNG）"; return; fi
+      # 早停（Run#49998921869 实锤：壳退桌面后 10 轮 dump 同尺寸全空烧 40 秒）——
+      # 连续 3 轮 dump 尺寸不变=页面没在滚（假死/离台），再滚也不会有，省时跳出
+      sz=$(wc -c < ui.xml 2>/dev/null || echo 0)
+      if [ "$sz" = "$LASTSZ" ]; then NJ=$((NJ+1)); else NJ=0; fi
+      LASTSZ=$sz
+      if [ "$NJ" -ge 3 ]; then echo "$TAG: 连续3轮dump未变（页面假死/离台疑），早停"; break; fi
       swipe_up; sleep 1
     done
     echo "$TAG: 短档未在列表滚尽前现形，回退首档路径"
-    adb shell input keyevent 4; sleep 2
+    # 仅当节目单标题在屏才退回（Run#49998921869 实锤：不在节目单时盲按 Back=退出壳到桌面）
+    find_txt "频道节目单 · 浙江卫视" && { adb shell input keyevent 4; sleep 2; }
     open_guide_zj "$TAG" || true
   fi
   for i in 1 2 3 4 5 6 7 8 9 10; do
@@ -518,17 +525,30 @@ book_short_or_first(){
 # 切卫视页签 → 找「浙江卫视」行 → 点行尾节目单图标（--rightof=行右缘钮位）→ 验标题落台。
 open_guide_zj(){
   local sg=$1 i rb
+  # 壳前台守护（Run#49998921869 实锤：S6 中途壳退到桌面，后续 tap 全落 launcher 空烧）：
+  # 进节目单前先拉起壳，已在前台时 monkey 无害
+  adb shell monkey -p com.taotv.shell -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1 || true
+  sleep 2
   tapo "$sg" "卫视" 2
   for i in 1 2 3 4 5; do
     dump
     rb=$(python3 scripts/tapfind.py --rightof "浙江卫视" 2>/dev/null) || true
-    if [ -n "$rb" ]; then
+    # 行钮 y 闸（Run#49998921869 实锤：错窗/陈旧 dump 把「频道节目单 · 浙江卫视」标题当行命中，
+    # y=91 落顶栏页签区，点击后假成功——节目单行钮必在列表区，顶栏/页签命中一律不算）
+    if [ -n "$rb" ] && [ "${rb#* }" -gt 150 ] 2>/dev/null; then
       adb shell input tap $rb; sleep 4
       if find_txt "频道节目单 · 浙江卫视"; then
-        echo "TAPO[$sg]: 浙江卫视节目单已开（行尾图标 @ $rb）"
-        return 0
+        # 双验（Run#49998921869 实锤：dump 验过 0.2 秒后截图已是列表页——单次验证不可信）：
+        # 2 秒后重验标题仍在屏，复验失败按未开处理重试
+        sleep 2
+        if find_txt "频道节目单 · 浙江卫视"; then
+          echo "TAPO[$sg]: 浙江卫视节目单已开（行尾图标 @ $rb，双验过）"
+          return 0
+        fi
+        echo "WARN[$sg]: 节目单开而复关（单验假成功疑），重试"
       fi
-      adb shell input keyevent 4; sleep 2  # 误入播放页即退回重试
+      # 仅当节目单标题在屏才退回（Run#49998921869 实锤：页面不在节目单时盲按 Back=退出壳到桌面）
+      find_txt "频道节目单 · 浙江卫视" && { adb shell input keyevent 4; sleep 2; }
     fi
     swipe_up; sleep 1
   done
