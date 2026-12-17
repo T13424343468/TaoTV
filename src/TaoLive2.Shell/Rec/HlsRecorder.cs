@@ -231,6 +231,19 @@ public sealed class HlsRecorder
                 currentMediaUrl = freshLadder[ladderIndex];
                 _pinnedHost = freshInPool ? fu!.Host : null;
                 _trace($"[录制] {reason}已同源重取新票续录（换票不换源）：{currentMediaUrl}");
+                // 新票即过期探测（Run#50040675846 S8 实锤：续票 auth_key 内嵌 ts=取票时刻，清单随即 403
+                // 至收口；沙箱复测签名 ts 语义宽松 ±1h 均 200，排除请求构造——定性 CDN 对云机 IP 风控）。
+                // 票内 ts 与取票墙钟差 ≤30 秒即打探测账留证，不改重试口径（断流不限制次数不变）
+                if (Uri.TryCreate(currentMediaUrl, UriKind.Absolute, out var freshUri))
+                {
+                    var m = Regex.Match(freshUri.Query, @"auth_key=(\d+)-");
+                    if (m.Success && long.TryParse(m.Groups[1].Value, out var ticketTs))
+                    {
+                        var drift = Math.Abs(DateTimeOffset.UtcNow.ToUnixTimeSeconds() - ticketTs);
+                        if (drift <= 30)
+                            _trace($"[录制] 新票即过期探测：票内 ts 与取票时刻仅差 {drift}s（即取即过期形态，留证不改口径）");
+                    }
+                }
             }
             catch (OperationCanceledException) { throw; }
             catch (Exception rex) { _trace($"[录制] 同源重取票未成，继续原票重试：{rex.Message}"); }
@@ -616,9 +629,8 @@ public sealed class HlsRecorder
             if (line.StartsWith("#EXT-X-MEDIA-SEQUENCE:", StringComparison.Ordinal))
                 long.TryParse(line["#EXT-X-MEDIA-SEQUENCE:".Length..], out seq);
             else if (line.StartsWith("#EXT-X-PROGRAM-DATE-TIME:", StringComparison.Ordinal)
-                && DateTime.TryParse(line["#EXT-X-PROGRAM-DATE-TIME:".Length..], CultureInfo.InvariantCulture,
-                    DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var parsed))
-                pdt = parsed.ToLocalTime();
+                && TryParsePdt(line["#EXT-X-PROGRAM-DATE-TIME:".Length..], out var parsed))
+                pdt = parsed;
             else if (line.StartsWith("#EXTINF:", StringComparison.Ordinal))
                 double.TryParse(line["#EXTINF:".Length..].TrimEnd(','), NumberStyles.Float, CultureInfo.InvariantCulture, out dur);
             else if (line.Length > 0 && !line.StartsWith('#'))
@@ -640,6 +652,33 @@ public sealed class HlsRecorder
         var end = rest.IndexOf(',');
         var val = end < 0 ? rest : rest[..end];
         return val.Trim('"');
+    }
+
+    // PDT 解析（Run#50040675846 S8 整档实锤定因：浙江源吐 naive 北京时间 PDT，原口径 AssumeUniversal
+    // 当 UTC 解析整体 +8h，裁剪 716 片全判窗外 0 片入窗）。改 DateTimeOffset 解析：
+    // 字符串带时区偏移按原值；naive（无偏移）按大陆直播源口径 +08:00 解释。
+    internal static bool TryParsePdt(string text, out DateTime pdt)
+    {
+        pdt = default;
+        var trimmed = text.Trim();
+        if (trimmed.Length == 0) return false;
+        if (DateTimeOffset.TryParse(trimmed, CultureInfo.InvariantCulture,
+                DateTimeStyles.None, out var dto))
+        {
+            pdt = dto.LocalDateTime;
+            return true;
+        }
+        // naive 兜底：无时区后缀按北京时间解释（大陆直播源口径）
+        if (DateTime.TryParse(trimmed, CultureInfo.InvariantCulture,
+                DateTimeStyles.None, out var naive))
+        {
+            pdt = TimeZoneInfo.ConvertTime(
+                DateTime.SpecifyKind(naive, DateTimeKind.Unspecified),
+                TimeZoneInfo.FindSystemTimeZoneById("China Standard Time"),
+                TimeZoneInfo.Local);
+            return true;
+        }
+        return false;
     }
 
     private static string AbsoluteUrl(string baseUrl, string url)

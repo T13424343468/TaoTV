@@ -36,6 +36,20 @@ public static class RecTrim
                 var mid = s.Pdt is { } p ? p.AddSeconds(s.DurSec / 2) : s.Wall.AddSeconds(-s.DurSec / 2);
                 if (InWin(mid)) result.Add(i);
             }
+            // PDT 不可信回落（Run#50040675846 S8 整档实锤：源 PDT 时区错读整体偏移时 716 片全判窗外）：
+            // PDT 口径 0 片入窗而墙钟口径能选出片，或 PDT 与落盘墙钟系统性偏离超 15 分钟——
+            // 判 PDT 不可信，整账回落墙钟口径；PDT 可信时行为不变（不丢「PDT 优先」既有口径）
+            if (result.Count == 0 || PdtSystematicallyOff(segs, stLocal, etLocal))
+            {
+                var wallResult = new List<int>();
+                for (var i = 0; i < segs.Count; i++)
+                {
+                    var s = segs[i];
+                    var mid = s.Wall.AddSeconds(-s.DurSec / 2);
+                    if (InWin(mid)) wallResult.Add(i);
+                }
+                if (wallResult.Count > 0) return wallResult;
+            }
             return result;
         }
 
@@ -52,5 +66,22 @@ public static class RecTrim
             if (InWin(mid)) result.Add(i);
         }
         return result;
+    }
+
+    /// <summary>PDT 系统性偏离判定：带 PDT 片的 PDT 中点与落盘墙钟中点偏差中位数超 15 分钟
+    /// （正常源 PDT≈落盘时刻，偏差=秒级；时区错读=小时级）。</summary>
+    private static bool PdtSystematicallyOff(IReadOnlyList<SegTrim> segs, DateTime stLocal, DateTime etLocal)
+    {
+        var offsets = new List<double>();
+        for (var i = 0; i < segs.Count; i++)
+        {
+            var s = segs[i];
+            if (s.Pdt is not { } p) continue;
+            offsets.Add(Math.Abs((p - s.Wall).TotalSeconds));
+        }
+        if (offsets.Count == 0) return false;
+        offsets.Sort();
+        var median = offsets[offsets.Count / 2];
+        return median > 900; // 15 分钟
     }
 }
