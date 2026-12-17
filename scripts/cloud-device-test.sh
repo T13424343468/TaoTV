@@ -432,13 +432,14 @@ print(next((t for t in tiers if t <= m*0.7), 1) * 1_000_000)" 2>/dev/null || ech
 }
 
 # ---------- 选短档（老板令 2026-12-14「找个短的节目去录」「一次考虑清楚」）----------
-# API 定档：CCTV1 当天 EPG 可预约档（未播未正播）中选「起等+时长」最小者，总等待上限 90 分钟
+# API 定档（老板 2026-12-17 令「换个台测」：录制测试台 CCTV1→浙江卫视，避开 ysp 风控源）：
+# 浙江卫视当天 EPG 可预约档（未播未正播）中选「起等+时长」最小者，总等待上限 90 分钟
 # （120 分钟预算 − 前置段约12分钟 − 收口裁剪合成约3分钟）；不是单看时长——短档开在两小时后
 # 不如长档 5 分钟后开。UI 按「HH:mm – HH:mm」Range 文本匹配该档卡片点其「预约录制」钮；
 # API 失败/列表滚尽未现/匹配失败一律回退「首个可预约档」旧路径，选档问题不记红（软件零改动）。
 pick_best_epg(){
   local NOW=$(adb shell date +%s | tr -d '\r')
-  curl -sS -m 10 "https://api.cntv.cn/epg/epginfo?serviceId=tvcctv&c=cctv1&d=$(date -u +%Y%m%d)" 2>/dev/null | NOW="$NOW" python3 -c "
+  curl -sS -m 10 "https://api.cntv.cn/epg/epginfo?serviceId=tvcctv&c=zhejiang&d=$(date -u +%Y%m%d)" 2>/dev/null | NOW="$NOW" python3 -c "
 import sys, json, os
 now = os.environ.get('NOW','')
 if not now.isdigit(): raise SystemExit
@@ -446,7 +447,7 @@ now = int(now)
 try:
     d = json.load(sys.stdin)
     best = None
-    for e in (d.get('cctv1', {}) or {}).get('program', []):
+    for e in (d.get('zhejiang', {}) or {}).get('program', []):
         st, et = int(e['st']), int(e['et'])
         if st <= now: continue
         total = (st - now) + (et - st)
@@ -502,13 +503,37 @@ book_short_or_first(){
     done
     echo "$TAG: 短档未在列表滚尽前现形，回退首档路径"
     adb shell input keyevent 4; sleep 2
-    dump; tapo "$TAG" "☰" 6
+    open_guide_zj "$TAG" || true
   fi
   for i in 1 2 3 4 5 6 7 8 9 10; do
     dump; BB=$(python3 scripts/tapfind.py "预约录制" 2>/dev/null || true)
     if [ -n "$BB" ]; then adb shell input tap $BB; sleep 2; book_submit "$TAG"; BOOKED=1; echo "TAP[$TAG]: 预约录制"; return; fi
     swipe_up; sleep 1
   done
+}
+
+# ---------- 打开浙江卫视节目单（老板 2026-12-17 令「换个台测」：录制测试台 CCTV1→浙江卫视）----------
+# CCTV1 首源为央视频（ysp）签名票源，12-15 起被风控封锁（票照发、CDN 会话 403），录制段连撞三轮红。
+# 浙江卫视首源为浙江广电取票链＋直连源，不经 ysp。卫视页签内按热度排前，浙江卫视在首屏：
+# 切卫视页签 → 找「浙江卫视」行 → 点行尾节目单图标（--rightof=行右缘钮位）→ 验标题落台。
+open_guide_zj(){
+  local sg=$1 i rb
+  tapo "$sg" "卫视" 2
+  for i in 1 2 3 4 5; do
+    dump
+    rb=$(python3 scripts/tapfind.py --rightof "浙江卫视" 2>/dev/null) || true
+    if [ -n "$rb" ]; then
+      adb shell input tap $rb; sleep 4
+      if find_txt "频道节目单 · 浙江卫视"; then
+        echo "TAPO[$sg]: 浙江卫视节目单已开（行尾图标 @ $rb）"
+        return 0
+      fi
+      adb shell input keyevent 4; sleep 2  # 误入播放页即退回重试
+    fi
+    swipe_up; sleep 1
+  done
+  echo "MISS[$sg]: 浙江卫视行未现形（卫视页签滚动5轮）"
+  return 1
 }
 
 # ---------- S6 节目单：EPG·预约 ----------
@@ -520,7 +545,7 @@ inject_test_bitrate S6
 # Run#49217868424 实锤：拨钟后壳进程被系统缓存冻结（logcat「freezing com.taotv.shell」实锤），
 # S7 点台输入不进进程=全段假死——拨钟独立致坑坐实，老板令改「临近到点档+真实等待」：
 # 先按真实时间找档（白天跑测必有未播档，首个可预约档=最近到点档），无可预约档才拨钟兜底。
-dump; tapo S6 "☰" 6; shot 07-guide
+open_guide_zj S6; shot 07-guide
 # 可预约档在列表下方（正播/已播档无预约钮），滚动查找（先选短档，失配回退首档）
 book_short_or_first S6
 # 拨钟兜底已全拆（对照轮 49254287101 实锤：拨钟毒化内容时间线→404 风暴）；真实时间无档如实记红
@@ -704,7 +729,7 @@ if [ -z "$STIME" ] && [ "$S8_HAS" != "yes" ]; then
   # 兜底：任务页无卡（S6 预约丢失，如进程重启账本未持久化）→ 走节目单找档预约（原流程）
   echo "S8: 任务页无预约卡，走节目单找档兜底"
   adb shell input keyevent 4; sleep 2
-  dump; tapo S8 "☰" 6
+  open_guide_zj S8 || true
   BOOKED=0
   for round in 1 2; do
     for i in 1 2 3 4 5 6 7 8 9 10; do
@@ -718,7 +743,7 @@ if [ -z "$STIME" ] && [ "$S8_HAS" != "yes" ]; then
     adb shell input keyevent 4; sleep 2
     adb shell monkey -p com.taotv.shell -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1 || true
     sleep 2
-    dump; tapo S8 "☰" 6
+    open_guide_zj S8 || true
   done
   [ "$BOOKED" = "1" ] || { red S8 "无可预约档（任务页无卡且节目单两轮仍无）"; evd S8; return 0; }
   battery_allow S8 || true
