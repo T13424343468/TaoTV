@@ -206,6 +206,9 @@ ensure_shell_front(){
     launch_shell; sleep 4; echo "GUARD: 拉壳回前台#${_ri}"
   done
   echo "GUARD: 三轮拉壳仍未回前台（如实留证，交本段断言判定）"
+  # Run#50164554078 实锤：本趟 GUARD 每段误报（截图壳明明在前台）——留 mResumedActivity 实况，
+  # 下趟区分「adb/dumpsys 链路空回（环境故障）」与「真不在前台」
+  echo "GUARD-DIAG: $(adb shell dumpsys activity activities 2>/dev/null | tr -d '\r' | grep -m1 'mResumedActivity')"
 }
 
 # ---------- S0 准备：安装·启动·SAF 目录授权 ----------
@@ -809,9 +812,19 @@ battery_allow S7 || true
 # 2026-12-11 沙箱复核推翻「海外无票」：取票 iretcode=0（livepid 用对即出票，Run#57 系 livepid 用错），
 # 海外可出票可拉流——黄层只代表「取票链路活但首帧未观察到」，不再断言海外无票。断言分两层不造假：
 #   绿=真出画（[首帧] 上屏）；黄=取票链路活（[取票] 记录在，首帧未观察到，留下一轮实锤）；红=连取票记录都没有（播放链路死）。
+# Run#50164554078 实锤：判定窗口 21:56:45–22:00:40 无任何落盘 logcat，环形缓冲被系统日志冲掉，
+# 收口 dump 只剩最后 ~95 秒——「无[取票]」结论建立在被冲掉一半的缓冲上=证据链缺口。
+# 修：S7 全程流式 logcat 落盘（不依赖环形缓冲），wait_first_frame 优先查流式文件（mark 行号后增量），
+# 环形缓冲 -d 只作兜底；收口补壳进程存活探测与 crash 缓冲取证，崩溃/被杀与「输入没进去」分层。
 wait_first_frame(){
-  local sg=$1 timeout=${2:-120} i
+  local sg=$1 timeout=${2:-120} i mark="${3:-0}"
+  local livef="shots/logcat-$sg-live.txt"
   for i in $(seq 1 $((timeout/5))); do
+    if [ -f "$livef" ] && tail -n +"$mark" "$livef" 2>/dev/null | grep -q "\[首帧\] 上屏"; then
+      grn "$sg" "真实拉流首帧出画（logcat [首帧] 上屏）"
+      tail -n +"$mark" "$livef" 2>/dev/null | grep -E "首帧|统一闸|TaoLive" | tail -20 > shots/logcat-$sg-firstframe.txt || true
+      return 0
+    fi
     if adb logcat -d 2>/dev/null | tr -d '\r' | grep -q "\[首帧\] 上屏"; then
       grn "$sg" "真实拉流首帧出画（logcat [首帧] 上屏）"
       adb logcat -d 2>/dev/null | tr -d '\r' | grep -E "首帧|统一闸|TaoLive" | tail -20 > shots/logcat-$sg-firstframe.txt || true
@@ -819,8 +832,24 @@ wait_first_frame(){
     fi
     sleep 5
   done
-  adb logcat -d > shots/logcat-$sg-nofirstframe.txt 2>&1 || true
+  if [ -f "$livef" ]; then
+    tail -n +"$mark" "$livef" > shots/logcat-$sg-nofirstframe.txt 2>/dev/null || true
+    if [ ! -s shots/logcat-$sg-nofirstframe.txt ]; then
+      echo "WARN[$sg]: 流式文件 mark 后近空——adb 链路疑不稳，回环形缓冲兜底"
+      adb logcat -d > shots/logcat-$sg-nofirstframe.txt 2>&1 || true
+    fi
+  else
+    adb logcat -d > shots/logcat-$sg-nofirstframe.txt 2>&1 || true
+  fi
   shot "diag-$sg-nofirstframe"
+  # 进程存活探测：pidof 空=崩溃/被杀实锤；crash 缓冲一并留证
+  local _pid; _pid=$(adb shell pidof com.taotv.shell 2>/dev/null | tr -d '\r' | tr -d ' ')
+  adb logcat -d -b crash > shots/logcat-$sg-crash.txt 2>&1 || true
+  if [ -n "$_pid" ]; then
+    echo "PROBE[$sg]: 壳进程存活 pid=$_pid（非崩溃，疑输入未达或起播未触发）"
+  else
+    echo "PROBE[$sg]: 壳进程不在（pidof 空）——崩溃/被杀实锤，见 logcat-$sg-crash.txt"
+  fi
   if grep -q "\[取票\]" shots/logcat-$sg-nofirstframe.txt 2>/dev/null; then
     echo "YELLOW[$sg]: 取票链路活但首帧未观察到（2026-12-11 复核：海外可出票，非无票；首帧疑点留下轮实锤）——不算绿不造假"
     return 0
@@ -829,11 +858,16 @@ wait_first_frame(){
   return 1
 }
 adb logcat -c 2>/dev/null || true
+# Run#50164554078 实锤：S7 判定窗口无落盘 logcat（环形缓冲被冲掉）——本段起流式 logcat 全程落盘
+rm -f shots/logcat-S7-live.txt
+adb logcat -v time > shots/logcat-S7-live.txt 2>&1 &
+local LIVE_S7_PID=$!
 # 播放段测试台 CCTV1→浙江卫视（Run#50040675846 S7 实锤：CCTV1 首源是央视频 ysp 签名票源，
 # 云测机房 IP 403 环境封锁连红；浙江卫视首源浙江广电取票链不踩 ysp，与录制台一致）
 tab_to S7 "卫视" "浙江卫视"
+local _m1=$([ -f shots/logcat-S7-live.txt ] && wc -l < shots/logcat-S7-live.txt || echo 0)
 tapo S7 "浙江卫视" 6
-wait_first_frame S7 180
+wait_first_frame S7 180 "$_m1"
 shot 08-player
 adb shell input keyevent 4; sleep 2  # 返回=收播放页回壳首页（2026-12-09 收口：不再退整个后台）
 # 返回落点验证（2026-12-09 收口：返回必须回壳首页——见顶栏「设置」入口即壳在位）
@@ -843,8 +877,9 @@ shot 08b-back-home
 adb logcat -c 2>/dev/null || true
 # CCTV5体育在央视页签（Run#50104603050 实锤：页签留在卫视时 tapo 落空=假红播放链路死）
 tab_to S7 "央视" "CCTV1综合"
+local _m2=$([ -f shots/logcat-S7-live.txt ] && wc -l < shots/logcat-S7-live.txt || echo 0)
 tapo S7 "CCTV5体育" 6
-wait_first_frame S7 90
+wait_first_frame S7 90 "$_m2"
 shot 08c-player-reentry
 dump; find_txt "CCTV5体育" && grn S7 "重复进台换台" || red S7 "重复进台未进播放页（台名不在屏，原双分支皆绿系假绿已纠）"
 adb shell input keyevent 4; sleep 2
@@ -866,13 +901,16 @@ for i in 1 2 3 4 5 6 7 8; do
 done
 if [ -n "$direct_tapped" ]; then
   sleep 6
-  wait_first_frame S7 150
+  local _m3=$([ -f shots/logcat-S7-live.txt ] && wc -l < shots/logcat-S7-live.txt || echo 0)
+  wait_first_frame S7 150 "$_m3"
   shot 08d-player-direct
   adb shell input keyevent 4; sleep 2
   find_txt "设置" && grn S7 "直连台返回回壳" || red S7 "直连台返回未回壳"
 else
   red S7 "CGTN 未在列表（直连出画断言未跑成）"
 fi
+kill "$LIVE_S7_PID" 2>/dev/null || true
+sleep 1
 evd S7
 }
 
