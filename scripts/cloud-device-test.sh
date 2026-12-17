@@ -167,6 +167,20 @@ tap_switch(){
 # Run#50024682717 实锤：模拟器 Graphics ColorBuffer 故障期 uiautomator dump 连败（3 败删本地 ui.xml），
 # 残留选择器收层循环与最终验证全靠 dump 判界面，dump 一败即误判「无选择器/未授权」静默收工。
 # 兜底：dump 败改用前台活动判（documentsui 在前台=系统选择器仍挡着）。
+# ---------- 确定性拉壳（Run#50128762580 实锤：monkey LAUNCHER 拉壳后仍会随机补发 1 个事件，
+# 本次摇中 KEYCODE_BACK——壳在根页被退到系统桌面（logcat 18:56:28 task8 numActivities=0），
+# S8 开段 tap 录制任务落空假红；「已在前台时 monkey 无害」口径作废）。
+# 改 resolve-activity 解析真实入口后 am start，零随机事件；解析失败才回退 monkey。
+launch_shell(){
+  local cmp
+  cmp=$(adb shell cmd package resolve-activity --brief -c android.intent.category.LAUNCHER com.taotv.shell 2>/dev/null | tr -d '\r' | grep -E '^com\.taotv\.shell/' | head -1)
+  if [ -n "$cmp" ]; then
+    adb shell am start -n "$cmp" >/dev/null 2>&1 || true
+  else
+    adb shell monkey -p com.taotv.shell -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1 || true
+  fi
+}
+
 picker_front(){
   if dump; then
     if python3 scripts/tapfind.py "Can't use this folder" >/dev/null 2>&1 \
@@ -183,7 +197,7 @@ adb install -r "$APK" || { echo "RED: install failed"; exit 1; }
 # Run#61 实锤：S6 拨钟+静置后壳进程被系统缓存冻结（logcat「freezing com.taotv.shell」），S7 点台输入不进进程=全段假死。
 # 设 debug-app 永久免冻结；S7 进台前再把壳拉回前台双保险。
 adb shell am set-debug-app --persistent com.taotv.shell 2>/dev/null || true
-adb shell monkey -p com.taotv.shell -c android.intent.category.LAUNCHER 1 >/dev/null
+launch_shell
 sleep 8
 adb logcat -d > shots/logcat-launch.txt 2>&1 || true
 shot 00-launch
@@ -601,8 +615,8 @@ book_short_or_first(){
 open_guide_zj(){
   local sg=$1 i rb
   # 壳前台守护（Run#49998921869 实锤：S6 中途壳退到桌面，后续 tap 全落 launcher 空烧）：
-  # 进节目单前先拉起壳，已在前台时 monkey 无害
-  adb shell monkey -p com.taotv.shell -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1 || true
+  # 进节目单前先拉起壳（launch_shell 确定性 am start，Run#50128762580 实锤 monkey 随机事件会退壳）
+  launch_shell
   sleep 2
   # 页签整名精确点击（Run#50014103199 实锤：tapo「卫视」部分匹配命中「北京卫视」频道行
   # 进错台，其 EPG 官方无数据=无可预约档——页签必须 --exact 整名命中，命中后验页签生效：
@@ -682,7 +696,7 @@ shot 07b-guide-booked
 # Run#48 实锤：「录制任务」入口在主页顶栏，当前停在节目单页 → MISS。先返回主页再进录制任务
 # Run#49238506135 实锤：单次返回可能仍在节目单或应用被回收——拉起应用+返回主页+多轮重试
 for nav in 1 2 3; do
-  adb shell monkey -p com.taotv.shell -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1 || true
+  launch_shell
   sleep 2
   adb shell input keyevent 4; sleep 2
   tap S6 "录制任务" 2 && break
@@ -747,7 +761,7 @@ seg S7 "播放页：进台·真实拉流起播·退出·重复进台"
 # Run#49295239489 实锤：S6 首次预约触发的电池白名单弹窗若漏处理，会占前台致点台全点空（退后台/退出实锤）
 battery_allow S7 || true
 # Run#61 实锤：静置后壳可能被冻结（点台无响应假死），进台前强制回前台
-adb shell monkey -p com.taotv.shell -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1 || true
+launch_shell
 sleep 2
 battery_allow S7 || true
 # 真实拉流起播断言（2026-12-10 老板令「谁告诉你覆盖不到的」→ Run#57 实锤分层）：
@@ -835,7 +849,7 @@ seg S8 "实弹录制：预约→到点→真录一集"
 # 强杀重启后任务页账本空（rec_tasks.json 存疑），故本段加账本文件诊断取证。
 # Run#48725919820 实锤：su 0 sh -c "..." 的引号被 adb shell 二次解析吃掉（ls 落到 / 列出根目录），
 # 诊断与注入一律改 su 0 <cmd> 直传参数，不经 sh -c。
-adb shell monkey -p com.taotv.shell -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1 || true
+launch_shell
 sleep 2
 ledger_dump(){
   adb shell su 0 ls -la /data/user/0/com.taotv.shell/files/ 2>&1 | grep -E "rec_tasks|total|No such" | head -3
@@ -886,7 +900,7 @@ if [ -z "$STIME" ] && [ "$S8_HAS" != "yes" ]; then
     [ "$round" = "1" ] || break
     echo "S8: 第一轮无档，走恢复兜底重进节目单"
     adb shell input keyevent 4; sleep 2
-    adb shell monkey -p com.taotv.shell -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1 || true
+    launch_shell
     sleep 2
     open_guide_zj S8 || true
   done
@@ -1079,7 +1093,7 @@ else
 fi
 # 停止录制：先确保在任务页（Run#48745273065 实锤：起录判定走 logcat 时页面可能停在主页，
 # 停止按钮在任务页上，直接 tap 扑空）——Run#49238506135 实锤：录制中应用可能被云真机回收回桌面，
-# 单次返回不够——先拉起应用（monkey LAUNCHER）再返回主页、进任务页，多轮重试，找不到按钮才记红。
+# 单次返回不够——先拉起应用（launch_shell）再返回主页、进任务页，多轮重试，找不到按钮才记红。
 # Run#49465979307 实锤：整档等待收口后任务多为已完成/已停止（无停止按钮可点），且长等后壳被回收回桌面，
 # 强走停止流程=永久假红「停止未落账」——改账本 State 权威分流：仅「录制中」才走停止验证，
 # 已收口任务跳过（ok1/ok2 断言仍覆盖提前误标完成的情形，不漏真缺陷）。
@@ -1098,7 +1112,7 @@ if [ "$S8_STOP_STATE" != "录制中" ]; then
   return 0
 fi
 for nav in 1 2 3; do
-  adb shell monkey -p com.taotv.shell -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1 || true
+  launch_shell
   sleep 2
   adb shell input keyevent 4; sleep 2
   tap S8 "录制任务" 2 && break
