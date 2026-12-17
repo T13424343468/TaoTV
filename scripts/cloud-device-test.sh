@@ -688,6 +688,22 @@ try:
     print('yes' if any(t.get('State') == '预约中' for t in d) else 'no')
 except Exception:
     print('no')" 2>/dev/null || echo no)
+# 落账就绪重试（Run#50040675846 S6 误报实锤：账本 11:30:26 已落账，判定读账时序早于落盘=假红）：
+# 读账无记录时隔 5 秒重读 ×3，账本落盘有延迟不误判
+if [ "$S6_BOOKED" != "yes" ]; then
+  for _r in 1 2 3; do
+    sleep 5
+    S6_LEDGER=$(adb shell su 0 cat /data/user/0/com.taotv.shell/files/rec_tasks.json 2>/dev/null | tr -d '\r')
+    S6_BOOKED=$(printf '%s' "$S6_LEDGER" | python3 -c "
+import sys, json
+try:
+    d = json.load(sys.stdin)
+    print('yes' if any(t.get('State') == '预约中' for t in d) else 'no')
+except Exception:
+    print('no')" 2>/dev/null || echo no)
+    [ "$S6_BOOKED" = "yes" ] && break
+  done
+fi
 if [ -n "$S6_TOAST" ]; then
   # 账本权威复核（Run#49241712678 实锤：toast 可能残留上一屏或 a11y 滞后——账本有「预约中」=预约成功照常走）
   if [ "$S6_BOOKED" = "yes" ]; then
@@ -740,8 +756,10 @@ wait_first_frame(){
   return 1
 }
 adb logcat -c 2>/dev/null || true
-tapo S7 "CCTV1综合" 6
-wait_first_frame S7 180  # Run#48718232833 实锤：CCTV1 首帧 133s，120s 超时线太贴边
+# 播放段测试台 CCTV1→浙江卫视（Run#50040675846 S7 实锤：CCTV1 首源是央视频 ysp 签名票源，
+# 云测机房 IP 403 环境封锁连红；浙江卫视首源浙江广电取票链不踩 ysp，与录制台一致）
+tapo S7 "浙江卫视" 6
+wait_first_frame S7 180
 shot 08-player
 adb shell input keyevent 4; sleep 2  # 返回=收播放页回壳首页（2026-12-09 收口：不再退整个后台）
 # 返回落点验证（2026-12-09 收口：返回必须回壳首页——见顶栏「设置」入口即壳在位）
