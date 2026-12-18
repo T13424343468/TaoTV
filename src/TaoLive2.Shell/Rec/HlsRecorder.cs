@@ -633,7 +633,14 @@ public sealed class HlsRecorder
                 && TryParsePdt(line["#EXT-X-PROGRAM-DATE-TIME:".Length..], out var parsed))
                 pdt = parsed;
             else if (line.StartsWith("#EXTINF:", StringComparison.Ordinal))
-                double.TryParse(line["#EXTINF:".Length..].TrimEnd(','), NumberStyles.Float, CultureInfo.InvariantCulture, out dur);
+            {
+                // EXTINF 时长取首个逗号前（Run#50194311190 前夜本地实锤：cztv 源吐「8.000, no desc」，
+                // 原口径整串 TrimEnd(',') 解析恒败 dur=0，无 PDT 源裁剪游标走不动 0 片入窗）
+                var durText = line["#EXTINF:".Length..];
+                var comma = durText.IndexOf(',');
+                if (comma >= 0) durText = durText[..comma];
+                double.TryParse(durText.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out dur);
+            }
             else if (line.Length > 0 && !line.StartsWith('#'))
             {
                 segs.Add(new MediaSeg(seq, AbsoluteUrl(baseUrl, line), dur, pdt));
