@@ -760,7 +760,7 @@ S6_BOOKED=$(printf '%s' "$S6_LEDGER" | python3 -c "
 import sys, json
 try:
     d = json.load(sys.stdin)
-    print('yes' if any(t.get('State') == '预约中' for t in d) else 'no')
+    print('yes' if any(t.get('State') in ('预约中','录制中','裁剪中') for t in d) else 'no')
 except Exception:
     print('no')" 2>/dev/null || echo no)
 # 落账就绪重试（Run#50040675846 S6 误报实锤：账本 11:30:26 已落账，判定读账时序早于落盘=假红）：
@@ -773,7 +773,7 @@ if [ "$S6_BOOKED" != "yes" ]; then
 import sys, json
 try:
     d = json.load(sys.stdin)
-    print('yes' if any(t.get('State') == '预约中' for t in d) else 'no')
+    print('yes' if any(t.get('State') in ('预约中','录制中','裁剪中') for t in d) else 'no')
 except Exception:
     print('no')" 2>/dev/null || echo no)
     [ "$S6_BOOKED" = "yes" ] && break
@@ -946,7 +946,7 @@ S8_HAS=$(printf '%s' "$S8_LEDGER" | python3 -c "
 import sys, json
 try:
     d = json.load(sys.stdin)
-    print('yes' if any(t.get('State') == '预约中' for t in d) else 'no')
+    print('yes' if any(t.get('State') in ('预约中','录制中','裁剪中') for t in d) else 'no')
 except Exception:
     print('no')" 2>/dev/null || echo no)
 # 拨钟兜底已全拆（对照轮 49254287101 实锤：拨钟毒化内容时间线→404 风暴）；无预约如实走任务卡判红
@@ -1015,7 +1015,7 @@ if [ -z "$STIME" ] && [ "$S8_HAS" != "yes" ]; then
 import sys, json
 try:
     d = json.load(sys.stdin)
-    print('yes' if any(t.get('State') == '预约中' for t in d) else 'no')
+    print('yes' if any(t.get('State') in ('预约中','录制中','裁剪中') for t in d) else 'no')
 except Exception:
     print('no')" 2>/dev/null || echo no)
     if [ "$LEDGER_BOOKED" = "yes" ]; then
