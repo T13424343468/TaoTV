@@ -562,23 +562,29 @@ print(next((t for t in tiers if t <= m*0.7), 1) * 1_000_000)" 2>/dev/null || ech
   TESTBR_DONE=1
 }
 
-# ---------- 选短档（老板令 2026-12-14「找个短的节目去录」「一次考虑清楚」）----------
-# API 定档（老板 2026-12-17 令「换个台测」：录制测试台 CCTV1→浙江卫视，避开 ysp 风控源）：
-# 浙江卫视当天 EPG 可预约档（未播未正播）中选「起等+时长」最小者，总等待上限 90 分钟
-# （120 分钟预算 − 前置段约12分钟 − 收口裁剪合成约3分钟）；不是单看时长——短档开在两小时后
-# 不如长档 5 分钟后开。UI 按「HH:mm – HH:mm」Range 文本匹配该档卡片点其「预约录制」钮；
-# API 失败/列表滚尽未现/匹配失败一律回退「首个可预约档」旧路径，选档问题不记红（软件零改动）。
+# ---------- 全台选短档（老板令 2026-12-14「找个短的节目去录」→ 2026-12-18「不能全台选档」）----------
+# 全台定档：候选台=预置库首源非 ysp 的卫视（ysp 源云上 IP 被封必 403，选了必红——预置库实查 37 卫视
+# 中 28 台首源 ysp，非 ysp 仅 9 台，其中 EPG 可查且可预约的候选池=浙江卫视[cztv 已实弹验证]/
+# 河北4K[hebtv 直连]/贵州卫视[gzstv 直连]）。逐台拉 CNTV 节目单，全台范围选「起等+时长」最小者
+# （=最早结束的可预约档），总等待上限 90 分钟（120 分钟预算 − 前置段约12分钟 − 收口约3分钟）；
+# 不是单看时长——短档开在两小时后不如长档 5 分钟后开。UI 按「HH:mm – HH:mm」Range 文本匹配
+# 该档卡片点其「预约录制」钮；API 失败/列表滚尽未现/匹配失败一律回退「首个可预约档」旧路径，
+# 选档问题不记红（软件零改动）。
 pick_best_epg(){
   local NOW=$(adb shell date +%s | tr -d '\r')
-  curl -sS -m 10 "https://api.cntv.cn/epg/epginfo?serviceId=tvcctv&c=zhejiang&d=$(date -u +%Y%m%d)" 2>/dev/null | NOW="$NOW" python3 -c "
+  local pair code out st et total best_total="" best_pick=""
+  for pair in zhejiang:浙江卫视 hebei:河北4K guizhou:贵州卫视; do
+    code="${pair%%:*}"
+    out=$(curl -sS -m 10 "https://api.cntv.cn/epg/epginfo?serviceId=tvcctv&c=$code&d=$(date -u +%Y%m%d)" 2>/dev/null | NOW="$NOW" CODE="$code" python3 -c "
 import sys, json, os
 now = os.environ.get('NOW','')
+code = os.environ.get('CODE','')
 if not now.isdigit(): raise SystemExit
 now = int(now)
 try:
     d = json.load(sys.stdin)
     best = None
-    for e in (d.get('zhejiang', {}) or {}).get('program', []):
+    for e in (d.get(code, {}) or {}).get('program', []):
         st, et = int(e['st']), int(e['et'])
         if st <= now: continue
         total = (st - now) + (et - st)
@@ -586,7 +592,15 @@ try:
             best = (total, st, et)
     if best: print(best[1], best[2])
 except Exception:
-    pass"
+    pass")
+    [ -z "$out" ] && continue
+    st="${out% *}"; et="${out#* }"
+    total=$(( et - NOW ))
+    if [ -z "$best_total" ] || [ "$total" -lt "$best_total" ]; then
+      best_total=$total; best_pick="$pair $st $et"
+    fi
+  done
+  echo "$best_pick"
 }
 pick_book_tap(){
   python3 - "$1" <<'UIEOF'
@@ -619,17 +633,24 @@ book_submit(){
 }
 
 book_short_or_first(){
-  local TAG="$1" TARGET ST ET RNG BB i sz NJ=0 LASTSZ=""
+  local TAG="$1" TARGET ST ET RNG BB i sz NJ=0 LASTSZ="" CH=""
   BOOKED=0
   TARGET=$(pick_best_epg)
   if [ -n "$TARGET" ]; then
-    ST="${TARGET% *}"; ET="${TARGET#* }"
+    # TARGET 格式：code 频道名 st et（全台选档，2026-12-18 老板令）
+    local _rest; _rest="${TARGET#* }"; CH="${_rest%% *}"; _rest="${_rest#* }"
+    ST="${_rest% *}"; ET="${_rest#* }"
     RNG="$(date -u -d @$ST +%H:%M) – $(date -u -d @$ET +%H:%M)"
-    echo "PICK[$TAG]: 目标短档 $RNG（起等+时长最小，总等待上限90分钟）"
+    echo "PICK[$TAG]: 全台最短档 $CH $RNG（起等+时长最小，总等待上限90分钟）"
+    # 全台选档：选中台≠当前节目单台时，先切到该台节目单（S6 入口已开浙江卫视）
+    if [ -n "$CH" ] && [ "$CH" != "浙江卫视" ]; then
+      find_txt "频道节目单 · 浙江卫视" && { adb shell input keyevent 4; sleep 2; }
+      open_guide_zj "$TAG" "$CH" || { echo "WARN[$TAG]: $CH 节目单未开，回退浙江卫视首档路径"; open_guide_zj "$TAG" || true; CH=""; }
+    fi
     for i in 1 2 3 4 5 6 7 8 9 10; do
       dump
       BB=$(pick_book_tap "$RNG" 2>/dev/null || true)
-      if [ -n "$BB" ]; then adb shell input tap $BB; sleep 2; book_submit "$TAG"; BOOKED=1; echo "TAP[$TAG]: 预约录制（短档 $RNG）"; return; fi
+      if [ -n "$BB" ]; then adb shell input tap $BB; sleep 2; book_submit "$TAG"; BOOKED=1; echo "TAP[$TAG]: 预约录制（全台短档 $CH $RNG）"; return; fi
       # 早停（Run#49998921869 实锤：壳退桌面后 10 轮 dump 同尺寸全空烧 40 秒）——
       # 连续 3 轮 dump 尺寸不变=页面没在滚（假死/离台），再滚也不会有，省时跳出
       sz=$(wc -c < ui.xml 2>/dev/null || echo 0)
@@ -640,7 +661,7 @@ book_short_or_first(){
     done
     echo "$TAG: 短档未在列表滚尽前现形，回退首档路径"
     # 仅当节目单标题在屏才退回（Run#49998921869 实锤：不在节目单时盲按 Back=退出壳到桌面）
-    find_txt "频道节目单 · 浙江卫视" && { adb shell input keyevent 4; sleep 2; }
+    [ -n "$CH" ] && find_txt "频道节目单 · $CH" && { adb shell input keyevent 4; sleep 2; }
     open_guide_zj "$TAG" || true
   fi
   for i in 1 2 3 4 5 6 7 8 9 10; do
@@ -655,7 +676,8 @@ book_short_or_first(){
 # 浙江卫视首源为浙江广电取票链＋直连源，不经 ysp。卫视页签内按热度排前，浙江卫视在首屏：
 # 切卫视页签 → 找「浙江卫视」行 → 点行尾节目单图标（--rightof=行右缘钮位）→ 验标题落台。
 open_guide_zj(){
-  local sg=$1 i rb
+  # 全台选档泛化（2026-12-18 老板令）：$2=目标频道名，缺省浙江卫视（兼容旧调用点）
+  local sg=$1 CH=${2:-浙江卫视} i rb
   # 壳前台守护（Run#49998921869 实锤：S6 中途壳退到桌面，后续 tap 全落 launcher 空烧）：
   # 进节目单前先拉起壳（launch_shell 确定性 am start，Run#50128762580 实锤 monkey 随机事件会退壳）
   launch_shell
@@ -674,26 +696,26 @@ open_guide_zj(){
        || python3 scripts/tapfind.py --exact "江苏卫视" >/dev/null 2>&1; then
       echo "TABS[$sg]: 卫视页签已切（整名精确命中＋列表验证过）"
     else
-      echo "WARN[$sg]: 卫视页签点击未验生效，靠滚动兜底找浙江卫视行"
+      echo "WARN[$sg]: 卫视页签点击未验生效，靠滚动兜底找${CH}行"
     fi
   else
-    echo "WARN[$sg]: 卫视页签整名未现形，靠滚动兜底找浙江卫视行"
+    echo "WARN[$sg]: 卫视页签整名未现形，靠滚动兜底找${CH}行"
   fi
   for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
     dump
     # 行钮定位（Run#50019327703 实锤：--rightof 按「屏宽−90」推算坐标，点击落进频道行=点行
     # 播放湖北卫视，节目单未开——改 --rowicon 取行内 ☰ 图标节点真实 bounds 中心）
-    rb=$(python3 scripts/tapfind.py --rowicon "浙江卫视" "☰" 2>/dev/null) || true
-    # 行钮 y 闸（Run#49998921869 实锤：错窗/陈旧 dump 把「频道节目单 · 浙江卫视」标题当行命中，
+    rb=$(python3 scripts/tapfind.py --rowicon "$CH" "☰" 2>/dev/null) || true
+    # 行钮 y 闸（Run#49998921869 实锤：错窗/陈旧 dump 把「频道节目单 · $CH」标题当行命中，
     # y=91 落顶栏页签区，点击后假成功——节目单行钮必在列表区，顶栏/页签命中一律不算）
     if [ -n "$rb" ] && [ "${rb#* }" -gt 150 ] 2>/dev/null; then
       adb shell input tap $rb; sleep 4
-      if find_txt "频道节目单 · 浙江卫视"; then
+      if find_txt "频道节目单 · $CH"; then
         # 双验（Run#49998921869 实锤：dump 验过 0.2 秒后截图已是列表页——单次验证不可信）：
         # 2 秒后重验标题仍在屏，复验失败按未开处理重试
         sleep 2
-        if find_txt "频道节目单 · 浙江卫视"; then
-          echo "TAPO[$sg]: 浙江卫视节目单已开（行内 ☰ 图标 @ $rb，双验过）"
+        if find_txt "频道节目单 · $CH"; then
+          echo "TAPO[$sg]: ${CH}节目单已开（行内 ☰ 图标 @ $rb，双验过）"
           return 0
         fi
         echo "WARN[$sg]: 节目单开而复关（单验假成功疑），重试"
@@ -705,11 +727,11 @@ open_guide_zj(){
         adb shell input keyevent 4; sleep 2
       fi
       # 仅当节目单标题在屏才退回（Run#49998921869 实锤：页面不在节目单时盲按 Back=退出壳到桌面）
-      find_txt "频道节目单 · 浙江卫视" && { adb shell input keyevent 4; sleep 2; }
+      find_txt "频道节目单 · $CH" && { adb shell input keyevent 4; sleep 2; }
     fi
     swipe_up; sleep 1
   done
-  echo "MISS[$sg]: 浙江卫视行未现形（滚动12轮）"
+  echo "MISS[$sg]: ${CH}行未现形（滚动12轮）"
   return 1
 }
 
