@@ -73,6 +73,14 @@ public sealed class RecScheduler
         }
         catch (Exception ex) { Trace($"[录制] 恢复扫描前置失败：{ex.Message}"); }
         var now = DateTimeOffset.Now.ToUnixTimeSeconds();
+        // 抢救先于清扫（铁令「无论如何都要录制成功完整」Run#50447068886 实锤：进程被杀后原口径
+        // 直接清扫临时会话，已录 64 分钟整批丢失）——录制中任务的临时分片还在的，先抢救合成出
+        // MP4 再清扫剩余孤儿，已录内容一分不丢
+        foreach (var t in ledger.All.Where(t => t.State == RecTaskEntity.Recording && !string.IsNullOrEmpty(t.SessionTag)))
+        {
+            if (_active.ContainsKey(t.Id)) continue;
+            TrySalvageCrashedSession(t, ledger);
+        }
         // 临时分片必清（2026-12-15 老板令）：启动先扫掉进程被杀留下的临时会话孤儿
         try
         {
@@ -86,6 +94,7 @@ public sealed class RecScheduler
                 // 本进程会话还活着（EnsureStarted 与起录竞态：扫描跑在起录后）不回退，
                 // 只回退真被杀的会话（Run#49217868424 实锤：无差别回退把活会话打回预约中）
                 if (_active.ContainsKey(t.Id)) continue;
+                if (t.State == RecTaskEntity.Done) continue;   // 抢救合成成功，不再回退预约中
                 t.State = RecTaskEntity.Booked;   // 进程被杀：会话已不在，回预约中待重调度
                 ledger.Persist();
             }
@@ -142,7 +151,13 @@ public sealed class RecScheduler
                         TryRemuxLegacyOnce(t, ledger);
                         continue;
                     }
-                    // 会话账不在（进程重启恢复漏网）：录制中回预约中；裁剪中不可续裁如实记账
+                    // 会话账不在（进程重启恢复漏网）：录制中先抢救临时分片（铁令「已录内容一分不丢」），
+                    // 救不回再回预约中；裁剪中不可续裁如实记账
+                    if (t.State == RecTaskEntity.Recording && !string.IsNullOrEmpty(t.SessionTag))
+                    {
+                        TrySalvageCrashedSession(t, ledger);
+                        if (t.State == RecTaskEntity.Done) continue;
+                    }
                     t.State = t.State == RecTaskEntity.Trimming ? RecTaskEntity.Stopped : RecTaskEntity.Booked;
                     if (t.State == RecTaskEntity.Stopped) t.FailReason = "裁剪会话丢失（临时分片已清理）";
                     ledger.Persist();
@@ -179,6 +194,9 @@ public sealed class RecScheduler
         var cts = new CancellationTokenSource();
         _active[t.Id] = cts;
         t.State = RecTaskEntity.Recording;
+        // 会话标记先落账再起录（进程中断抢救合成用）：起录后任何时刻被杀，恢复口都能按标记
+        // 找到临时分片抢救成片，已录内容不再随清扫丢掉（Run#50447068886 实锤 64 分钟整批丢）
+        t.SessionTag = $"rec_{DateTime.Now:yyyyMMdd_HHmmss}";
         ledger.Persist();
         RecForegroundService.Sync(_ctx, ledger);
 
@@ -285,6 +303,7 @@ public sealed class RecScheduler
                             }
                             var lastPersistedMin = -1L;   // 实时进度落账节流游标（显示分钟粒度）
                             var (product, bitrate, recordedSec, remuxOk, remuxErr) = await recorder.RecordAsync(winner.MediaUrl, t.StartEpoch, t.EndEpoch, cts.Token,
+                                sessionTagIn: t.SessionTag,
                                 onTrimStart: () =>
                                 {
                                     // 进裁剪沿（2026-12-09 反馈批）：任务页「裁剪中」态亮出，停录到出产物不再黑箱
@@ -375,6 +394,41 @@ public sealed class RecScheduler
     public void StopTask(string taskId)
     {
         if (_active.TryGetValue(taskId, out var cts)) cts.Cancel();
+    }
+
+    /// <summary>
+    /// 进程中断抢救合成（铁令「无论如何都要录制成功完整」Run#50447068886 实锤：进程被杀后
+    /// 原口径临时分片随启动清扫整批丢失，已录 64 分钟救不回）。按账本会话标记找到临时分片目录，
+    /// 分片按序无损重封装出 MP4（含节目窗前后少量先连后录内容，如实注明）；救回即记完成，
+    /// 救不回（无分片/合成失败）原样交回调用方走既有回退/清扫口径，临时目录照令必清。
+    /// </summary>
+    private void TrySalvageCrashedSession(RecTaskEntity t, RecLedger ledger)
+    {
+        try
+        {
+            var storage = RecStorage.Open(_ctx!);
+            if (storage is null || string.IsNullOrEmpty(t.SessionTag)) return;
+            var dir = Path.Combine(storage.TempRootPath, t.SessionTag);
+            if (!Directory.Exists(dir)) return;   // 会话没落过分片：交回既有回退口径
+            var segs = Directory.EnumerateFiles(dir, "*.ts").OrderBy(f => f, StringComparer.Ordinal).ToList();
+            if (segs.Count == 0) return;
+            var albumHandle = storage.EnsureAlbum(t.Album);
+            var mp4Name = $"{t.SessionTag}.mp4";
+            TsRemuxer.Remux(storage, albumHandle, dir,
+                [.. segs.Select(p => (Path.GetFileName(p), 0.0))], mp4Name, null, CancellationToken.None,
+                msg => Trace(msg));
+            t.State = RecTaskEntity.Done;
+            t.FilePath = mp4Name;
+            t.FilePathIsSaf = storage.IsSaf;
+            t.FailReason = $"进程中断，已抢救已录部分（{segs.Count} 片，含节目窗前后少量内容）";
+            ledger.Persist();
+            Trace($"[录制] 抢救合成：{t.Program} — 进程中断后从临时分片救回 {segs.Count} 片 → {mp4Name}");
+        }
+        catch (Exception ex)
+        {
+            // 抢救失败不掩盖原回退口径：分片随启动清扫收口（临时文件必清令），失败如实留痕
+            Trace($"[录制] 抢救合成失败（临时分片随清扫收口）：{t.Program} — {ex.Message}");
+        }
     }
 
     /// <summary>

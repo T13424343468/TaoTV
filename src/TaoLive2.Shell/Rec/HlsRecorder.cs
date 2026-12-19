@@ -95,10 +95,13 @@ public sealed class HlsRecorder
     public async Task<(string ProductName, long BitrateBps, long RecordedSec, bool RemuxOk, string? RemuxError)> RecordAsync(
         string playlistUrl, long startEpoch, long endEpoch, CancellationToken ct, Action? onTrimStart = null,
         Action<long>? onRemuxProgress = null, Action<long>? onProgress = null, Func<Task<string>>? refreshMediaUrl = null,
-        Func<CancellationToken, Task<(string MediaUrl, IReadOnlyDictionary<string, string>? Headers, Func<Task<string>> Refresh, string? RacerUa)?>>? reraceAsync = null)
+        Func<CancellationToken, Task<(string MediaUrl, IReadOnlyDictionary<string, string>? Headers, Func<Task<string>> Refresh, string? RacerUa)?>>? reraceAsync = null,
+        string? sessionTagIn = null)
     {
         _refresh = refreshMediaUrl;
-        var sessionTag = $"rec_{DateTime.Now:yyyyMMdd_HHmmss}";
+        // 会话标记由调度器下发并落账（进程中断抢救合成用，Run#50447068886 实锤：进程被杀后
+        // 临时分片随启动清扫整批丢失，已录 64 分钟救不回——账本记下标记，恢复口按标记找到分片抢救）
+        var sessionTag = sessionTagIn ?? $"rec_{DateTime.Now:yyyyMMdd_HHmmss}";
         // 临时分片隔离（2026-12-15 老板令）：分片与中间清单只落应用专属临时目录（文件管理器/图库不可见），
         // 用户可见合集目录只在合成成功后出现最终 MP4；成功失败都清临时目录（「临时文件必须清理」令）
         var tmpDir = _storage.CreateTempSessionDir(sessionTag);

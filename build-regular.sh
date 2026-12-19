@@ -14,7 +14,7 @@ cd "$SRC"
 export DOTNET_ROOT=/root/workspace/.local/dotnet10
 export PATH=$DOTNET_ROOT:$PATH
 export DOTNET_gcServer=0
-SDK_ARGS="-p:AndroidSdkDirectory=/root/workspace/.local/android-sdk -p:JavaSdkDirectory=/root/workspace/.local/jdk-21.0.13+9"
+SDK_ARGS="-p:AndroidSdkDirectory=/root/workspace/.local/android-sdk -p:JavaSdkDirectory=/root/workspace/.local/jdk-21"
 TARGET="${1:-both}"
 
 build_tv() {

@@ -162,10 +162,26 @@ public static class TsRemuxer
 
         if (muxer is null)
         {
-            muxer = new MediaMuxer(outPath, MuxerOutputType.Mpeg4);
-            if (videoFmt is not null) muxVideo = muxer.AddTrack(videoFmt);
-            if (audioFmt is not null) muxAudio = muxer.AddTrack(audioFmt);
-            muxer.Start();
+            // 封装器初始化失败不毒化整档（Run#50447100170 实锤：首片 AddTrack 失败后残留未启动
+            // 实例，后续好片全部「muxer is not started」被跳过，收口 Stop 再炸「wrong state
+            // (INITIALIZED)」——246 片好片整档归零）。原口径赋值在前、Start 在后，半初始化实例
+            // 残留 ref 毒化全程；现改 Start 成功才移交，失败释放残留复位轨道账，交下一好片重新初始化
+            MediaMuxer? pending = null;
+            try
+            {
+                pending = new MediaMuxer(outPath, MuxerOutputType.Mpeg4);
+                if (videoFmt is not null) muxVideo = pending.AddTrack(videoFmt);
+                if (audioFmt is not null) muxAudio = pending.AddTrack(audioFmt);
+                pending.Start();
+                muxer = pending;
+            }
+            catch
+            {
+                muxVideo = -1;
+                muxAudio = -1;
+                pending?.Release();
+                throw;
+            }
         }
 
         offsetUs = NextOffsetUs(maxPtsUs, ext.SampleTime, offsetUs);
