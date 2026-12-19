@@ -33,8 +33,8 @@ public sealed class HlsRecorder
     private const string FallbackUserAgent =
         "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 Chrome/124.0.0.0 Mobile Safari/537.36";
 
-    /// <summary>单分片账：序号、文件名、PDT 绝对时刻（可空）、落盘墙钟。</summary>
-    private sealed record Seg(long Seq, string File, double DurSec, DateTime? Pdt, DateTime Wall);
+    /// <summary>单分片账：序号、文件名、PDT 绝对时刻（可空）、落盘墙钟、文件名毫秒纪元（可空）。</summary>
+    private sealed record Seg(long Seq, string File, double DurSec, DateTime? Pdt, DateTime Wall, DateTime? FileEpoch);
 
     private IReadOnlyDictionary<string, string>? _headers;   // 中途换源可重锚（Run#49486260860 实锤：换源后新源头请求头随新冠军走）
     private string? _pinnedHost;   // 录制锁域（Run#49223586240 实锤：同一冠军票址竞速验证可达、起录 7 秒起连续 403——域名池每请求轮取换域，签名票疑绑域；录制会话锁冠军域名不轮取）
@@ -198,7 +198,7 @@ public sealed class HlsRecorder
                     using var stream = File.Create(Path.Combine(tmpDir, file));
                     var bytes = await FetchBytesPinnedAsync(seg.Url, stream, rct).ConfigureAwait(false);
                     bytesTotal += bytes;
-                    segs.Add(new Seg(seg.Seq, file, seg.DurSec, seg.Pdt, DateTime.Now));
+                    segs.Add(new Seg(seg.Seq, file, seg.DurSec, seg.Pdt, DateTime.Now, seg.FileEpoch));
                     liveSec += seg.DurSec;
                     onProgress?.Invoke((long)liveSec);
                     nextSeq = seg.Seq + 1;
@@ -404,7 +404,7 @@ public sealed class HlsRecorder
                         using var stream = File.Create(Path.Combine(tmpDir, file));
                         var bytes = await FetchBytesPinnedAsync(seg.Url, stream, ct).ConfigureAwait(false);
                         bytesTotal += bytes;
-                        segs.Add(new Seg(seg.Seq, file, seg.DurSec, seg.Pdt, DateTime.Now));
+                        segs.Add(new Seg(seg.Seq, file, seg.DurSec, seg.Pdt, DateTime.Now, seg.FileEpoch));
                         liveSec += seg.DurSec;
                         onProgress?.Invoke((long)liveSec);
                         nextSeq = seg.Seq + 1;
@@ -478,7 +478,18 @@ public sealed class HlsRecorder
         onTrimStart?.Invoke(); // 进裁剪沿：任务页「裁剪中」态亮出（反馈批：停录到出产物不再黑箱）
         // 裁剪口径在共享层（TaoLive.App.RecTrim，测试直测）：PDT 片按 PDT 中点落窗，无 PDT 片按
         // 落盘墙钟落窗（Run#49497554063 实锤：混合账原口径把无 PDT 片整账丢弃，0/40 入产物）
-        var trimAccount = segs.Select(s => new global::TaoLive.App.RecTrim.SegTrim(s.DurSec, s.Pdt, s.Wall)).ToList();
+        // 时间锚优先级（Run#50065617467 S8 实锤）：文件名毫秒纪元 > PDT > 落盘墙钟——
+        // 文件名纪元=源站绝对 UTC 时刻，与设备时区、PDT 形态全解耦；PDT 形态随源变（naive/带偏移），
+        // 墙钟依赖设备时区一致性，两锚在云测环境已两趟整账判窗外。
+        var withPdt = segs.Count(s => s.Pdt is not null);
+        var withFileEpoch = segs.Count(s => s.FileEpoch is not null);
+        var first = segs.Count > 0 ? segs[0] : null;
+        var last = segs.Count > 0 ? segs[^1] : null;
+        _trace($"[录制] 裁剪诊断：tz={TimeZoneInfo.Local.Id} off={TimeZoneInfo.Local.GetUtcOffset(DateTime.Now).TotalHours:F1}h " +
+               $"窗=[{DateTimeOffset.FromUnixTimeSeconds(startEpoch).LocalDateTime:o},{DateTimeOffset.FromUnixTimeSeconds(endEpoch).LocalDateTime:o}] " +
+               $"片账=[{segs.Count}片 PDT={withPdt} 纪元={withFileEpoch}] " +
+               $"首Wall={first?.Wall:o} 末Wall={last?.Wall:o} 首纪元={first?.FileEpoch:o} 首PDT={first?.Pdt:o}");
+        var trimAccount = segs.Select(s => new global::TaoLive.App.RecTrim.SegTrim(s.DurSec, s.FileEpoch ?? s.Pdt, s.Wall)).ToList();
         var keepIdx = global::TaoLive.App.RecTrim.SelectInWindow(trimAccount, startEpoch, endEpoch);
         var trimmed = keepIdx.Select(i => segs[i]).ToList();
         var manifestName = $"{sessionTag}.m3u8";
@@ -619,7 +630,7 @@ public sealed class HlsRecorder
 
     // ---------- 清单解析 ----------
 
-    private sealed record MediaSeg(long Seq, string Url, double DurSec, DateTime? Pdt);
+    private sealed record MediaSeg(long Seq, string Url, double DurSec, DateTime? Pdt, DateTime? FileEpoch);
 
     private static List<MediaSeg> ParseMediaPlaylist(string body, string baseUrl)
     {
@@ -646,13 +657,26 @@ public sealed class HlsRecorder
             }
             else if (line.Length > 0 && !line.StartsWith('#'))
             {
-                segs.Add(new MediaSeg(seq, AbsoluteUrl(baseUrl, line), dur, pdt));
+                segs.Add(new MediaSeg(seq, AbsoluteUrl(baseUrl, line), dur, pdt, TryParseFileEpoch(line)));
                 seq++;
                 pdt = null;
                 dur = 0;
             }
         }
         return segs;
+    }
+
+    // 文件名毫秒纪元（Run#50065617467 S8 实锤：浙江 ali 源分片名=13 位毫秒 UTC 纪元，
+    // 1797517233550 与取流诊断时刻秒级吻合——源站生成的绝对时刻，与设备时区、PDT 形态全解耦，
+    // 比 PDT（形态随源变）与落盘墙钟（设备时区依赖）都可靠，裁剪落窗首选锚）。
+    internal static DateTime? TryParseFileEpoch(string urlOrFile)
+    {
+        var m = System.Text.RegularExpressions.Regex.Match(urlOrFile, @"(\d{13})(?:\.ts)?\s*$");
+        if (!m.Success || !long.TryParse(m.Groups[1].Value, out var ms)) return null;
+        var epoch = DateTimeOffset.FromUnixTimeMilliseconds(ms);
+        // 合理窗（2020–2030）防误匹配：非纪元数字串直接弃用
+        if (epoch.Year is < 2020 or > 2030) return null;
+        return epoch.LocalDateTime;
     }
 
     private static string? ParseAttr(string line, string key)

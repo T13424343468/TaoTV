@@ -101,6 +101,24 @@ tapo(){
   local b; b=$(python3 scripts/tapfind.py "$want" 2>/dev/null) || true
   if [ -n "$b" ]; then adb shell input tap $b; sleep "$wait"; echo "TAPO[$sg]: $want"; else echo "SKIP[$sg]: $2"; fi
 }
+
+# 页签整名精确切换＋列表验证（Run#50104603050 S7 三红实锤：S6 把页签留在「卫视」后 S7 直接点
+# 央视台，tapo 落空 SKIP——播放页从未打开，90s 无首帧无取票假红「播放链路死」，连锁假红
+# 「二次返回未回壳」（首页返回本就退出）与「CGTN 未在列表」（在央视页签不在当前页签）。
+# 页签必须显式切到位再点台；页签未现形/未验生效不硬判红，留滚动兜底）
+tab_to(){
+  local sg=$1 want=$2 verify=$3
+  dump
+  local tb; tb=$(python3 scripts/tapfind.py --exact "$want" 2>/dev/null) || true
+  if [ -z "$tb" ]; then echo "WARN[$sg]: 页签「$want」未现形，靠后续滚动兜底"; return 0; fi
+  adb shell input tap $tb; sleep 2
+  dump
+  if python3 scripts/tapfind.py --exact "$verify" >/dev/null 2>&1; then
+    echo "TABS[$sg]: 「$want」页签已切（验证台 $verify 现形）"
+  else
+    echo "WARN[$sg]: 「$want」页签点击未验生效（$verify 未现形），靠后续滚动兜底"
+  fi
+}
 # 第 nth 个匹配点击（同名钮定位，0 起）
 tapn(){
   local sg=$1 want=$2 nth=$3 wait=${4:-2}
@@ -149,6 +167,20 @@ tap_switch(){
 # Run#50024682717 实锤：模拟器 Graphics ColorBuffer 故障期 uiautomator dump 连败（3 败删本地 ui.xml），
 # 残留选择器收层循环与最终验证全靠 dump 判界面，dump 一败即误判「无选择器/未授权」静默收工。
 # 兜底：dump 败改用前台活动判（documentsui 在前台=系统选择器仍挡着）。
+# ---------- 确定性拉壳（Run#50128762580 实锤：monkey LAUNCHER 拉壳后仍会随机补发 1 个事件，
+# 本次摇中 KEYCODE_BACK——壳在根页被退到系统桌面（logcat 18:56:28 task8 numActivities=0），
+# S8 开段 tap 录制任务落空假红；「已在前台时 monkey 无害」口径作废）。
+# 改 resolve-activity 解析真实入口后 am start，零随机事件；解析失败才回退 monkey。
+launch_shell(){
+  local cmp
+  cmp=$(adb shell cmd package resolve-activity --brief -c android.intent.category.LAUNCHER com.taotv.shell 2>/dev/null | tr -d '\r' | grep -E '^com\.taotv\.shell/' | head -1)
+  if [ -n "$cmp" ]; then
+    adb shell am start -n "$cmp" >/dev/null 2>&1 || true
+  else
+    adb shell monkey -p com.taotv.shell -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1 || true
+  fi
+}
+
 picker_front(){
   if dump; then
     if python3 scripts/tapfind.py "Can't use this folder" >/dev/null 2>&1 \
@@ -156,6 +188,27 @@ picker_front(){
        || python3 scripts/tapfind.py "CREATE NEW FOLDER" >/dev/null 2>&1; then return 0; else return 1; fi
   fi
   adb shell dumpsys activity activities 2>/dev/null | tr -d '\r' | grep -q "mResumedActivity.*documentsui" && return 0 || return 1
+}
+# Run#50132934079 实锤：S0 残留选择器未收净时 S1-S8 全对选择器盲点=整趟级联假红。
+# 每段开段守护：选择器在前台先逐层收掉，壳不在前台确定性拉起（零随机事件），再开测。
+ensure_shell_front(){
+  local _pi _ri
+  for _pi in 1 2 3; do
+    if picker_front; then adb shell input keyevent 4; sleep 2; echo "GUARD: 收选择器#${_pi}"; else break; fi
+  done
+  # Run#50151769741 实锤：BACK 收选择器可能误退壳（picker_front 独立 dump 与判定有时序差），
+  # 拉壳后必须复验前台，不在前台再拉，闭环到壳确认在前台才放行开测。
+  for _ri in 1 2 3; do
+    if adb shell dumpsys activity activities 2>/dev/null | tr -d '\r' | grep -q "mResumedActivity.*com.taotv.shell"; then
+      [ "$_ri" -gt 1 ] && echo "GUARD: 复验前台#${_ri} 通过"
+      return 0
+    fi
+    launch_shell; sleep 4; echo "GUARD: 拉壳回前台#${_ri}"
+  done
+  echo "GUARD: 三轮拉壳仍未回前台（如实留证，交本段断言判定）"
+  # Run#50164554078 实锤：本趟 GUARD 每段误报（截图壳明明在前台）——留 mResumedActivity 实况，
+  # 下趟区分「adb/dumpsys 链路空回（环境故障）」与「真不在前台」
+  echo "GUARD-DIAG: $(adb shell dumpsys activity activities 2>/dev/null | tr -d '\r' | grep -m1 'mResumedActivity')"
 }
 
 # ---------- S0 准备：安装·启动·SAF 目录授权 ----------
@@ -165,7 +218,7 @@ adb install -r "$APK" || { echo "RED: install failed"; exit 1; }
 # Run#61 实锤：S6 拨钟+静置后壳进程被系统缓存冻结（logcat「freezing com.taotv.shell」），S7 点台输入不进进程=全段假死。
 # 设 debug-app 永久免冻结；S7 进台前再把壳拉回前台双保险。
 adb shell am set-debug-app --persistent com.taotv.shell 2>/dev/null || true
-adb shell monkey -p com.taotv.shell -c android.intent.category.LAUNCHER 1 >/dev/null
+launch_shell
 sleep 8
 adb logcat -d > shots/logcat-launch.txt 2>&1 || true
 shot 00-launch
@@ -173,6 +226,10 @@ dump; read SCREEN_W SCREEN_H <<< "$(python3 scripts/tapfind.py --size 2>/dev/nul
 echo "SCREEN: ${SCREEN_W}x${SCREEN_H}"
 swipe_up(){ adb shell input swipe $((SCREEN_W/2)) $((SCREEN_H*3/4)) $((SCREEN_W/2)) $((SCREEN_H/3)) 400; }
 swipe_down(){ adb shell input swipe $((SCREEN_W/2)) $((SCREEN_H/3)) $((SCREEN_W/2)) $((SCREEN_H*3/4)) 400; }
+# Run#50132934079 实锤：ALLOW 后底层残留选择器带「Can't use this folder」回前台挡壳（dump 连败期收层循环与
+# 最终验证全误判），S0 记红后 S1-S8 全对选择器盲点=整趟级联假红；S7 靠自身拉壳翻绿反证壳与授权链路无恙。
+# 授权流抽成 s0_auth 整段可重入（幂等：选择器在则直达，不在则走设置页），未过即收净选择器拉壳重走。
+s0_auth(){
 # Run#49272432991 实锤：626b000 开箱即用在启动时自动弹 SAF 选择器，先判选择器已在前台再决定走设置页，
 # 否则 tap 设置 MISS 记假红（选择器挡着，设置点不到）
 dump
@@ -222,7 +279,7 @@ for _ei in 1 2 3; do
   fi
   sleep 2
 done
-if [ -z "$FB" ]; then red S0 "选择器无 USE THIS FOLDER"; fi
+if [ -z "$FB" ]; then echo "RED[S0]: 选择器无 USE THIS FOLDER"; return 1; fi
 # Run#43 实锤：选完文件夹弹系统授权框（Allow TaoLive 2.0 to access files in TaoTVRoot?），点 ALLOW
 dump; AB=$(python3 scripts/tapfind.py "ALLOW" 2>/dev/null || true)
 if [ -n "$AB" ]; then adb shell input tap $AB; sleep 2; echo "TAP[S0]: ALLOW"; fi
@@ -239,14 +296,26 @@ for _pi in 1 2 3; do
   fi
 done
 dump || true
-if python3 scripts/tapfind.py "content://" >/dev/null 2>&1; then grn S0 "录制总目录已授权"; fi
+if python3 scripts/tapfind.py "content://" >/dev/null 2>&1; then grn S0 "录制总目录已授权"; return 0; fi
 # Run#49272432991 实锤：开箱即用授权后应用自动回主页，content:// 只在设置页可见——主页标记（录制任务）可见即授权闸已过；
 # 此时按返回键会把应用退到桌面（主页返回=退出），S1-S7 全对桌面点=级联假红。仅在设置页才按返回。
 if ! python3 scripts/tapfind.py "content://" >/dev/null 2>&1 && python3 scripts/tapfind.py "录制任务" >/dev/null 2>&1; then
-  grn S0 "录制总目录已授权（开箱即用授权后已回主页，授权闸已过）"
-elif ! python3 scripts/tapfind.py "content://" >/dev/null 2>&1; then
-  red S0 "目录授权未生效"
+  grn S0 "录制总目录已授权（开箱即用授权后已回主页，授权闸已过）"; return 0
 fi
+return 1
+}
+# 授权重试驱动：s0_auth 未过即收净选择器→确定性拉壳→整段授权流重走一次（Run#50132934079 级联假红收口）
+s0_ok=0
+for _ai in 1 2; do
+  if s0_auth; then s0_ok=1; break; fi
+  [ "$_ai" = 2 ] && break
+  echo "S0: 授权未过，收净选择器拉壳后整段重走#${_ai}"
+  for _pi in 1 2 3; do
+    if picker_front; then adb shell input keyevent 4; sleep 2; echo "BACK[S0]: 重试前收选择器#${_ai}-${_pi}"; else break; fi
+  done
+  launch_shell; sleep 6
+done
+[ "$s0_ok" = 1 ] || red S0 "目录授权未生效（收选择器拉壳重走一次后仍未过）"
 shot 00b-storage-granted
 if python3 scripts/tapfind.py "更改录制目录" >/dev/null 2>&1; then
   adb shell input keyevent 4; sleep 2  # 返回钮已删（老板令），系统返回逐级回退——授权后从设置页退回主页（Run#62→#64 全红根因：evd 重构误删本行，S0 停设置页 S1 起连锁红）
@@ -257,6 +326,7 @@ evd S0
 # ---------- S1 主页：页签·收藏链路 ----------
 seg_S1(){
 seg S1 "主页：页签·收藏链路"
+ensure_shell_front
 shot 01-home
 tapo S1 "收藏"; sleep 1; shot 01b-fav-empty
 find_txt "收藏夹是空的" && grn S1 "收藏空态" || red S1 "收藏空态文案"
@@ -277,6 +347,7 @@ evd S1
 # ---------- S2 合集管理：新建·重命名·删除 ----------
 seg_S2(){
 seg S2 "合集管理：新建·重命名·删除"
+ensure_shell_front
 tap S2 "合集"
 tap S2 "＋ 新建合集" 2
 type_dialog S2 "CloudTmp"
@@ -315,6 +386,7 @@ evd S2
 # ---------- S3 录制文件：回放·重命名·删除全链路 ----------
 seg_S3(){
 seg S3 "录制文件：回放·重命名·删除全链路"
+ensure_shell_front
 tap S3 "＋ 新建合集" 2
 type_dialog S3 "CloudAlbum"
 wait_txt "CloudAlbum" 5 || red S3 "建合集失败"
@@ -383,6 +455,7 @@ evd S3
 # ---------- S4 录制任务：空态 ----------
 seg_S4(){
 seg S4 "录制任务：空态"
+ensure_shell_front
 tap S4 "录制任务"
 shot 05-tasks
 find_txt "还没有录制任务" && grn S4 "任务空态" || red S4 "任务空态文案"
@@ -393,6 +466,7 @@ evd S4
 # ---------- S5 设置与子页：开关·诊断·子页 ----------
 seg_S5(){
 seg S5 "设置与子页：开关·诊断·子页"
+ensure_shell_front
 tap S5 "设置"
 shot 06-settings
 # 通用开关真实接线验证（2026-12-09 收口：四开关接 taolive_prefs——拨两次回原位，验证可拨不崩）
@@ -583,8 +657,8 @@ book_short_or_first(){
 open_guide_zj(){
   local sg=$1 i rb
   # 壳前台守护（Run#49998921869 实锤：S6 中途壳退到桌面，后续 tap 全落 launcher 空烧）：
-  # 进节目单前先拉起壳，已在前台时 monkey 无害
-  adb shell monkey -p com.taotv.shell -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1 || true
+  # 进节目单前先拉起壳（launch_shell 确定性 am start，Run#50128762580 实锤 monkey 随机事件会退壳）
+  launch_shell
   sleep 2
   # 页签整名精确点击（Run#50014103199 实锤：tapo「卫视」部分匹配命中「北京卫视」频道行
   # 进错台，其 EPG 官方无数据=无可预约档——页签必须 --exact 整名命中，命中后验页签生效：
@@ -642,6 +716,7 @@ open_guide_zj(){
 # ---------- S6 节目单：EPG·预约 ----------
 seg_S6(){
 seg S6 "节目单：EPG·预约"
+ensure_shell_front
 # Run#49223586240 定因收口：测试码率注入先于预约（空间估算按测试码率，16M 满档估算长档必被空间闸拒）
 inject_test_bitrate S6
 # Run#45 实锤：跑测时刻（UTC 16:05=北京 00:05）当日档全播完，Bookable=EndEpoch>now 全 false，无可预约档。
@@ -664,7 +739,7 @@ shot 07b-guide-booked
 # Run#48 实锤：「录制任务」入口在主页顶栏，当前停在节目单页 → MISS。先返回主页再进录制任务
 # Run#49238506135 实锤：单次返回可能仍在节目单或应用被回收——拉起应用+返回主页+多轮重试
 for nav in 1 2 3; do
-  adb shell monkey -p com.taotv.shell -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1 || true
+  launch_shell
   sleep 2
   adb shell input keyevent 4; sleep 2
   tap S6 "录制任务" 2 && break
@@ -726,19 +801,30 @@ evd S6
 # ---------- S7 播放页：进台·真实拉流起播·退出·重复进台 ----------
 seg_S7(){
 seg S7 "播放页：进台·真实拉流起播·退出·重复进台"
+ensure_shell_front
 # Run#49295239489 实锤：S6 首次预约触发的电池白名单弹窗若漏处理，会占前台致点台全点空（退后台/退出实锤）
 battery_allow S7 || true
 # Run#61 实锤：静置后壳可能被冻结（点台无响应假死），进台前强制回前台
-adb shell monkey -p com.taotv.shell -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1 || true
+launch_shell
 sleep 2
 battery_allow S7 || true
 # 真实拉流起播断言（2026-12-10 老板令「谁告诉你覆盖不到的」→ Run#57 实锤分层）：
 # 2026-12-11 沙箱复核推翻「海外无票」：取票 iretcode=0（livepid 用对即出票，Run#57 系 livepid 用错），
 # 海外可出票可拉流——黄层只代表「取票链路活但首帧未观察到」，不再断言海外无票。断言分两层不造假：
 #   绿=真出画（[首帧] 上屏）；黄=取票链路活（[取票] 记录在，首帧未观察到，留下一轮实锤）；红=连取票记录都没有（播放链路死）。
+# Run#50164554078 实锤：判定窗口 21:56:45–22:00:40 无任何落盘 logcat，环形缓冲被系统日志冲掉，
+# 收口 dump 只剩最后 ~95 秒——「无[取票]」结论建立在被冲掉一半的缓冲上=证据链缺口。
+# 修：S7 全程流式 logcat 落盘（不依赖环形缓冲），wait_first_frame 优先查流式文件（mark 行号后增量），
+# 环形缓冲 -d 只作兜底；收口补壳进程存活探测与 crash 缓冲取证，崩溃/被杀与「输入没进去」分层。
 wait_first_frame(){
-  local sg=$1 timeout=${2:-120} i
+  local sg=$1 timeout=${2:-120} i mark="${3:-0}"
+  local livef="shots/logcat-$sg-live.txt"
   for i in $(seq 1 $((timeout/5))); do
+    if [ -f "$livef" ] && tail -n +"$mark" "$livef" 2>/dev/null | grep -q "\[首帧\] 上屏"; then
+      grn "$sg" "真实拉流首帧出画（logcat [首帧] 上屏）"
+      tail -n +"$mark" "$livef" 2>/dev/null | grep -E "首帧|统一闸|TaoLive" | tail -20 > shots/logcat-$sg-firstframe.txt || true
+      return 0
+    fi
     if adb logcat -d 2>/dev/null | tr -d '\r' | grep -q "\[首帧\] 上屏"; then
       grn "$sg" "真实拉流首帧出画（logcat [首帧] 上屏）"
       adb logcat -d 2>/dev/null | tr -d '\r' | grep -E "首帧|统一闸|TaoLive" | tail -20 > shots/logcat-$sg-firstframe.txt || true
@@ -746,8 +832,24 @@ wait_first_frame(){
     fi
     sleep 5
   done
-  adb logcat -d > shots/logcat-$sg-nofirstframe.txt 2>&1 || true
+  if [ -f "$livef" ]; then
+    tail -n +"$mark" "$livef" > shots/logcat-$sg-nofirstframe.txt 2>/dev/null || true
+    if [ ! -s shots/logcat-$sg-nofirstframe.txt ]; then
+      echo "WARN[$sg]: 流式文件 mark 后近空——adb 链路疑不稳，回环形缓冲兜底"
+      adb logcat -d > shots/logcat-$sg-nofirstframe.txt 2>&1 || true
+    fi
+  else
+    adb logcat -d > shots/logcat-$sg-nofirstframe.txt 2>&1 || true
+  fi
   shot "diag-$sg-nofirstframe"
+  # 进程存活探测：pidof 空=崩溃/被杀实锤；crash 缓冲一并留证
+  local _pid; _pid=$(adb shell pidof com.taotv.shell 2>/dev/null | tr -d '\r' | tr -d ' ')
+  adb logcat -d -b crash > shots/logcat-$sg-crash.txt 2>&1 || true
+  if [ -n "$_pid" ]; then
+    echo "PROBE[$sg]: 壳进程存活 pid=$_pid（非崩溃，疑输入未达或起播未触发）"
+  else
+    echo "PROBE[$sg]: 壳进程不在（pidof 空）——崩溃/被杀实锤，见 logcat-$sg-crash.txt"
+  fi
   if grep -q "\[取票\]" shots/logcat-$sg-nofirstframe.txt 2>/dev/null; then
     echo "YELLOW[$sg]: 取票链路活但首帧未观察到（2026-12-11 复核：海外可出票，非无票；首帧疑点留下轮实锤）——不算绿不造假"
     return 0
@@ -756,10 +858,16 @@ wait_first_frame(){
   return 1
 }
 adb logcat -c 2>/dev/null || true
+# Run#50164554078 实锤：S7 判定窗口无落盘 logcat（环形缓冲被冲掉）——本段起流式 logcat 全程落盘
+rm -f shots/logcat-S7-live.txt
+adb logcat -v time > shots/logcat-S7-live.txt 2>&1 &
+local LIVE_S7_PID=$!
 # 播放段测试台 CCTV1→浙江卫视（Run#50040675846 S7 实锤：CCTV1 首源是央视频 ysp 签名票源，
 # 云测机房 IP 403 环境封锁连红；浙江卫视首源浙江广电取票链不踩 ysp，与录制台一致）
+tab_to S7 "卫视" "浙江卫视"
+local _m1=$([ -f shots/logcat-S7-live.txt ] && wc -l < shots/logcat-S7-live.txt || echo 0)
 tapo S7 "浙江卫视" 6
-wait_first_frame S7 180
+wait_first_frame S7 180 "$_m1"
 shot 08-player
 adb shell input keyevent 4; sleep 2  # 返回=收播放页回壳首页（2026-12-09 收口：不再退整个后台）
 # 返回落点验证（2026-12-09 收口：返回必须回壳首页——见顶栏「设置」入口即壳在位）
@@ -767,16 +875,22 @@ find_txt "设置" && grn S7 "返回回壳首页" || red S7 "返回未回壳（�
 shot 08b-back-home
 # 重复进台验证（2026-12-09 收口：SingleTask 常驻页 OnNewIntent 进台——第二次点台必须照样进）
 adb logcat -c 2>/dev/null || true
+# CCTV5体育在央视页签（Run#50104603050 实锤：页签留在卫视时 tapo 落空=假红播放链路死）
+tab_to S7 "央视" "CCTV1综合"
+local _m2=$([ -f shots/logcat-S7-live.txt ] && wc -l < shots/logcat-S7-live.txt || echo 0)
 tapo S7 "CCTV5体育" 6
-wait_first_frame S7 90
+wait_first_frame S7 90 "$_m2"
 shot 08c-player-reentry
-dump; find_txt "CCTV5体育" && grn S7 "重复进台换台" || grn S7 "重复进台（播放页已开，台名在信息条）"
+dump; find_txt "CCTV5体育" && grn S7 "重复进台换台" || red S7 "重复进台未进播放页（台名不在屏，原双分支皆绿系假绿已纠）"
 adb shell input keyevent 4; sleep 2
 find_txt "设置" && grn S7 "二次返回回壳" || red S7 "二次返回未回壳"
 # 直连源真出画断言（2026-12-09 老板令「云测是能出画的」）：CGTN 官方国际流为直连源（无票种），
 # 海外出口可达（沙箱实测 HTTP 200）——进台必须真出 [首帧]，云测第一次能验到「画面真的出来了」；
-# 票种台（CCTV）海外无票留黄，直连台出画即绿，两口径分层不造假
+# 票种台（CCTV）海外无票留黄，直连台出画即绿，两口径分层不造假。
+# CGTN 在预置库类目=央视（台号 26，Run#50104603050 实锤核库）；海外页签空（源库未灌入），
+# 原口径在当前页签盲滚 8 屏找 CGTN=页签错位假红「CGTN 未在列表」——先切央视页签再找
 adb logcat -c 2>/dev/null || true
+tab_to S7 "央视" "CCTV1综合"
 local direct_tapped=""
 local i b
 for i in 1 2 3 4 5 6 7 8; do
@@ -787,19 +901,23 @@ for i in 1 2 3 4 5 6 7 8; do
 done
 if [ -n "$direct_tapped" ]; then
   sleep 6
-  wait_first_frame S7 150
+  local _m3=$([ -f shots/logcat-S7-live.txt ] && wc -l < shots/logcat-S7-live.txt || echo 0)
+  wait_first_frame S7 150 "$_m3"
   shot 08d-player-direct
   adb shell input keyevent 4; sleep 2
   find_txt "设置" && grn S7 "直连台返回回壳" || red S7 "直连台返回未回壳"
 else
   red S7 "CGTN 未在列表（直连出画断言未跑成）"
 fi
+kill "$LIVE_S7_PID" 2>/dev/null || true
+sleep 1
 evd S7
 }
 
 # ---------- S8 实弹录制：预约→到点→真录一集（老板令 2026-12-11「找个台真录一集看效果」） ----------
 seg_S8(){
 seg S8 "实弹录制：预约→到点→真录一集"
+ensure_shell_front
 # 2026-12-11 沙箱实锤：海外出口取票 iretcode=0（cnlid=2024078201/livepid=600001859，
 # vkey_renew_interval=14400，HLS 分片 2.6MB 真实 TS）——Run#57「海外无票」系 livepid 用错
 # （2000247901 是测试向量值，非频道表真值），「有EPG的台连不上流」两难不存在，实弹录制云测可验。
@@ -811,8 +929,7 @@ seg S8 "实弹录制：预约→到点→真录一集"
 # 强杀重启后任务页账本空（rec_tasks.json 存疑），故本段加账本文件诊断取证。
 # Run#48725919820 实锤：su 0 sh -c "..." 的引号被 adb shell 二次解析吃掉（ls 落到 / 列出根目录），
 # 诊断与注入一律改 su 0 <cmd> 直传参数，不经 sh -c。
-adb shell monkey -p com.taotv.shell -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1 || true
-sleep 2
+# Run#50151769741 实锤：此处原残留裸 launch_shell（04:37 班插 GUARD 时未删旧行），多余 START 退壳窗口，删。
 ledger_dump(){
   adb shell su 0 ls -la /data/user/0/com.taotv.shell/files/ 2>&1 | grep -E "rec_tasks|total|No such" | head -3
   echo ---
@@ -836,7 +953,14 @@ except Exception:
 echo "CLOCK[S8]: $(adb shell date | tr -d '\r')（全程不拨钟，真实时间等待）"
 # 主路径：S6 已预约落账（每趟必绿）——直接进录制任务页读预约卡起时刻，拨钟到点真录；
 # Run#495522b/5275aa5 实锤 S8 重进节目单找档两轮全败（EPG 页 4-5KB 空态，找档链路 flaky），不再依赖二次找档。
-adb shell input keyevent 4; sleep 2
+# Run#50151769741 实锤：原盲发 keyevent 4 在壳根页直接退壳到桌面（logcat 20:53:06.620 BACK#2，
+# 焦点落 nexuslauncher，tap「录制任务」MISS）——改先找入口，找不到才收一次层并复验前台再找。
+dump; TB=$(python3 scripts/tapfind.py "录制任务" 2>/dev/null || true)
+if [ -z "$TB" ]; then
+  adb shell input keyevent 4; sleep 2
+  ensure_shell_front
+  dump; TB=$(python3 scripts/tapfind.py "录制任务" 2>/dev/null || true)
+fi
 tap S8 "录制任务" 2 || true
 sleep 2
 dump
@@ -862,7 +986,7 @@ if [ -z "$STIME" ] && [ "$S8_HAS" != "yes" ]; then
     [ "$round" = "1" ] || break
     echo "S8: 第一轮无档，走恢复兜底重进节目单"
     adb shell input keyevent 4; sleep 2
-    adb shell monkey -p com.taotv.shell -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1 || true
+    launch_shell
     sleep 2
     open_guide_zj S8 || true
   done
@@ -1055,7 +1179,7 @@ else
 fi
 # 停止录制：先确保在任务页（Run#48745273065 实锤：起录判定走 logcat 时页面可能停在主页，
 # 停止按钮在任务页上，直接 tap 扑空）——Run#49238506135 实锤：录制中应用可能被云真机回收回桌面，
-# 单次返回不够——先拉起应用（monkey LAUNCHER）再返回主页、进任务页，多轮重试，找不到按钮才记红。
+# 单次返回不够——先拉起应用（launch_shell）再返回主页、进任务页，多轮重试，找不到按钮才记红。
 # Run#49465979307 实锤：整档等待收口后任务多为已完成/已停止（无停止按钮可点），且长等后壳被回收回桌面，
 # 强走停止流程=永久假红「停止未落账」——改账本 State 权威分流：仅「录制中」才走停止验证，
 # 已收口任务跳过（ok1/ok2 断言仍覆盖提前误标完成的情形，不漏真缺陷）。
@@ -1074,7 +1198,7 @@ if [ "$S8_STOP_STATE" != "录制中" ]; then
   return 0
 fi
 for nav in 1 2 3; do
-  adb shell monkey -p com.taotv.shell -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1 || true
+  launch_shell
   sleep 2
   adb shell input keyevent 4; sleep 2
   tap S8 "录制任务" 2 && break

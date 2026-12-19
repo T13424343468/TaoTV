@@ -130,4 +130,31 @@ public class RecTrimMixedAccountTests
             .ToList();
         Assert.Empty(Invoke(segs));
     }
+
+    // ---- 文件名毫秒纪元锚（Run#50065617467 S8 实锤：浙江 ali 源 380 片全判窗外，
+    // 纪元=源站绝对 UTC 时刻，壳层转设备本地后作片账首选锚传入 PDT 位，直测落窗）----
+
+    [Fact]
+    public void 纪元锚_与墙钟秒级吻合_落窗不触发回落()
+    {
+        // 纪元锚（设备本地绝对时刻）与落盘墙钟偏差秒级：正常落窗，不触发回落
+        var segs = new List<RecTrim.SegTrim>
+        {
+            Seg(10, WinSt.AddSeconds(-30), WinSt.AddSeconds(-31)),   // 提前量里，裁掉
+            Seg(10, WinSt.AddSeconds(30), WinSt.AddSeconds(29)),
+            Seg(10, WinSt.AddSeconds(40), WinSt.AddSeconds(39)),
+            Seg(10, WinEt.AddSeconds(-5), WinEt.AddSeconds(-6)),
+        };
+        Assert.Equal(new[] { 1, 2, 3 }, Invoke(segs));
+    }
+
+    [Fact]
+    public void 纪元锚_与墙钟系统性偏离超15分钟_仍回落墙钟兜底()
+    {
+        // 锚与墙钟偏离小时级（设备时钟错乱等）：回落机制对纪元锚同样生效
+        var segs = Enumerable.Range(0, 4)
+            .Select(i => Seg(10, WinSt.AddHours(-8).AddSeconds(i * 10), WinSt.AddSeconds(i * 10)))
+            .ToList();
+        Assert.Equal(new[] { 1, 2, 3 }, Invoke(segs));
+    }
 }
