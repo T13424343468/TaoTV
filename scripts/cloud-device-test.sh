@@ -573,7 +573,10 @@ print(next((t for t in tiers if t <= m*0.7), 1) * 1_000_000)" 2>/dev/null || ech
 pick_best_epg(){
   local NOW=$(adb shell date +%s | tr -d '\r')
   local pair code out st et total best_total="" best_pick=""
-  for pair in zhejiang:浙江卫视 hebei:河北4K guizhou:贵州卫视; do
+  # 钉定台（老板令 2026-12-20「再开9路重测」）：PIN_CHANNEL="code:频道名" 时单台选档，一路钉一台
+  local POOL="zhejiang:浙江卫视 hebei:河北4K guizhou:贵州卫视"
+  [ -n "${PIN_CHANNEL:-}" ] && POOL="$PIN_CHANNEL"
+  for pair in $POOL; do
     code="${pair%%:*}"
     out=$(curl -sS -m 10 "https://api.cntv.cn/epg/epginfo?serviceId=tvcctv&c=$code&d=$(date -u +%Y%m%d)" 2>/dev/null | NOW="$NOW" CODE="$code" python3 -c "
 import sys, json, os

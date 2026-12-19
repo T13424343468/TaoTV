@@ -12,6 +12,10 @@ on:
         description: '只跑这些段（空=全量八段，如 "S5 S7"）'
         required: false
         default: ''
+      channel:
+        description: '钉定台（空=全台选档，格式 "code:频道名"，如 "hunan:湖南卫视"）'
+        required: false
+        default: ''
 
 jobs:
   emulator:
@@ -72,7 +76,7 @@ jobs:
           # 启动前把数据分区调到12G，构建机磁盘空闲充裕，qcow2按需增长不占满
           pre-emulator-launch-script: |
             echo "disk.dataPartition.size=12288M" >> ~/.android/avd/test.avd/config.ini
-          script: ONLY="${{ github.event.inputs.only }}" bash scripts/cloud-device-test.sh
+          script: ONLY="${{ github.event.inputs.only }}" PIN_CHANNEL="${{ github.event.inputs.channel }}" bash scripts/cloud-device-test.sh
       - name: 上传截图与日志
         if: always()
         uses: actions/upload-artifact@v4
