@@ -18,6 +18,9 @@
        明文换源 startup_error 三症状同根）。类库清单只在独立出包时生效，壳是唯一应用工程，必须自声明 -->
   <uses-permission android:name="android.permission.INTERNET" />
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+  <!-- 录制期唤醒锁（Run#50447089682 江西实锤：起录 90 秒后进程冻结/打盹断网干等 4 小时零成片）：
+       PARTIAL_WAKE_LOCK 持 CPU + WIFI_FULL_HIGH_PERF 持网，录制在班期间息屏打盹不断流 -->
+  <uses-permission android:name="android.permission.WAKE_LOCK" />
   <!-- 以下应用级属性自界面层清单收归（同上实锤：类库清单不入合并清单）：
        usesCleartextTraffic=明文直播源放行；allowBackup=false=备份还原闸（老板 2026-12-03 令，
        防旧库还原复活清退源）；enableOnBackInvokedCallback=false=vc145 令（预测式返回画两次）；

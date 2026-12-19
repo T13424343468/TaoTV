@@ -1,6 +1,7 @@
 using Android.App;
 using Android.Content;
 using Android.Content.PM;
+using Android.Net.Wifi;
 using Android.OS;
 
 namespace TaoLive2.Shell.Rec;
@@ -22,6 +23,11 @@ public class RecForegroundService : Service
     // 在班守卫（Run#48742233420 实锤）：startForegroundService 后 42ms 内被 StopService，
     // 系统判 ForegroundServiceDidNotStartInTimeException 直接杀进程——升前台前不许撤
     private static volatile bool _fgStarted;
+    // 录制期唤醒锁（Run#50447089682 江西实锤：起录 90 秒后进程被冻结/打盹断网，零增长干等
+    // 4 小时到窗末零成片——前台服务不豁免 Doze 网络休眠）：录制/裁剪在班即持 PARTIAL_WAKE_LOCK
+    // + WIFI_FULL_HIGH_PERF 锁，息屏打盹不断流；无任务撤服务时释放，不白耗电
+    private static PowerManager.WakeLock? _wake;
+    private static WifiManager.WifiLock? _wifi;
 
     public override IBinder? OnBind(Intent? intent) => null;
 
@@ -32,10 +38,49 @@ public class RecForegroundService : Service
         var text = intent?.GetStringExtra(ExtraText) ?? "";
         StartForeground(NotifyId, BuildNotification(title, text, progress: -1));
         _fgStarted = true;
+        AcquireLocks(this);
         // 开机/服务点火即装配调度器（账本+恢复扫描）；壳启动路径经壳 OnCreate 同款装配，幂等。
         // 账本走 Open 共享单例（Run#49217868424 实锤：此处曾 new 独立实例，调度器状态机与界面层账实两本）
         RecScheduler.I.EnsureStarted(this, RecLedger.Open(FilesDir!.AbsolutePath));
         return StartCommandResult.NotSticky;
+    }
+
+    public override void OnDestroy()
+    {
+        ReleaseLocks();
+        base.OnDestroy();
+    }
+
+    private static void AcquireLocks(Context ctx)
+    {
+        try
+        {
+            if (_wake is null)
+            {
+                var pm = ctx.GetSystemService(Context.PowerService) as PowerManager;
+                _wake = pm?.NewWakeLock(WakeLockFlags.Partial, "taotv:rec");
+                _wake?.SetReferenceCounted(false);
+            }
+            if (_wake is not null && !_wake.IsHeld) _wake.Acquire();
+        }
+        catch { /* 锁失败不拖垮录制 */ }
+        try
+        {
+            if (_wifi is null)
+            {
+                var wm = ctx.GetSystemService(Context.WifiService) as WifiManager;
+                _wifi = wm?.CreateWifiLock(Android.Net.WifiMode.FullHighPerf, "taotv:recwifi");
+                _wifi?.SetReferenceCounted(false);
+            }
+            if (_wifi is not null && !_wifi.IsHeld) _wifi.Acquire();
+        }
+        catch { /* 锁失败不拖垮录制 */ }
+    }
+
+    private static void ReleaseLocks()
+    {
+        try { if (_wake is not null && _wake.IsHeld) _wake.Release(); } catch { }
+        try { if (_wifi is not null && _wifi.IsHeld) _wifi.Release(); } catch { }
     }
 
     /// <summary>同步出入口：有录制中任务=起服务刷通知；无=撤服务（幂等，泵拍与状态沿都调）。
