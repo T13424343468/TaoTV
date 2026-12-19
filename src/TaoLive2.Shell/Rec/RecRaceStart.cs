@@ -57,7 +57,7 @@ public static class RecRaceStart
             }
             catch (OperationCanceledException) when (raceCt.IsCancellationRequested && !ct.IsCancellationRequested)
             { continue; }   // 败者被撤，不计败因
-            catch (OperationCanceledException) { throw; }   // 外层取消：整场竞速收口
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }   // 外层取消：整场竞速收口
             catch (Exception ex) { last = ex; trace($"[竞速] 一路出局：{ex.Message}"); continue; }
             if (w is not null)
             {
@@ -89,7 +89,7 @@ public static class RecRaceStart
             {
                 url = await tickets.ResolveAsync(src, channelId, ct).ConfigureAwait(false);
             }
-            catch (OperationCanceledException) { throw; }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             catch { url = null; }
             if (string.IsNullOrEmpty(url)) { trace($"[竞速] {label} 独立+共享取票空，出局"); return null; }
             trace($"[竞速] {label} 独立取票空，共享票兜底（探活验证把关）");

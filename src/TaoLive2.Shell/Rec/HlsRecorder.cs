@@ -126,7 +126,7 @@ public sealed class HlsRecorder
         {
             variantLadder = await VariantLadderAsync(playlistUrl, ct, RecTestParams.BitrateBps, _trace, _headers, _pinnedHost, _pinnedUa).ConfigureAwait(false);
         }
-        catch (OperationCanceledException) { throw; }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (SourceUnavailableException) { throw; }
         catch (Exception ex)
         {
@@ -205,7 +205,7 @@ public sealed class HlsRecorder
                     lastCaptureUtc = DateTime.UtcNow;   // 原地重试拿到片也算落盘（重竞速触发基点）
                     return false;
                 }
-                catch (OperationCanceledException) { throw; }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
                 catch (Exception ex2) { ex = ex2; }
             }
         }
@@ -249,7 +249,7 @@ public sealed class HlsRecorder
                     }
                 }
             }
-            catch (OperationCanceledException) { throw; }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             catch (Exception rex) { _trace($"[录制] 同源重取票未成，继续原票重试：{rex.Message}"); }
         }
 
@@ -287,7 +287,7 @@ public sealed class HlsRecorder
                 _trace($"[录制] 中途换源成功：整段切换新冠军续录（已录 {segs.Count} 片/{liveSec:F0}s 保留，缺口如实）");
                 return true;
             }
-            catch (OperationCanceledException) { throw; }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             catch (Exception rex) { _trace($"[录制] 中途重竞速失败，继续原源重试：{rex.Message}"); return false; }
         }
 
@@ -411,7 +411,7 @@ public sealed class HlsRecorder
                         segFailStreak = 0;
                         lastCaptureUtc = DateTime.UtcNow;
                     }
-                    catch (OperationCanceledException) { throw; }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
                     catch (Exception ex)
                     {
                         // 空壳即删（Run#49014121953 实锤）：先建文件后抓取，失败留下的空壳不入账，
@@ -514,7 +514,7 @@ public sealed class HlsRecorder
             _trace($"[录制] MP4 合成完成：{mp4Name}（无损重封装，临时分片与清单已清）");
             return (mp4Name, bitrate, recordedSec, true, null);
         }
-        catch (OperationCanceledException) { throw; }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception ex)
         {
             // 账实相符（2026-12-14 老板令）：合成失败如实上交调度器，不冒充完成；
@@ -567,7 +567,7 @@ public sealed class HlsRecorder
             var n = await FetchBytesAsync(segUrl, sink, ct, headers, pinnedHost, pinnedUa).ConfigureAwait(false);
             if (n <= 0) throw new IOException("分片 0 字节");
         }
-        catch (OperationCanceledException) { throw; }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception ex)
         {
             trace?.Invoke($"[竞速] 分片试抓 {segUrl} 失败：{ex.Message}");

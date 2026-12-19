@@ -126,7 +126,7 @@ public static class TsRemuxer
                     doneSec += durSec;
                     onProgressSec?.Invoke((long)doneSec);
                 }
-                catch (OperationCanceledException) { throw; }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
                 catch (Exception ex)
                 {
                     // 单片坏损不废整档（Run#49451162641 实锤：一片「Failed to instantiate extractor」

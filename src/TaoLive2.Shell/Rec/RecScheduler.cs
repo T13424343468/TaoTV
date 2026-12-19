@@ -228,7 +228,7 @@ public sealed class RecScheduler
                     {
                         (ordered, channelId) = await ResolveSourcesAsync(t, cts.Token).ConfigureAwait(false);
                     }
-                    catch (OperationCanceledException) { throw; }
+                    catch (OperationCanceledException) when (cts.Token.IsCancellationRequested) { throw; }
                     catch (Exception resolveEx)
                     {
                         last = resolveEx;
@@ -267,7 +267,7 @@ public sealed class RecScheduler
                                     fresh = await tickets.ResolveIndependentAsync(src, channelId, cts.Token)
                                         .ConfigureAwait(false);
                                 }
-                                catch (OperationCanceledException) { throw; }
+                                catch (OperationCanceledException) when (cts.Token.IsCancellationRequested) { throw; }
                                 catch { fresh = null; }
                                 if (string.IsNullOrEmpty(fresh))
                                 {
@@ -275,7 +275,7 @@ public sealed class RecScheduler
                                     {
                                         fresh = await tickets.ResolveAsync(src, channelId, cts.Token).ConfigureAwait(false);
                                     }
-                                    catch (OperationCanceledException) { throw; }
+                                    catch (OperationCanceledException) when (cts.Token.IsCancellationRequested) { throw; }
                                     catch { fresh = null; }
                                     if (!string.IsNullOrEmpty(fresh))
                                         Trace("[录制] 同源重取票：独立口空，共享票兜底");
@@ -355,7 +355,7 @@ public sealed class RecScheduler
                             }
                             return;
                         }
-                        catch (OperationCanceledException) { throw; }
+                        catch (OperationCanceledException) when (cts.Token.IsCancellationRequested) { throw; }
                         catch (SourceUnavailableException ex) { last = ex; Trace($"[录制] 冠军源起录即败换下一批：{ex.Message}"); }
                     }
                     // 全部源试尽：不放弃（断流不限制次数），10 秒后回头从第一批再试
@@ -364,11 +364,20 @@ public sealed class RecScheduler
                 }
                 throw last ?? new IOException("到节目结束未能录到任何分片");
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (cts.Token.IsCancellationRequested)
             {
                 t.State = RecTaskEntity.Stopped;
                 t.FailReason = "用户停止录制";
                 ledger.Persist();
+            }
+            catch (OperationCanceledException oce)
+            {
+                // 非会话取消的 OCE＝HTTP 超时（TaskCanceledException 是其子类，Run#50480725243 实锤：
+                // 换源后首拍超时被误标「用户停止录制」整档归零）——如实记取流失败，不冒充用户停止
+                t.State = RecTaskEntity.Stopped;
+                t.FailReason = $"取流失败：{oce.Message}";
+                ledger.Persist();
+                Trace($"[录制] 失败：{t.Program} — 取流超时（非用户停止）：{oce.Message}");
             }
             catch (Exception ex)
             {
