@@ -79,3 +79,9 @@ jobs:
         with:
           name: shell-cloud-shots
           path: shots/
+      - name: 上传录制产物MP4
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: shell-cloud-recording
+          path: products/

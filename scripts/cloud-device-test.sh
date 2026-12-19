@@ -1199,6 +1199,22 @@ else
   echo "DIAG[S8-noSeg]: $(adb shell su 0 cat /data/user/0/com.taotv.shell/files/taotv_crash.log 2>/dev/null | tr -d '\r' | tail -c 3500)"
   red S8 "完整节目验证未过（${S8_DETAIL#S8_FULL: }，三条件有缺，见 logcat-S8-noseg 与诊断账）"
 fi
+# 录制产物取证（老板令 2026-12-20「录制产物呢」）：成片 MP4 拉出真机随工件上传，不再只留账面
+S8_MP4=$(grep 'S8_FULL:' /tmp/s8_full.txt | sed -n 's/.*file=\(rec_[0-9_]*\.mp4\).*/\1/p' | head -1)
+if [ -n "$S8_MP4" ]; then
+  mkdir -p products
+  S8_DEVPATH=$(adb shell su 0 find /sdcard -name "$S8_MP4" 2>/dev/null | tr -d '\r' | head -1)
+  if [ -n "$S8_DEVPATH" ]; then
+    if adb pull "$S8_DEVPATH" "products/$S8_MP4"; then
+      ls -la products/
+      grn S8 "成片已取出（products/$S8_MP4）"
+    else
+      echo "WARN[S8]: 成片拉取失败（$S8_DEVPATH），账面产物仍在"
+    fi
+  else
+    echo "WARN[S8]: 成片在真机上未找到（$S8_MP4），账面产物仍在"
+  fi
+fi
 # 停止录制：先确保在任务页（Run#48745273065 实锤：起录判定走 logcat 时页面可能停在主页，
 # 停止按钮在任务页上，直接 tap 扑空）——Run#49238506135 实锤：录制中应用可能被云真机回收回桌面，
 # 单次返回不够——先拉起应用（launch_shell）再返回主页、进任务页，多轮重试，找不到按钮才记红。
