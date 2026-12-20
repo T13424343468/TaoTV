@@ -587,13 +587,18 @@ now = int(now)
 try:
     d = json.load(sys.stdin)
     best = None
+    near = None
     for e in (d.get(code, {}) or {}).get('program', []):
         st, et = int(e['st']), int(e['et'])
         if st <= now: continue
         total = (st - now) + (et - st)
+        if near is None: near = (st, et, total)
         if total <= 5400 and (best is None or total < best[0]):
             best = (total, st, et)
     if best: print(best[1], best[2])
+    elif near:
+        # 钉台诊断（Run#50561371734 实锤：钉台档超预算静默空手=回退别台）——最近档去哪了留痕
+        print(f'PININFO[{code}]: 最近未来档超预算 near_st={near[0]} near_et={near[1]} wait+dur={near[2]}s', file=sys.stderr)
 except Exception:
     pass")
     [ -z "$out" ] && continue
@@ -639,6 +644,12 @@ book_short_or_first(){
   local TAG="$1" TARGET ST ET RNG BB i sz NJ=0 LASTSZ="" CH=""
   BOOKED=0
   TARGET=$(pick_best_epg)
+  # 钉台铁律（Run#50561371734 实锤：钉台档超预算空手→静默回退浙江首档=九路同档，违背一路钉一台）：
+  # PIN_CHANNEL 在场时选档空手一律如实记红，绝不回退别台首档
+  if [ -z "$TARGET" ] && [ -n "${PIN_CHANNEL:-}" ]; then
+    red S6 "钉台${PIN_CHANNEL#*:}无可预约档（90分钟预算内无档，不回退别台——老板令一路钉一台）"
+    return
+  fi
   if [ -n "$TARGET" ]; then
     # TARGET 格式：code 频道名 st et（全台选档，2026-12-18 老板令）
     local _rest; _rest="${TARGET#* }"; CH="${_rest%% *}"; _rest="${_rest#* }"
@@ -648,7 +659,12 @@ book_short_or_first(){
     # 全台选档：选中台≠当前节目单台时，先切到该台节目单（S6 入口已开浙江卫视）
     if [ -n "$CH" ] && [ "$CH" != "浙江卫视" ]; then
       find_txt "频道节目单 · 浙江卫视" && { adb shell input keyevent 4; sleep 2; }
-      open_guide_zj "$TAG" "$CH" || { echo "WARN[$TAG]: $CH 节目单未开，回退浙江卫视首档路径"; open_guide_zj "$TAG" || true; CH=""; }
+      open_guide_zj "$TAG" "$CH" || {
+        if [ -n "${PIN_CHANNEL:-}" ]; then
+          red S6 "钉台${CH}节目单未开成（不回退别台——老板令一路钉一台）"; return
+        fi
+        echo "WARN[$TAG]: $CH 节目单未开，回退浙江卫视首档路径"; open_guide_zj "$TAG" || true; CH=""
+      }
     fi
     for i in 1 2 3 4 5 6 7 8 9 10; do
       dump
@@ -1203,19 +1219,39 @@ else
   red S8 "完整节目验证未过（${S8_DETAIL#S8_FULL: }，三条件有缺，见 logcat-S8-noseg 与诊断账）"
 fi
 # 录制产物取证（老板令 2026-12-20「录制产物呢」）：成片 MP4 拉出真机随工件上传，不再只留账面
+# Run#50561371734 实锤：su 0 find /sdcard 静默空手（SAF 落盘在 /sdcard FUSE 视图 find 不中）——
+# 改多层定位：①合集目录直点 ls（账本 Album 字段+两个已知 SAF 树落点）；②su find /data/media
+# （FUSE 背层实盘）；③MediaStore content 表查询。拉取 adb pull 失败再走 su cat 流式兜底；
+# 全部落空打地面真相（目录树+实盘 find），下趟不再盲猜。
 S8_MP4=$(grep 'S8_FULL:' /tmp/s8_full.txt | sed -n 's/.*file=\(rec_[0-9_]*\.mp4\).*/\1/p' | head -1)
 if [ -n "$S8_MP4" ]; then
   mkdir -p products
-  S8_DEVPATH=$(adb shell su 0 find /sdcard -name "$S8_MP4" 2>/dev/null | tr -d '\r' | head -1)
+  S8_DEVPATH=""
+  for d in /sdcard/TaoTVRoot/CloudAlbum /sdcard/Download/TaoTVRoot/CloudAlbum; do
+    P=$(adb shell ls "$d/$S8_MP4" 2>/dev/null | tr -d '\r' | head -1)
+    if [ -n "$P" ]; then S8_DEVPATH="$P"; break; fi
+  done
+  if [ -z "$S8_DEVPATH" ]; then
+    S8_DEVPATH=$(adb shell su 0 find /data/media /sdcard -name "$S8_MP4" 2>/dev/null | tr -d '\r' | head -1)
+  fi
+  if [ -z "$S8_DEVPATH" ]; then
+    S8_DEVPATH=$(adb shell content query --uri content://media/external/file --projection _data --where "display_name='$S8_MP4'" 2>/dev/null | tr -d '\r' | sed -n 's/.*_data=\(.*\)$/\1/p' | head -1)
+  fi
   if [ -n "$S8_DEVPATH" ]; then
-    if adb pull "$S8_DEVPATH" "products/$S8_MP4"; then
+    if adb pull "$S8_DEVPATH" "products/$S8_MP4" 2>/dev/null && [ -s "products/$S8_MP4" ]; then
       ls -la products/
       grn S8 "成片已取出（products/$S8_MP4）"
+    elif adb exec-out su 0 cat "$S8_DEVPATH" > "products/$S8_MP4" && [ -s "products/$S8_MP4" ]; then
+      ls -la products/
+      grn S8 "成片已取出（su cat 流式 $S8_DEVPATH）"
     else
-      echo "WARN[S8]: 成片拉取失败（$S8_DEVPATH），账面产物仍在"
+      echo "WARN[S8]: 成片定位在 $S8_DEVPATH 但拉取失败，账面产物仍在"
     fi
   else
-    echo "WARN[S8]: 成片在真机上未找到（$S8_MP4），账面产物仍在"
+    echo "WARN[S8]: 成片在真机上未找到（$S8_MP4），地面真相如下"
+    adb shell ls -laR /sdcard/TaoTVRoot /sdcard/Download/TaoTVRoot 2>&1 | tr -d '\r' | tail -40
+    echo "GROUND[S8]: 实盘 rec_*.mp4 搜索："
+    adb shell su 0 find /data/media -name 'rec_*.mp4' 2>&1 | tr -d '\r' | head -10
   fi
 fi
 # 停止录制：先确保在任务页（Run#48745273065 实锤：起录判定走 logcat 时页面可能停在主页，
