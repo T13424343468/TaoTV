@@ -42,7 +42,6 @@ public sealed class ExoPlayerKernel : KernelBase, IPlayerKernel, IPlayerKernelEx
     private Forwarder? _forwarder;
     private SegmentLoadForwarder? _segmentForwarder; // 取片监听桥随源装配（老板 2026-12-02 令「逐片爬升」），换源重建
     private readonly FrameTickForwarder _frameTickForwarder; // 帧脉冲桥随内核装配一次（vc189，老线 vc76 口径），Play 全程复用
-    private DateTimeOffset _lastTickRaised; // 10Hz 节流账（渲染线程顺序回调，免锁）
     private long _lastTickRaisedMs = long.MinValue; // 之九：节流判账单调钟（零分配，DateTimeOffset 只在真过节流拍时建）
     private IntPtr _surfaceHandle;
     /// <summary>统一闸在班账：装载期真，StateReady 沿挂面后置假——期间 AttachSurfaceAsync 只记账不挂面。</summary>
