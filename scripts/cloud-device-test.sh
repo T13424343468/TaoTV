@@ -578,7 +578,8 @@ pick_best_epg(){
   [ -n "${PIN_CHANNEL:-}" ] && POOL="$PIN_CHANNEL"
   for pair in $POOL; do
     code="${pair%%:*}"
-    out=$(curl -sS -m 10 "https://api.cntv.cn/epg/epginfo?serviceId=tvcctv&c=$code&d=$(date -u +%Y%m%d)" 2>/dev/null | NOW="$NOW" CODE="$code" python3 -c "
+    # 查询日期按北京日历（Run#50513125219 凌晨趟实锤口径：date -u 在北京 0-8 点取到昨日 d，节目单整体错天）
+    out=$(curl -sS -m 10 "https://api.cntv.cn/epg/epginfo?serviceId=tvcctv&c=$code&d=$(TZ=Asia/Shanghai date +%Y%m%d)" 2>/dev/null | NOW="$NOW" CODE="$code" python3 -c "
 import sys, json, os
 now = os.environ.get('NOW','')
 code = os.environ.get('CODE','')
@@ -591,14 +592,18 @@ try:
     for e in (d.get(code, {}) or {}).get('program', []):
         st, et = int(e['st']), int(e['et'])
         if st <= now: continue
-        total = (st - now) + (et - st)
-        if near is None: near = (st, et, total)
-        if total <= 9000 and (best is None or total < best[0]):
+        wait = st - now
+        total = wait + (et - st)
+        if near is None: near = (st, et, wait, total)
+        # 起等闸只算 wait（Run#50612108854 only趟实锤：16:11档 wait=2760s+dur=6540s=9300s 被
+        # wait+dur≤9000 闸拒收空手——dur 是录制时长不是起等，归 240 分作业预算管）；
+        # 另设 wait+dur≤13500s 卫作业预算（14400s−前置约12分−收口约3分）
+        if wait <= 9000 and total <= 13500 and (best is None or total < best[0]):
             best = (total, st, et)
     if best: print(best[1], best[2])
     elif near:
         # 钉台诊断（Run#50561371734 实锤：钉台档超预算静默空手=回退别台）——最近档去哪了留痕
-        print(f'PININFO[{code}]: 最近未来档超预算 near_st={near[0]} near_et={near[1]} wait+dur={near[2]}s', file=sys.stderr)
+        print(f'PININFO[{code}]: 最近未来档超预算 near_st={near[0]} near_et={near[1]} wait={near[2]}s wait+dur={near[3]}s（起等>9000s 或总量>13500s）', file=sys.stderr)
 except Exception:
     pass")
     [ -z "$out" ] && continue
@@ -654,7 +659,9 @@ book_short_or_first(){
     # TARGET 格式：code 频道名 st et（全台选档，2026-12-18 老板令）
     local _rest; _rest="${TARGET#* }"; CH="${_rest%% *}"; _rest="${_rest#* }"
     ST="${_rest% *}"; ET="${_rest#* }"
-    RNG="$(date -u -d @$ST +%H:%M) – $(date -u -d @$ET +%H:%M)"
+    # Run#50612108854 全量趟实锤：date -u 把北京时刻格式化成 UTC（16:11→08:11），UI 行文本
+    # 永不匹配→滚动 12 轮必落空回退首档，短档路径从未真正命中——改按 Asia/Shanghai 格式化
+    RNG="$(TZ=Asia/Shanghai date -d @$ST +%H:%M) – $(TZ=Asia/Shanghai date -d @$ET +%H:%M)"
     echo "PICK[$TAG]: 全台最短档 $CH $RNG（起等+时长最小，总等待上限90分钟）"
     # 全台选档：选中台≠当前节目单台时，先切到该台节目单（S6 入口已开浙江卫视）
     if [ -n "$CH" ] && [ "$CH" != "浙江卫视" ]; then
