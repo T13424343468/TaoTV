@@ -390,6 +390,16 @@ public sealed class WebTicketDesk
     // 「代理地址→端点」别名，轮换主反查落空后按别名兜底换新票；别名不随旧票作废（端点不变）。
     private readonly Dictionary<string, (string ChannelKey, string ChannelName, SourceEndpoint Endpoint)> _proxyAlias = new();
     private readonly Dictionary<string, (DateTime Until, int Streak)> _cooldown = new();
+    // 403 专属冷却账（ysp 风控自愈，2026-12-20 老板拍板）：同票址短窗内第二次坏票轮换＝换票后
+    // 仍全 403——不是票死是 IP/风控，冷却 30 秒不再打官方。依据共享实例两天 1487 次 403 实测：
+    // 相邻失败 54% 间隔 <1 秒，30 秒挡掉 65% 无效上游请求。与指数退避账（_cooldown）分开：
+    // 退避账只挡共享预热沿，403 冷却各沿统一生效（403 实锤下打也白打，30 秒短冷却不违背
+    // 「到点必须干活」——到期自动恢复照常取票）；录制「断流不限制次数」口径不变（清单重试
+    // 不走取票口，只有换票这一枪歇 30 秒）。
+    private readonly Dictionary<string, long> _forbidCooldownUntil = new();
+    private readonly Dictionary<string, long> _reissueLastUtc = new();
+    private const int ForbidCooldownSec = 30;   // 403 专属冷却时长
+    private const int ReissueWindowSec = 120;   // 判定「换票后仍 403」的短窗（票寿 ~30s，二次轮换间隔通常 15–60s）
     private readonly Dictionary<string, (string Json, long FetchedAt)> _tables = new();
     private readonly Dictionary<string, Task<string?>> _tableFlights = new();
     private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(10) };
@@ -498,6 +508,16 @@ public sealed class WebTicketDesk
             return null;
         }
 
+        // 403 专属冷却（各沿统一，含独立口径）：换票未治愈实锤期内打官方也是白打且加重限频，
+        // 快速失败交上层既有重试节奏，30 秒到期自动恢复
+        bool forbidCooled;
+        lock (_gate) { forbidCooled = InForbidCooldownLocked(key, now); }
+        if (forbidCooled)
+        {
+            EmitFailLog($"forbid-cooldown|{host}", $"[取票] {host} 403 冷却中（换票后仍全 403），快速失败不打官方");
+            return null;
+        }
+
         string? url;
         long lifetimeSec = 0;
         switch (endpoint.Ticket)
@@ -592,6 +612,23 @@ public sealed class WebTicketDesk
             channelKey = found.Value.ChannelKey;
             channelName = found.Value.ChannelName;
             endpoint = found.Value.Endpoint;
+            // 403 专属冷却（2026-12-20 老板拍板）：冷却中直接快速失败，不作废不动账不打官方
+            var forbidKey = $"{channelKey}|{endpoint.Url}";
+            var nowUtc = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            if (InForbidCooldownLocked(forbidKey, nowUtc))
+            {
+                EmitFailLog("forbid-cooldown", "[取票] 坏票轮换遇 403 冷却中（换票后仍全 403），快速失败不打官方");
+                return null;
+            }
+            // 二次轮换判定：短窗内同票址第二次轮换＝上次换的新票又 403，换票未治愈（IP/风控）——
+            // 记 30 秒冷却，本次轮换也快速失败（这一枪同样省掉，原票反正已 403）
+            if (NoteReissueLocked(forbidKey, nowUtc))
+            {
+                _cache.Remove($"{channelKey}|{endpoint.Url}");   // 旧票已 403，作废防共享沿再吃到死票
+                SaveCacheToDiskLocked();
+                EmitFailLog("forbid-cooldown", $"[取票] {ReissueWindowSec}s 内二次坏票轮换＝换票后仍全 403，403 冷却 {ForbidCooldownSec}s 不打官方");
+                return null;
+            }
             if (!_proxyAlias.ContainsKey(failingUrl))   // 别名沿不重复作废（上面已清）
             {
                 _cache.Remove($"{channelKey}|{endpoint.Url}");
@@ -1119,6 +1156,28 @@ public sealed class WebTicketDesk
     private bool InCooldown(string channelId, DateTime now)
     {
         lock (_gate) return _cooldown.TryGetValue(channelId, out var u) && now < u.Until;
+    }
+
+    // —— 403 专属冷却账（ysp 风控自愈，2026-12-20 老板拍板）——
+    /// <summary>冷却检查（须持 _gate）：冷却中返回 true；到期顺手清账防字典膨胀。</summary>
+    internal bool InForbidCooldownLocked(string key, long nowUtc)
+    {
+        if (!_forbidCooldownUntil.TryGetValue(key, out var until)) return false;
+        if (nowUtc < until) return true;
+        _forbidCooldownUntil.Remove(key);
+        _reissueLastUtc.Remove(key);
+        return false;
+    }
+
+    /// <summary>坏票轮换记账（须持 _gate）：短窗内同票址第二次轮换＝换票后仍全 403（换票未治愈），
+    /// 记 403 冷却并返回 true；首次轮换只记时刻返回 false。窗口外轮换重置基点。</summary>
+    internal bool NoteReissueLocked(string key, long nowUtc)
+    {
+        var triggered = _reissueLastUtc.TryGetValue(key, out var last)
+                        && nowUtc - last <= ReissueWindowSec;
+        if (triggered) _forbidCooldownUntil[key] = nowUtc + ForbidCooldownSec;
+        _reissueLastUtc[key] = nowUtc;
+        return triggered;
     }
 
     private static string UpgradeHttps(string url)

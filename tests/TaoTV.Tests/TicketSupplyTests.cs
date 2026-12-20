@@ -42,4 +42,51 @@ public class TicketSupplyTests
         Assert.Contains("defn=hd", url);
         Assert.Contains("otype=json", url);
     }
+
+    // —— 403 专属冷却账（2026-12-20 老板拍板）：同票址短窗内二次坏票轮换＝换票后仍全 403，
+    // 冷却 30 秒不再打官方；到期自动恢复，窗口外轮换重置基点 ——
+
+    private static readonly WebTicketDesk Desk = new();
+
+    [Fact]
+    public void First_reissue_does_not_trigger_cooldown()
+    {
+        var key = "ch|https://x.example/a.m3u8";
+        Assert.False(Desk.NoteReissueLocked(key, 1000));
+        Assert.False(Desk.InForbidCooldownLocked(key, 1001));
+    }
+
+    [Fact]
+    public void Second_reissue_within_window_triggers_30s_cooldown()
+    {
+        var key = "ch|https://x.example/b.m3u8";
+        Desk.NoteReissueLocked(key, 1000);                       // 首次轮换：只记基点
+        Assert.True(Desk.NoteReissueLocked(key, 1000 + 119));    // 短窗内二次＝换票未治愈
+        Assert.True(Desk.InForbidCooldownLocked(key, 1000 + 120));
+        Assert.True(Desk.InForbidCooldownLocked(key, 1000 + 148));   // 冷却期内
+        Assert.False(Desk.InForbidCooldownLocked(key, 1000 + 149));  // 到期恢复并清账
+        Assert.False(Desk.InForbidCooldownLocked(key, 1000 + 150));  // 账已清仍 false
+    }
+
+    [Fact]
+    public void Reissue_outside_window_resets_baseline_not_cooldown()
+    {
+        var key = "ch|https://x.example/c.m3u8";
+        Desk.NoteReissueLocked(key, 1000);
+        Assert.False(Desk.NoteReissueLocked(key, 1000 + 121));   // 窗口外：重置基点不触发
+        Assert.False(Desk.InForbidCooldownLocked(key, 1000 + 122));
+        Assert.False(Desk.NoteReissueLocked(key, 1000 + 242));   // 距新基点 121s，窗口外仍不触发
+        Assert.False(Desk.InForbidCooldownLocked(key, 1000 + 243));
+    }
+
+    [Fact]
+    public void Cooldown_keys_are_independent()
+    {
+        var a = "chA|https://x.example/d.m3u8";
+        var b = "chB|https://x.example/e.m3u8";
+        Desk.NoteReissueLocked(a, 1000);
+        Desk.NoteReissueLocked(a, 1001);
+        Assert.True(Desk.InForbidCooldownLocked(a, 1002));
+        Assert.False(Desk.InForbidCooldownLocked(b, 1002));
+    }
 }
