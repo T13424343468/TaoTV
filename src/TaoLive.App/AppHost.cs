@@ -31,6 +31,7 @@ public static class AppHost
     /// 已在跑=共享同一任务；失败清闸允许重试。内核工厂取先到者（工厂只管造内核，埋点接线
     /// 统一在播放页就绪任务做，与谁赢初始化无关，见 Phone.MainActivity.WireKernel）。</summary>
     public static Task InitAsync(Func<IPlayerKernel> kernelFactory, string dbDir,
+
         string? resourceRoot = null, CancellationToken ct = default)
     {
         if (Initialized) return Task.CompletedTask;
@@ -44,6 +45,7 @@ public static class AppHost
     private static async Task InitCoreAsync(Func<IPlayerKernel> kernelFactory, string dbDir,
         string? resourceRoot = null, CancellationToken ct = default)
     {
+
         try
         {
             await InitBodyAsync(kernelFactory, dbDir, resourceRoot, ct).ConfigureAwait(false);
@@ -189,6 +191,9 @@ public static class AppHost
                 var sources = sp.GetRequiredService<ISourceService>();
                 foreach (var id in ids)
                     await sources.GetSourcesAsync(id, ct).ConfigureAwait(false);
+                // 切台提速线一②（方案 v4）：预热升级真预装载——常看 Top1 台主源在共享内核
+                // 预装到首帧（解码器热、首帧已解码），进台命中台账对帧激活秒出画
+                await WarmPreheatKernelAsync(sp, ids, ct).ConfigureAwait(false);
             }, scheduler));
 
         Services = services.BuildServiceProvider();
@@ -233,6 +238,54 @@ public static class AppHost
             catch (OperationCanceledException) { }
             catch (Exception preheatEx) { SessionTrace.Emit($"[预热] 常看预热失败不挡启动：{preheatEx.Message}", detail: true); } // 全量审核 2026-12-08：空吞补 trace
         }, ct);
+    }
+
+    /// <summary>常看台真预热（切台提速线一②，方案 v4）：Top1 台主源在共享内核上预装载到首帧，
+    /// 登记跨会话预热台账；进台命中即对帧激活秒出画。跨台让位：重复预热覆盖旧账（内核单槽位
+    /// 幂等弃旧装）。装载头按会话同口径组装（源自带头+UA 兜底）；票种源不预热（取票沿归会话，
+    /// 预热期不碰票账）。失败静默：进台走既有竞速链路，预热不挡启动不抢播放。</summary>
+    private static async Task WarmPreheatKernelAsync(IServiceProvider sp, IReadOnlyList<long> ids, CancellationToken ct)
+    {
+        try
+        {
+            if (ids.Count == 0) return;
+            // 具体类型解析：Kernel 出口在 SessionManager 具体类上（ISessionManager 不暴露）
+            if (sp.GetRequiredService<SessionManager>().Kernel is not IPreloadCapableKernel pre) return;
+            var list = await sp.GetRequiredService<ISourceService>().GetSourcesAsync(ids[0], ct).ConfigureAwait(false);
+            if (list.Count == 0) return;
+            var main = list[0];   // 评分序第一=主源
+            if (!string.IsNullOrWhiteSpace(main.TicketKind) &&
+                !main.TicketKind.Equals("direct", StringComparison.OrdinalIgnoreCase)) return;
+            var headers = BuildWarmHeaders(main, sp);
+            if (await pre.PreloadAsync(main.Url, headers, ct).ConfigureAwait(false))
+                WarmPreloadLedger.Set(ids[0], main.SourceId, main.Url, headers);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception preheatEx) { SessionTrace.Emit($"[预热] 内核预装失败不挡启动：{preheatEx.Message}", detail: true); }
+    }
+
+    /// <summary>预热装载头（会话 BuildLoadHeaders 同口径精简版）：源自带头解析+UA 兜底。</summary>
+    private static IReadOnlyDictionary<string, string>? BuildWarmHeaders(SourceInfo source, IServiceProvider sp)
+    {
+        Dictionary<string, string>? headers = null;
+        if (!string.IsNullOrWhiteSpace(source.Headers))
+        {
+            try
+            {
+                var parsed = JsonSerializer.Deserialize<Dictionary<string, string>>(source.Headers);
+                if (parsed is not null) headers = new Dictionary<string, string>(parsed);
+            }
+            catch { /* 头解析失败按空头走，UA 兜底照注入 */ }
+        }
+        headers ??= new Dictionary<string, string>();
+        if (!headers.Keys.Any(k => k.Equals("User-Agent", StringComparison.OrdinalIgnoreCase)))
+        {
+            var ua = sp.GetService<ITicketGate>()?.FallbackUserAgent;
+            headers["User-Agent"] = string.IsNullOrWhiteSpace(ua)
+                ? "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 Chrome/124.0.0.0 Mobile Safari/537.36"
+                : ua;
+        }
+        return headers;
     }
 
     private const int HabitPreheatDelaySec = 90;

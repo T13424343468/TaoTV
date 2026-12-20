@@ -28,6 +28,9 @@ public static class AuraWiring
     {
         try
         {
+            // 帧率匹配（线二，方案 v4）：手机端默认开——解码输出实际帧间隔统计→滞回→对屏要档
+            //（API 30+），治帧节奏 2-2-3 交替的显示不匀；电视端不置位（TCL 档位实测后再定）
+            ExoPlayerKernel.FrameRateMatchEnabled = true;
             // 装载证据接线：引擎 [Aura] 日志出口落诊断日志（CrashNet.Record 同缓存层台账出口口径），
             // 诊断页日志页签直接可查判档结果。
             AuraLog.Sink ??= message =>
@@ -76,10 +79,10 @@ public static class AuraWiring
             ExoPlayerKernel.SourceColorTransferSink = v => AuraVideoEngine.SetSourceColorTransfer(v);
             // ⑭色彩空间标记接线（2026-12-08 老板令 21 项）：标记灌引擎供管线核对配对一致性
             ExoPlayerKernel.SourceColorSpaceSink = v => AuraVideoEngine.SetSourceColorSpace(v);
-            // ⑱缓冲水位接线（2026-12-08 老板令 21 项）：缓冲存货灌引擎供管线判插帧让路
+            // ⑱缓冲水位接线（2026-12-08 老板令 21 项）：缓冲存货灌引擎作水位读数
             ExoPlayerKernel.BufferLevelSink = v => AuraVideoEngine.SetBufferLevelMs(v);
-            // 马赛克第一刀接线（2026-12-08 老板令）：内核轨码率灌引擎——<4M 源插帧自动停，
-            // 低码率锐化收敛/降噪上调系数同步生效；未探得灌 0 清旧账。接在开关判前：直出态也记账
+            // 马赛克第一刀接线（2026-12-08 老板令）：内核轨码率灌引擎作码率读数（超分插帧链已删，出口保留作通用挂账口）；
+            // 未探得灌 0 清旧账。接在开关判前：直出态也记账
             ExoPlayerKernel.SourceBitrateSink = v => AuraVideoEngine.SetSourceBitrateMbps(v / 1_000_000f);
             // 屏幕亮度自适应接线（2026-12-09 老板令「设备最低亮度画面观感也必须保证，应该自适应屏幕亮度」）：
             // 启动读当前亮度灌引擎，系统亮度变化沿（观察者）与手势调亮沿同步跟；
@@ -238,7 +241,15 @@ internal sealed class AuraSinkAdapter(IAuraVideoSink sink) : IEngineVideoSink
     public void SetOutputSurface(Android.Views.Surface? target) => sink.SetOutputSurface(target);
     public bool IsFailed => sink.IsFailed;
     public long HeartbeatAgeMs => sink.HeartbeatAgeMs;
-    public bool StageBusy => sink.StageBusy; // 2138 班甲：忙≠死，内核探针据此放宽心跳判据
+
+    public bool StageBusy => sink.StageBusy;
+    public bool BypassActive => sink.BypassActive;
+    public Action<global::Android.Views.Surface?>? BypassSwitch
+    {
+        get => sink.BypassSwitch;
+        set => sink.BypassSwitch = value;
+    } // 2138 班甲：忙≠死，内核探针据此放宽心跳判据
+
     public event Action? FrameArrived
     {
         add => sink.FrameArrived += value;

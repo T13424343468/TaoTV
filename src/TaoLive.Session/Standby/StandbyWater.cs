@@ -349,21 +349,10 @@ public sealed class StandbyWater : IAsyncDisposable
                 .ConfigureAwait(false);
             if (_library is not null && !_depositBlocked && !_depositChecked)
             {
-                // 入库认证对齐口径（2026-12-16 同口径修，换屏终检 2026-12-09 同款）：原口径拿源清单
-                // 流头帧（落后在屏几十秒）比在屏帧，直播内容常变，三帧两票系统性误杀——改从本地水
-                // 代理按对准偏移取帧（偏移=窗口长−在屏播放深度，窗口头≈直播头）。在屏无画（起播
-                // 竞速期首片先到）本轮不消费一验，延到有画的首个分片再验；认证是闸不是墙，口径不变。
-                var stockMs = _options.PlaybackStockMs?.Invoke() ?? 0;
-                var checkOffsetMs = Math.Max(0, WindowDurationMs - stockMs);
-                var (allowed, evaluated) = await ContentCertify.ShouldDepositAsync(
-                    ProxyUrl ?? _source.Url, checkOffsetMs * 1000).ConfigureAwait(false);
-                if (evaluated)
-                {
-                    _depositChecked = true;   // 一源一验：认证一次管一个源生命周期，不逐段验
-                    _depositBlocked = !allowed;
-                    if (_depositBlocked)
-                        SessionTrace.EmitThrottled("共享水认证|" + _source.Url, $"[共享水] 源级认证未过，该路由只准自播不入共享库：{_source.Url}"); // 八刀之八：同因 10 秒限频+详级
-                }
+                _depositChecked = true;   // 一源一验：认证一次管一个源生命周期，不逐段验
+                _depositBlocked = !await ContentCertify.ShouldDepositAsync(_source.Url).ConfigureAwait(false);
+                if (_depositBlocked)
+                    SessionTrace.EmitThrottled("共享水认证|" + _source.Url, $"[共享水] 源级认证未过，该路由只准自播不入共享库：{_source.Url}"); // 八刀之八：同因 10 秒限频+详级
             }
             if (_library is not null && !_depositBlocked)
             {
@@ -774,9 +763,6 @@ public sealed class StandbyWaterOptions
     /// <summary>第二网取票口（双网抢水令 7 防盗链绑 IP）：net1 票种源经此取本网卡票；
     /// null=net1 票种源不起路（票不共用主网卡票）。</summary>
     public Func<SourceInfo, int, CancellationToken, Task<string?>>? SecondNetTicketResolver { get; set; }
-    /// <summary>在屏播放深度读数（毫秒，会话注入）：入库认证对准偏移推算用（取帧偏移=窗口长−播放深度，
-    /// 与换屏终检同口径）；null=按 0 深度取窗口头（尽力对齐）。</summary>
-    public Func<long>? PlaybackStockMs { get; set; }
 }
 
 /// <summary>HLS 媒体清单极简解析（媒体清单口径，主清单另择路）。</summary>

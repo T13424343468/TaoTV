@@ -5,7 +5,7 @@ namespace TaoAura.Video.Tests;
 
 /// <summary>
 /// 设备自适应批纯逻辑用例（2026-12-08 老板令「所有依赖设备能力的都自适应」）：
-/// ⑮帧率 pacing 门 / ⑳超分介入判据 / ㉑MEMC 启停与帧预算 / ⑬真 HDR 通路判定。
+/// ⑮帧率 pacing 门 / ⑱缓冲水位判据 / ⑬真 HDR 通路判定。
 /// </summary>
 public class AuraAdaptivePolicyTests
 {
@@ -50,62 +50,6 @@ public class AuraAdaptivePolicyTests
     {
         Assert.Equal(100, AuraAdaptivePolicy.WaitBudgetMs(0f));
         Assert.Equal(100, AuraAdaptivePolicy.WaitBudgetMs(-1f));
-    }
-
-    // —— ⑳ 纯 GPU 超分介入判据 ——
-
-    [Fact]
-    public void ShouldEngageSr_OutExceedsSourceRatio()
-    {
-        Assert.True(AuraAdaptivePolicy.ShouldEngageSr(1920, 1080, 1280, 720));  // 长边 1920 > 1280×1.25=1600
-        Assert.False(AuraAdaptivePolicy.ShouldEngageSr(1920, 1080, 1536, 864)); // 1920 ≤ 1920，1:1 零开销
-        Assert.False(AuraAdaptivePolicy.ShouldEngageSr(1920, 1080, 1600, 900)); // 恰好等于阈值不介入
-    }
-
-    [Theory]
-    [InlineData(0, 1080, 1280, 720)]
-    [InlineData(1920, 0, 1280, 720)]
-    [InlineData(1920, 1080, 0, 720)]
-    [InlineData(1920, 1080, 1280, 0)]
-    public void ShouldEngageSr_InvalidSizes_False(int outW, int outH, int srcW, int srcH)
-    {
-        Assert.False(AuraAdaptivePolicy.ShouldEngageSr(outW, outH, srcW, srcH)); // 尺寸未到账不介入
-    }
-
-    // —— ㉑ GPU MEMC 启停判据与帧预算 ——
-
-    [Fact]
-    public void ShouldEngageMemc_EnhanceGpuStandard_True()
-    {
-        Assert.True(AuraAdaptivePolicy.ShouldEngageMemc(AuraTier.SdrEnhance, gpuMachine: true, AuraQualityPreset.Standard));
-        Assert.True(AuraAdaptivePolicy.ShouldEngageMemc(AuraTier.HdrFull, gpuMachine: true, AuraQualityPreset.Cinema));
-    }
-
-    [Fact]
-    public void ShouldEngageMemc_Gates()
-    {
-        Assert.False(AuraAdaptivePolicy.ShouldEngageMemc(AuraTier.DirectOut, true, AuraQualityPreset.Standard)); // 直出档不建管线
-        Assert.False(AuraAdaptivePolicy.ShouldEngageMemc(AuraTier.SdrEnhance, false, AuraQualityPreset.Standard)); // CPU 机算力给 AI 不给插帧
-        Assert.False(AuraAdaptivePolicy.ShouldEngageMemc(AuraTier.SdrEnhance, true, AuraQualityPreset.Source));    // 源质档直出
-    }
-
-    [Theory]
-    [InlineData(AuraTier.HdrFull, 8f)]
-    [InlineData(AuraTier.HdrGlobal, 10f)]
-    [InlineData(AuraTier.SdrEnhance, 12f)]
-    [InlineData(AuraTier.DirectOut, 16f)]
-    public void MemcFrameBudgetMs_ByTier(AuraTier tier, float expected)
-    {
-        Assert.Equal(expected, AuraAdaptivePolicy.MemcFrameBudgetMs(tier));
-    }
-
-    [Theory]
-    [InlineData(1920, 1080, 16)]  // 1080p：长边 1920/120=16 → 16px 块
-    [InlineData(3840, 2160, 32)]  // 4K：长边 3840/120=32 → 32px 块
-    [InlineData(640, 480, 16)]    // 小源：下限 16px
-    public void MemcBlockSize_LongSideAbout120(int srcW, int srcH, int expected)
-    {
-        Assert.Equal(expected, AuraAdaptivePolicy.MemcBlockSize(srcW, srcH));
     }
 
     // —— ⑱ 缓冲水位联动 ——

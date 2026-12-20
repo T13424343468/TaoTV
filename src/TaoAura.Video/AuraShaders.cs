@@ -235,7 +235,11 @@ void main() {
     c = preEnhance(c, vUv);
     applyMapping(c, vUv);
     // 输出：⑬真 HDR 通路——HDR 输出面走 PQ 编码（BT2020_PQ），SDR 维持 sRGB 电平域
-    vec3 outc = uHdrOut > 0.5 ? pqEncode(clamp(c, 0.0, 1.0)) : linearToSrgb(clamp(c, 0.0, 8.0));
+    // SDR 源转 HDR 输出（2026-12-20 老板令）：SDR 线性域 [0,1]（1.0=SDR 白）按 BT.2408 参考白 203nit
+    // 映入 PQ 万nit 域（×0.0203），高光经曝光增益可超参考白吃 HDR 头顶空间；先乘后钳，高光不被 SDR 白截顶。
+    // HDR 源（uHdrIn=1）线性值已在 PQ/HLG 域，维持原样不乘。
+    float sdrToPq = uHdrIn > 0.5 ? 1.0 : 0.0203;
+    vec3 outc = uHdrOut > 0.5 ? pqEncode(clamp(c * sdrToPq, 0.0, 1.0)) : linearToSrgb(clamp(c, 0.0, 8.0));
     outc = postEnhance(outc, vUv);
     oColor = vec4(outc, 1.0);
 }";
@@ -284,7 +288,11 @@ void main() {
     c = preEnhance(c, vUv);
     applyMapping(c, vUv);
     // 输出：⑬真 HDR 通路——HDR 输出面走 PQ 编码（BT2020_PQ），SDR 维持 sRGB 电平域
-    vec3 outc = uHdrOut > 0.5 ? pqEncode(clamp(c, 0.0, 1.0)) : linearToSrgb(clamp(c, 0.0, 8.0));
+    // SDR 源转 HDR 输出（2026-12-20 老板令）：SDR 线性域 [0,1]（1.0=SDR 白）按 BT.2408 参考白 203nit
+    // 映入 PQ 万nit 域（×0.0203），高光经曝光增益可超参考白吃 HDR 头顶空间；先乘后钳，高光不被 SDR 白截顶。
+    // HDR 源（uHdrIn=1）线性值已在 PQ/HLG 域，维持原样不乘。
+    float sdrToPq = uHdrIn > 0.5 ? 1.0 : 0.0203;
+    vec3 outc = uHdrOut > 0.5 ? pqEncode(clamp(c * sdrToPq, 0.0, 1.0)) : linearToSrgb(clamp(c, 0.0, 8.0));
     outc = postEnhance(outc, vUv);
     oColor = vec4(outc, 1.0);
 }";
@@ -313,191 +321,6 @@ out vec4 oColor;
 vec3 srgbToLinear(vec3 c) { return pow(max(c, vec3(0.0)), vec3(2.2)); }
 vec3 linearToSrgb(vec3 c) { return pow(max(c, vec3(0.0)), vec3(1.0 / max(uGamma, 0.1))); }   // uGamma 接入（2026-12-08 画质三档令）：影院档 2.4 压暗中低调；标准档 2.2 与原值逐位一致
 ";
-
-    /// <summary>⑳ 纯 GPU 超分·放大片元（2026-12-08 老板令「不用考虑 AI，超分走纯 GPU」）：
-    /// Catmull-Rom 负三瓣 16-tap 放大——负瓣保边、无双线性糊，16 tap 全邻域覆盖零 AI 依赖。</summary>
-    public const string SrUpscaleFragSrc = @"#version 300 es
-precision highp float;
-in vec2 vUv;
-uniform sampler2D uTex;
-uniform vec2 uSrcSize;   // 源尺寸（像素）
-out vec4 oColor;
-void main() {
-    vec2 src = vUv * uSrcSize - 0.5;
-    vec2 base = floor(src);
-    vec2 f = src - base;
-    // Catmull-Rom 三次权重（负三瓣）：w0..w3 对应 tap 偏移 -1/0/1/2
-    float fx0 = ((-0.5 * f.x + 1.0) * f.x - 0.5) * f.x;
-    float fx1 = ((1.5 * f.x - 2.5) * f.x) * f.x + 1.0;
-    float fx2 = ((-1.5 * f.x + 2.0) * f.x + 0.5) * f.x;
-    float fx3 = 0.5 * f.x * f.x * (f.x - 1.0);
-    float fy0 = ((-0.5 * f.y + 1.0) * f.y - 0.5) * f.y;
-    float fy1 = ((1.5 * f.y - 2.5) * f.y) * f.y + 1.0;
-    float fy2 = ((-1.5 * f.y + 2.0) * f.y + 0.5) * f.y;
-    float fy3 = 0.5 * f.y * f.y * (f.y - 1.0);
-    vec2 p0 = (base + vec2(-0.5, -0.5) + 0.5) / uSrcSize;
-    vec2 p1 = (base + vec2( 0.5, -0.5) + 0.5) / uSrcSize;
-    vec2 p2 = (base + vec2( 1.5, -0.5) + 0.5) / uSrcSize;
-    vec2 p3 = (base + vec2( 2.5, -0.5) + 0.5) / uSrcSize;
-    vec3 acc = vec3(0.0);
-    acc += texture(uTex, vec2(p0.x, p0.y)).rgb * (fx0 * fy0);
-    acc += texture(uTex, vec2(p1.x, p0.y)).rgb * (fx1 * fy0);
-    acc += texture(uTex, vec2(p2.x, p0.y)).rgb * (fx2 * fy0);
-    acc += texture(uTex, vec2(p3.x, p0.y)).rgb * (fx3 * fy0);
-    acc += texture(uTex, vec2(p0.x, p1.y)).rgb * (fx0 * fy1);
-    acc += texture(uTex, vec2(p1.x, p1.y)).rgb * (fx1 * fy1);
-    acc += texture(uTex, vec2(p2.x, p1.y)).rgb * (fx2 * fy1);
-    acc += texture(uTex, vec2(p3.x, p1.y)).rgb * (fx3 * fy1);
-    acc += texture(uTex, vec2(p0.x, p2.y)).rgb * (fx0 * fy2);
-    acc += texture(uTex, vec2(p1.x, p2.y)).rgb * (fx1 * fy2);
-    acc += texture(uTex, vec2(p2.x, p2.y)).rgb * (fx2 * fy2);
-    acc += texture(uTex, vec2(p3.x, p2.y)).rgb * (fx3 * fy2);
-    acc += texture(uTex, vec2(p0.x, p3.y)).rgb * (fx0 * fy3);
-    acc += texture(uTex, vec2(p1.x, p3.y)).rgb * (fx1 * fy3);
-    acc += texture(uTex, vec2(p2.x, p3.y)).rgb * (fx2 * fy3);
-    acc += texture(uTex, vec2(p3.x, p3.y)).rgb * (fx3 * fy3);
-    oColor = vec4(clamp(acc, 0.0, 1.0), 1.0);
-}";
-
-    /// <summary>⑳ 纯 GPU 超分·锐化片元：RCAS（FidelityFX 口径）——负瓣锐度按局部动态范围自适应，
-    /// 平滑区强锐、纹理区收敛，钳 -0.2 防振铃。锐度联动档位 Sharpen（源质档 0=中性直出）。</summary>
-    public const string SrRcasFragSrc = @"#version 300 es
-precision highp float;
-in vec2 vUv;
-uniform sampler2D uTex;
-uniform vec2 uTexel;     // 1/出口宽高
-uniform float uSharp;    // 锐度（档位 Sharpen）
-out vec4 oColor;
-void main() {
-    vec3 e  = texture(uTex, vUv).rgb;
-    vec3 n  = texture(uTex, vUv + vec2(0.0, -uTexel.y)).rgb;
-    vec3 w  = texture(uTex, vUv + vec2(-uTexel.x, 0.0)).rgb;
-    vec3 s  = texture(uTex, vUv + vec2(0.0,  uTexel.y)).rgb;
-    vec3 ee = texture(uTex, vUv + vec2( uTexel.x, 0.0)).rgb;
-    vec3 hitMax = max(e, max(max(n, w), max(s, ee)));
-    vec3 hitMin = min(e, min(min(n, w), min(s, ee)));
-    vec3 lobe = -uSharp * clamp((hitMax - hitMin) / max(hitMax, vec3(1e-4)), vec3(0.0), vec3(1.0));
-    lobe = max(lobe, vec3(-0.2));
-    vec3 wnd = n + w + s + ee;
-    oColor = vec4(clamp((wnd * lobe + e) / (4.0 * lobe + 1.0), 0.0, 1.0), 1.0);
-}";
-
-    /// <summary>⑳ 超分链收尾片元：2D 版降噪混算小着色器——超分后出口尺寸上做黑位/色温/时域降噪/去色带
-    /// （postEnhance 与主链逐字同式，复用 EnhanceCore 保证口径一致）。</summary>
-    public static readonly string SrPostFragSrc = @"#version 300 es
-precision highp float;
-in vec2 vUv;
-uniform sampler2D uTex;
-out vec4 oColor;
-" + EnhanceUniforms + EnhanceCore + @"
-void main() {
-    vec3 c = texture(uTex, vUv).rgb;
-    oColor = vec4(postEnhance(c, vUv), 1.0);
-}";
-
-    /// <summary>㉑ GPU MEMC·运动估计片元（2026-12-08 老板令「GPU插帧拉满设备能力」）：
-    /// 一片元一块，块 SAD 粗搜 ±8 步 4 + 细化 ±2 步 1（块内 4x4 步块/4 采样控开销）；
-    /// 矢量编码 (dx/range+0.5)×255 落 RGBA8，b 通道存 SAD 质量。网格纹理 NEAREST 采样。
-    /// 真机 P0 二修（2026-12-08 04:3x 令「进站卡死控制栏呼不起」）：SAD 循环界改 uniform 动态界——
-    /// 原 64 tap×50 次调用=3200 采样被驱动全展开，真机编译秒级起且持驱动锁饿死 UI 线程硬件渲染
-    /// （v12 编译失败整线降级反而不卡，时间线实锤）；动态界驱动不展开，编译塌到毫秒级。
-    /// 真机 P0 五修（2026-12-08 10:4x 令「v18 出音不出画还是卡死」）：外层粗搜/细化循环原为常量界
-    /// （5×5×2 段=50 个 blockSad 内联实例），驱动仍按常量界展开调用点——真机从未验证过动态界塌缩
-    /// （v15-v17 均在更早的 hash12 编译失败处退场，MEMC 编译路径真机零到达）。两段搜索循环一并改
-    /// uniform 动态界，全片零常量界循环，编译量塌到单实例级。</summary>
-    public const string McMotionEstFragSrc = @"#version 300 es
-precision highp float;
-in vec2 vUv;
-uniform sampler2D uPrev;
-uniform sampler2D uCur;
-uniform vec2 uSrcSize;    // 源尺寸（像素）
-uniform float uBlockSize; // 块边长（像素）
-uniform vec2 uGridSize;   // 块网格（块数）
-uniform float uSadHalf;   // SAD 采样半径（块边长/8，动态界防驱动展开）
-uniform float uCoarseHalf; // 粗搜半径（动态界防驱动展开，真机 P0 五修）
-uniform float uRefineHalf; // 细化半径（动态界防驱动展开，真机 P0 五修）
-out vec4 oColor;
-float blockSad(vec2 center, vec2 off) {
-    float acc = 0.0;
-    int r = int(uSadHalf);
-    for (int iy = -r; iy < r; iy++) {
-        for (int ix = -r; ix < r; ix++) {
-            vec2 p = center + vec2(float(ix), float(iy)) * (uBlockSize * 0.25);   // 4x4 步块/4 = 覆盖整块
-            vec3 a = texture(uPrev, clamp(p / uSrcSize, vec2(0.0), vec2(1.0))).rgb;
-            vec3 b = texture(uCur, clamp((p + off) / uSrcSize, vec2(0.0), vec2(1.0))).rgb;
-            acc += abs(a.r - b.r) + abs(a.g - b.g) + abs(a.b - b.b);
-        }
-    }
-    return acc;
-}
-void main() {
-    vec2 block = floor(vUv * uGridSize);
-    vec2 center = (block + 0.5) * uBlockSize;
-    float bestSad = 1e9;
-    vec2 bestMv = vec2(0.0);
-    int ch = int(uCoarseHalf);
-    for (int dy = -ch; dy <= ch; dy++) {        // 粗搜 ±8 步 4（动态界）
-        for (int dx = -ch; dx <= ch; dx++) {
-            vec2 off = vec2(float(dx), float(dy)) * 4.0;
-            float s = blockSad(center, off);
-            if (s < bestSad) { bestSad = s; bestMv = off; }
-        }
-    }
-    int rh = int(uRefineHalf);
-    for (int dy = -rh; dy <= rh; dy++) {        // 细化 ±2 步 1（动态界）
-        for (int dx = -rh; dx <= rh; dx++) {
-            vec2 off = bestMv + vec2(float(dx), float(dy));
-            float s = blockSad(center, off);
-            if (s < bestSad) { bestSad = s; bestMv = off; }
-        }
-    }
-    oColor = vec4(bestMv.x / 8.0 * 0.5 + 0.5, bestMv.y / 8.0 * 0.5 + 0.5,
-                  clamp(bestSad / 255.0, 0.0, 1.0), 1.0);
-}";
-
-    /// <summary>㉑ GPU MEMC·中性帧轻降噪片元（2026-12-08 执行顺序调优令）：运动估计与插值的取材帧
-    /// 先过一道 3x3 边缘保持轻降噪——原始帧噪声抬高 SAD 地板，矢量在平滑区乱指、插值帧发糊微闪；
-    /// 降噪后取材，SAD 更稳、插值帧更净（插值帧仍走完整输出链，时域降噪再兜一层）。</summary>
-    public const string McNeutralFragSrc = @"#version 300 es
-#extension GL_OES_EGL_image_external_essl3 : require
-precision highp float;
-in vec2 vUv;
-uniform samplerExternalOES uTex;
-uniform vec2 uTexel;     // 1/源宽高
-out vec4 oColor;
-void main() {
-    vec3 c = texture(uTex, vUv).rgb;
-    vec3 acc = c; float wsum = 1.0;
-    for (int i = -1; i <= 1; i++) {
-        for (int j = -1; j <= 1; j++) {
-            if (i == 0 && j == 0) continue;
-            vec3 n = texture(uTex, vUv + vec2(float(i), float(j)) * uTexel).rgb;
-            float w = exp(-dot(n - c, n - c) * 64.0);
-            acc += n * w; wsum += w;
-        }
-    }
-    oColor = vec4(mix(c, acc / wsum, 0.5), 1.0);   // 轻降噪混 0.5：压噪声地板、不糊边缘细节
-}";
-
-    /// <summary>㉑ GPU MEMC·插帧片元：矢量 warp prev/cur 按 t 混合；块差异大（遮挡/场景切）选近时帧不糊。</summary>
-    public const string McInterpFragSrc = @"#version 300 es
-precision highp float;
-in vec2 vUv;
-uniform sampler2D uPrev;
-uniform sampler2D uCur;
-uniform sampler2D uMv;
-uniform vec2 uSrcSize;
-uniform float uT;        // 插值时刻 [0,1]：0=prev 1=cur
-uniform float uRange;    // 矢量解码范围（像素，与编码端一致）
-out vec4 oColor;
-void main() {
-    vec2 mv = (texture(uMv, vUv).rg - 0.5) * 2.0 * uRange;
-    vec3 a = texture(uPrev, clamp((vUv * uSrcSize - mv * uT) / uSrcSize, vec2(0.0), vec2(1.0))).rgb;
-    vec3 b = texture(uCur, clamp((vUv * uSrcSize + mv * (1.0 - uT)) / uSrcSize, vec2(0.0), vec2(1.0))).rgb;
-    float d = abs(dot(a - b, vec3(0.3333)));
-    vec3 c = d > 0.25 ? (uT < 0.5 ? a : b) : mix(a, b, uT);
-    oColor = vec4(c, 1.0);
-}";
 
     // —— 真机 P0 五修·编译失败探针组（2026-12-08 10:4x 老板令「找到越界的数组」）——
     // 事实链：①我们的 GLSL 源里没有任何显式数组（全仓逐行核对，数组全在 C# 侧）；

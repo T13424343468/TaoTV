@@ -3401,7 +3401,7 @@ public partial class MainActivity : Activity
     /// <summary>源取帧（内容认证钩子）：MediaMetadataRetriever 按源 URL 取帧归一（FrameProbeService 同范式）。
     /// 对齐口径（2026-12-09 换屏终检修）：offsetUs≥0 取流内偏移时刻（热备本地水代理窗口头+对准偏移
     /// ≈在屏时刻，同刻才比得出同画）；-1=取流头（入库认证旧口径）。</summary>
-    private static ContentCertify.GrayFrame? CaptureSourceFrame(string url, long offsetUs)
+    private static ContentCertify.GrayFrame? CaptureSourceFrame(string url)
     {
         var retriever = new Android.Media.MediaMetadataRetriever();
         try
@@ -3410,7 +3410,7 @@ public partial class MainActivity : Activity
             {
                 ["User-Agent"] = WebTicketDesk.ClientUserAgent,
             });
-            using var bmp = retriever.GetFrameAtTime(offsetUs < 0 ? -1L : offsetUs);
+            using var bmp = retriever.GetFrameAtTime(-1L);
             return NormalizeCertifyFrame(bmp);
         }
         catch { return null; }

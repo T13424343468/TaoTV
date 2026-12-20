@@ -43,6 +43,7 @@ public sealed class ExoPlayerKernel : KernelBase, IPlayerKernel, IPlayerKernelEx
     private SegmentLoadForwarder? _segmentForwarder; // 取片监听桥随源装配（老板 2026-12-02 令「逐片爬升」），换源重建
     private readonly FrameTickForwarder _frameTickForwarder; // 帧脉冲桥随内核装配一次（vc189，老线 vc76 口径），Play 全程复用
     private DateTimeOffset _lastTickRaised; // 10Hz 节流账（渲染线程顺序回调，免锁）
+    private long _lastTickRaisedMs = long.MinValue; // 之九：节流判账单调钟（零分配，DateTimeOffset 只在真过节流拍时建）
     private IntPtr _surfaceHandle;
     /// <summary>统一闸在班账：装载期真，StateReady 沿挂面后置假——期间 AttachSurfaceAsync 只记账不挂面。</summary>
     private bool _deferSurfaceUntilReady;
@@ -118,7 +119,7 @@ public sealed class ExoPlayerKernel : KernelBase, IPlayerKernel, IPlayerKernelEx
     public static Action<int>? SourceColorSpaceSink;
 
     /// <summary>缓冲存货出口（⑱缓冲水位联动，2026-12-08 老板令 21 项）：帧回调把缓冲快照毫秒
-    /// 灌给引擎（SetBufferLevelMs），管线据此判插帧让路。内核不依赖引擎（依赖倒置），经出口由壳层接线。
+    /// 灌给引擎（SetBufferLevelMs）作水位读数。内核不依赖引擎（依赖倒置），经出口由壳层接线。
     /// 无订阅者零开销。</summary>
     public static Action<long>? BufferLevelSink;
 
@@ -165,6 +166,7 @@ public sealed class ExoPlayerKernel : KernelBase, IPlayerKernel, IPlayerKernelEx
             {
                 ReleasePreload();   // 换台/重装优先弃预装载：新装载取代在途切回，防双实例打架
                 ReleasePlayer();
+                try { _frameRateMatcher?.ResetProbe(); } catch { }   // 线二：换源清帧间隔账重新统计
                 ClearPendingSeek();   // 新装载清旧寻位账（对帧精度批）：对准装载在装载后再挂新账
                 var forwarder = new Forwarder(this);
                 _forwarder = forwarder;
@@ -627,6 +629,7 @@ public sealed class ExoPlayerKernel : KernelBase, IPlayerKernel, IPlayerKernelEx
                 if (_surfaceHandle != IntPtr.Zero)
                 {
                     var surface = Java.Lang.Object.GetObject<global::Android.Views.Surface>(_surfaceHandle, JniHandleOwnership.DoNotTransfer);
+                    if (surface is not null) RememberSurfaceForFrameRate(surface);   // 线二：挂面沿记账+档位重放
                     // 引擎挂点（AI 版基线纠偏批）：换屏接棒同走引擎判断，挂不上=直出
                     try { if (surface is not null && !AttachViaEngine(pre, surface)) pre.SetVideoSurface(surface); }
                     catch { if (surface is not null) pre.SetVideoSurface(surface); }
@@ -922,6 +925,9 @@ public sealed class ExoPlayerKernel : KernelBase, IPlayerKernel, IPlayerKernelEx
         return Task.CompletedTask;
     }
 
+    /// <summary>停机（切台提速线一①改语义，方案 v4）：只退主实例，预装槽位保留——跨会话预热
+    /// 实例（常看台主源）随停机保温，下次进台对帧激活秒出画；会话自留路（热备/现场预装）由
+    /// 会话层按台账归属决定弃装（PlaybackSession.StopInternalAsync），内核不越权代弃。</summary>
     public override Task StopAsync(CancellationToken ct)
     {
         _main.Post(() =>
@@ -1091,6 +1097,7 @@ public sealed class ExoPlayerKernel : KernelBase, IPlayerKernel, IPlayerKernelEx
                 if (_player is not null && surfaceHandle != IntPtr.Zero)
                 {
                     var surface = Java.Lang.Object.GetObject<global::Android.Views.Surface>(surfaceHandle, JniHandleOwnership.DoNotTransfer);
+                    if (surface is not null) RememberSurfaceForFrameRate(surface);   // 线二：挂面沿记账+档位重放
                     // 引擎挂点（AI 版基线纠偏批）：引擎开=解码输出经引擎管线；关/挂不上=直出（现状口径）
                     if (surface is not null && !AttachViaEngine(_player, surface))
                         _player.SetVideoSurface(surface);
@@ -1111,6 +1118,7 @@ public sealed class ExoPlayerKernel : KernelBase, IPlayerKernel, IPlayerKernelEx
         try
         {
             var surface = Java.Lang.Object.GetObject<global::Android.Views.Surface>(_surfaceHandle, JniHandleOwnership.DoNotTransfer);
+            if (surface is not null) RememberSurfaceForFrameRate(surface);   // 线二：挂面沿记账+档位重放
             if (surface is not null && !AttachViaEngine(_player, surface)) _player.SetVideoSurface(surface);
             Trace("[统一闸] 水满挂面出画（StateReady 沿）");
         }
@@ -1198,7 +1206,8 @@ public sealed class ExoPlayerKernel : KernelBase, IPlayerKernel, IPlayerKernelEx
                 bool alive = !existing.IsFailed && existing.HeartbeatAgeMs <= (existing.StageBusy ? EngineSinkStaleStageMs : EngineSinkStaleMs);
                 if (sameFace && alive)
                 {
-                    player.SetVideoSurface(existing.InputSurface);
+                    // 旁路在班期解码器在输出面（2026-12-20 老板令拍板）：复挂不拽回中间面（防旁路黑屏）
+                    player.SetVideoSurface(existing.BypassActive ? target : existing.InputSurface);
                     return true;
                 }
                 RetireEngineSink("换面重建"); // 失活/换面：旧挂点退场，按新面重建
@@ -1212,6 +1221,9 @@ public sealed class ExoPlayerKernel : KernelBase, IPlayerKernel, IPlayerKernelEx
             // 误判停帧→静默重连→渲染引擎每秒重建=卡顿+遮罩不退），帧活账与首帧出画账改吃引擎沿
             created.FrameArrived += OnEngineFrameArrived;
             created.FirstFrameOut += OnEngineFirstFrameOut;
+
+            created.BypassSwitch = s => player.SetVideoSurface(s); // HDR 直通旁路（2026-12-20 老板令拍板）：PQ 全缺设备解码直出屏
+
             player.SetVideoSurface(created.InputSurface);
             Trace("[引擎挂点] 在班（解码经引擎）"); // 挂点在班账（v24 探针批）：挂没挂上，日志流直接读
             EnsureEngineProbe(); // 挂点在班即起探针（B15/R1：失活或心跳超时摘引擎回直出）
@@ -1365,9 +1377,91 @@ public sealed class ExoPlayerKernel : KernelBase, IPlayerKernel, IPlayerKernelEx
     public bool? VideoDecoderIsSoftware => _videoDecoderIsSoftware;
 
     private long _renderedFrames; // 全量出帧账（12-04 真机实锤：10Hz 节流拍把 25 帧源数成 8——实测帧率必须数帧不数拍）
+    private long _decodedFrames;  // 解码真实出帧账（2026-12-21 读数口径统一：只数 Media3 帧元数据回调，引擎沿不计——引擎沿=屏刷新节奏，混账=引擎档读数拿屏率冒充内容帧率）
+
+    // —— 帧率匹配（线二，方案 v4）：手机端默认开（端壳置位），电视端按屏幕实测再定 ——
+    /// <summary>帧率匹配总开关（端壳置位）：开=解码输出实际帧间隔统计→滞回→对屏要档（API 30+）。</summary>
+    public static bool FrameRateMatchEnabled { get; set; }
+    private FrameRateMatcher? _frameRateMatcher;
+    private global::Android.Views.Surface? _lastFrameRateSurface;   // 最近挂面（对屏要档重放用）
 
     /// <summary>全量出帧计数（每帧自增，不受 10Hz 节流限制）：实测帧率滑窗取差值用。</summary>
     public long RenderedFrames => System.Threading.Volatile.Read(ref _renderedFrames);
+
+    /// <summary>已对屏档位（读数口径=实际对屏要的档位值；0=未对过）。</summary>
+    public float AppliedFrameRate => _frameRateMatcher?.AppliedRate ?? 0f;
+
+    /// <summary>解码真实出帧计数（2026-12-21 读数口径统一）：只数 Media3 帧元数据回调（解码器真实出帧节奏），
+    /// 引擎沿不计——引擎沿随屏刷新走（50/60Hz），混进出帧账=引擎档读数拿屏率冒充内容帧率（老板实机实锤：
+    /// 引擎档读 50、源质档读 25，同一个数两个意思）。</summary>
+    public long DecodedFrames => System.Threading.Volatile.Read(ref _decodedFrames);
+
+    /// <summary>Media3 帧元数据回调入账（解码真实出帧 + 全量出帧账一并记）。</summary>
+    internal void HandleMedia3FrameRendered(float? frameRate)
+    {
+        System.Threading.Interlocked.Increment(ref _decodedFrames);
+        HandleFrameAboutToBeRendered(frameRate);
+    }
+
+    /// <summary>帧率匹配喂帧（线二）：解码输出 PTS 逐帧入账（实际帧间隔统计，不信容器标称）。
+    /// 开关关=零开销直返；匹配器懒建（首帧沿才建，不占装载路径）。</summary>
+    internal void HandleFramePts(long presentationTimeUs)
+    {
+        if (!FrameRateMatchEnabled) return;
+        try
+        {
+            if (_frameRateMatcher is null)
+                _frameRateMatcher = new FrameRateMatcher(
+                    () => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                    rate => ApplyFrameRateToSurface(rate));
+            _frameRateMatcher.OnFramePts(presentationTimeUs);
+        }
+        catch { /* 匹配失败不致命不挡播放 */ }
+    }
+
+    /// <summary>对屏要档（API 30+）：Surface.SetFrameRate 固定源档位——屏在支持档内切刷新率，
+    /// 帧节奏 2-2-3 交替消失。失败静默（老设备/绑定缺失=现状口径）。</summary>
+    private void ApplyFrameRateToSurface(float rate)
+    {
+        try
+        {
+            var surface = _lastFrameRateSurface;
+            if (surface is null || rate <= 0f) return;
+            if (!OperatingSystem.IsAndroidVersionAtLeast(30)) return;   // API 30+ 才有 setFrameRate
+            // 屏真实能力（2026-12-21 老板拍板「根据屏幕实际刷新率选档」）：SupportedModes 去重排序；
+            // 拿不到（API/绑定缺失）传 null=退化为内容帧率最小整倍数且 ≥50
+            float[]? supported = null;
+            try
+            {
+                var dm = (global::Android.Hardware.Display.DisplayManager?)_context.GetSystemService(global::Android.Content.Context.DisplayService);
+                var display = dm?.GetDisplay(global::Android.Views.Display.DefaultDisplay);
+                var modes = display?.GetSupportedModes();
+                if (modes is { Length: > 0 })
+                {
+                    var set = new System.Collections.Generic.SortedSet<float>();
+                    foreach (var m in modes) if (m.RefreshRate > 0) set.Add(m.RefreshRate);
+                    supported = set.ToArray();
+                }
+            }
+            catch { supported = null; }   // 屏能力缺失不致命，走退化口径
+            var picked = FrameRateMatcher.PickScreenRate(rate, supported);
+            if (picked < FrameRateMatcher.MinApplyRateHz)
+            {
+                Trace($"[帧率匹配] 对屏跳过：内容{rate:0.###}Hz 屏支持[{(supported is null ? "拿不到" : string.Join("/", supported))}] 选{picked:0.###}Hz 低于下限不硬要");
+                return;
+            }
+            surface.SetFrameRate(picked, (int)global::Android.Views.SurfaceFrameRateCompatibility.FixedSource);
+            Trace($"[帧率匹配] 对屏要档 {picked:0.###}Hz（内容{rate:0.###}Hz 屏支持[{(supported is null ? "拿不到" : string.Join("/", supported))}] {_frameRateMatcher?.LastEvalDebug}）");
+        }
+        catch (System.Exception ex) { Trace($"[帧率匹配] 对屏要档失败不致命：{ex.Message}"); }
+    }
+
+    /// <summary>挂面沿记账+重放（线二）：新 Surface 不继承旧面档位，已对屏档立即重放。</summary>
+    private void RememberSurfaceForFrameRate(global::Android.Views.Surface surface)
+    {
+        _lastFrameRateSurface = surface;
+        try { _frameRateMatcher?.Reapply(); } catch { }
+    }
 
     /// <summary>帧回调上报（vc189 接线，老线 vc76 口径 10Hz 节流）：渲染线程高频回调按 100ms 拍合并；
     /// 内核已释放（_player 为空）后的在途回调即弃。帧率先记账再节流（每帧都更新，不受拍限制）。</summary>
@@ -1376,12 +1470,13 @@ public sealed class ExoPlayerKernel : KernelBase, IPlayerKernel, IPlayerKernelEx
         System.Threading.Interlocked.Increment(ref _renderedFrames); // 全量出帧账先行（每帧都记，节流只限事件拍）
         if (frameRate is { } fr && fr > 0) _srcFrameRate = fr;
         // ⑱缓冲水位联动（2026-12-08 老板令 21 项）：缓冲存货随帧灌引擎（有读数才灌，0=无读数不判低），
-        // 管线据此判插帧让路——网络吃紧时算力优先保播放流畅度
+        // 网络吃紧信号随帧挂账（超分插帧链已删，出口保留作通用挂账口）
         if (_hasReadingSnapshot) ExoPlayerKernel.BufferLevelSink?.Invoke(Volatile.Read(ref _bufferedMsSnapshot));
         if (_player is null) return;
         var now = DateTimeOffset.UtcNow;
-        if (_lastTickRaised != default && now - _lastTickRaised < TimeSpan.FromMilliseconds(100)) return;
-        _lastTickRaised = now;
+        long nowTick = System.Environment.TickCount64; // 之九：判账走单调钟，每帧零分配
+        if (_lastTickRaisedMs != long.MinValue && nowTick - _lastTickRaisedMs < 100) return;
+        _lastTickRaisedMs = nowTick;
         RaiseFrameTick(now);
     }
 
@@ -1651,7 +1746,8 @@ public sealed class ExoPlayerKernel : KernelBase, IPlayerKernel, IPlayerKernelEx
             // 管线核对与传输特征的配对一致性
             int colorSpace = format?.ColorInfo?.ColorSpace ?? 0;
             if (colorSpace > 0) ExoPlayerKernel.SourceColorSpaceSink?.Invoke(colorSpace);
-            _owner.HandleFrameAboutToBeRendered(format?.FrameRate is { } fr && fr > 0 ? fr : null);
+            _owner.HandleFramePts(presentationTimeUs);   // 线二帧率匹配：解码输出 PTS 逐帧入账
+            _owner.HandleMedia3FrameRendered(format?.FrameRate is { } fr && fr > 0 ? fr : null);
         }
     }
 

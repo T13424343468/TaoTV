@@ -1,6 +1,7 @@
 extern alias l3session;
 
 using TaoLive.Contracts;
+using Playback = TaoLive.Playback;
 using Xunit;
 using L3PlaybackSession = l3session::TaoLive.Session.PlaybackSession;
 using L3SegmentFetcher = l3session::TaoLive.Session.Standby.SegmentFetcher;
@@ -64,7 +65,7 @@ public class StateLoopTests
     {
         // 单源台顺序装载（无池无亚军）：假活源装载成功不出画、解码帧账零增长、内核不报错——
         // 装载完成沿起算，一个观察窗内帧账零增长=假活坐实，无亚军可切收口报「频道暂不可用」
-        var kernel = new TaoLive.Playback.FakeKernel { AutoFirstFrame = false, FramesFlowing = false };
+        var kernel = new Playback.FakeKernel { AutoFirstFrame = false, FramesFlowing = false };
         var sources = new FakeSourceService { Rows = [Src(1, "a.example")] };
         var session = new L3PlaybackSession(1, kernel, sources, new FakeWatchStats(), TimeProvider.System,
             fetcherFactory: _ => Fetch,
@@ -90,7 +91,7 @@ public class StateLoopTests
     {
         // 多源台三备竞速：冠军装载成功但帧账零增长（假活），亚军就绪热备接棒——
         // 水账只做初判排序，见帧才算真赢；判假活立即切亚军，不数秒不空等
-        var kernel = new TaoLive.Playback.FakeKernel { AutoFirstFrame = false, FramesFlowing = false };
+        var kernel = new Playback.FakeKernel { AutoFirstFrame = false, FramesFlowing = false };
         var sources = new FakeSourceService { Rows = [Src(1, "a.example"), Src(2, "b.example")] };
         var session = new L3PlaybackSession(1, kernel, sources, new FakeWatchStats(), TimeProvider.System,
             fetcherFactory: _ => Fetch,
@@ -117,7 +118,7 @@ public class StateLoopTests
     {
         // 判对才放行（老板 12-11 令）：装载完成但帧账在涨（解码在走，首帧沿未到）——真活不判，
         // 不误切不错收；观察窗内帧账有增长即刷新帧活账，判定永不放行
-        var kernel = new TaoLive.Playback.FakeKernel { AutoFirstFrame = false, FramesFlowing = true };
+        var kernel = new Playback.FakeKernel { AutoFirstFrame = false, FramesFlowing = true };
         var sources = new FakeSourceService { Rows = [Src(1, "a.example")] };
         var session = new L3PlaybackSession(1, kernel, sources, new FakeWatchStats(), TimeProvider.System,
             fetcherFactory: _ => Fetch,
@@ -141,7 +142,7 @@ public class StateLoopTests
     {
         // 出画后帧停（FramesFlowing=false 模拟「白屏只出声」）：无错误沿，旧口径等壳层 10 秒锚点，
         // 新口径循环 4 秒自愈——同源换票重连（StallSilentRebuild 收编进循环）
-        var kernel = new TaoLive.Playback.FakeKernel();
+        var kernel = new Playback.FakeKernel();
         var sources = new FakeSourceService { Rows = [Src(1, "a.example"), Src(2, "b.example")] };
         var session = new L3PlaybackSession(1, kernel, sources, new FakeWatchStats(), TimeProvider.System,
             fetcherFactory: _ => Fetch,
@@ -164,7 +165,7 @@ public class StateLoopTests
     public async Task 帧停自愈线走旋钮_注入短窗提前自愈()
     {
         // 注入自愈线 1 秒：若判据写死 4 秒，4 秒内到不了第 2 次装载——旋钮生效即提前自愈
-        var kernel = new TaoLive.Playback.FakeKernel();
+        var kernel = new Playback.FakeKernel();
         var sources = new FakeSourceService { Rows = [Src(1, "a.example"), Src(2, "b.example")] };
         var session = new L3PlaybackSession(1, kernel, sources, new FakeWatchStats(), TimeProvider.System,
             fetcherFactory: _ => Fetch,
@@ -188,7 +189,7 @@ public class StateLoopTests
     [Fact]
     public async Task 帧停自愈线走端壳覆盖档_无注入档提前自愈()
     {
-        var kernel = new TaoLive.Playback.FakeKernel();
+        var kernel = new Playback.FakeKernel();
         var sources = new FakeSourceService { Rows = [Src(1, "a.example"), Src(2, "b.example")] };
         var session = new L3PlaybackSession(1, kernel, sources, new FakeWatchStats(), TimeProvider.System,
             fetcherFactory: _ => Fetch);   // 不注入 standbyOptions：走覆盖档链

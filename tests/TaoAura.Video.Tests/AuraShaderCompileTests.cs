@@ -60,11 +60,5 @@ public class AuraShaderCompileTests
         Validate(validator, "output_oes", AuraShaders.OutputFragSrc, "frag");
         Validate(validator, "stats", AuraShaders.StatsFragSrc, "frag");
         Validate(validator, "copy", AuraShaders.CopyFragSrc, "frag");
-        Validate(validator, "sr_upscale", AuraShaders.SrUpscaleFragSrc, "frag");
-        Validate(validator, "sr_rcas", AuraShaders.SrRcasFragSrc, "frag");
-        Validate(validator, "sr_post", AuraShaders.SrPostFragSrc, "frag");
-        Validate(validator, "mc_motionest", AuraShaders.McMotionEstFragSrc, "frag");
-        Validate(validator, "mc_neutral", AuraShaders.McNeutralFragSrc, "frag");
-        Validate(validator, "mc_interp", AuraShaders.McInterpFragSrc, "frag");
     }
 }

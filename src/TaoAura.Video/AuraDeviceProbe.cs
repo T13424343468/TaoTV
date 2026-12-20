@@ -18,6 +18,7 @@ public static class AuraDeviceProbe
     private const int HdrTypeDolbyVision = 1;
     private const int HdrTypeHdr10 = 2;
     private const int HdrTypeHlg = 3;
+    private const int HdrTypeHdr10Plus = 4; // 官方常量值=4（ApiSince=29 绑定文档实锤），此前漏认
 
     /// <summary>探测一次（主线程调用）。</summary>
     public static AuraDeviceCapabilities Probe(Activity activity)
@@ -38,13 +39,29 @@ public static class AuraDeviceProbe
         var display = activity.WindowManager?.DefaultDisplay;
         if (display is null) return false;
         var caps = InvokeGetter(display, "getHdrCapabilities");
-        if (caps is null) return false;
-        var types = InvokeGetter(caps, "getHdrTypes") as int[];
-        if (types is null) return false;
-        foreach (int t in types)
+        if (caps is not null)
         {
-            if (t == HdrTypeDolbyVision || t == HdrTypeHdr10 || t == HdrTypeHlg)
-                return true;
+            var types = InvokeGetter(caps, "getHdrTypes") as int[];
+            if (types is not null)
+            {
+                foreach (int t in types)
+                {
+                    if (t == HdrTypeDolbyVision || t == HdrTypeHdr10 || t == HdrTypeHlg || t == HdrTypeHdr10Plus)
+                        return true;
+                }
+            }
+        }
+        // Display.isHdr 兜底（2026-12-20 Ace 5 实锤：硬件 HDR10+/杜比视界在班，getHdrCapabilities 却落空——
+        // 厂商定制层报告口径不一，isHdr 是系统判定口，任一命中即算）。isHdr 官方口径 ApiSince=26，
+        // 绑定属性直接取，不走反射；运行前按 API 26 闸住，低版本跳过。
+        if (OperatingSystem.IsAndroidVersionAtLeast(26))
+        {
+            try
+            {
+                var isHdr = display.IsHdr;
+                if (isHdr) return true;
+            }
+            catch { }
         }
         return false;
     }

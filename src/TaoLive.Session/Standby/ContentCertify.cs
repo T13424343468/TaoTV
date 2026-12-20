@@ -23,10 +23,8 @@ public static class ContentCertify
     /// <summary>在屏取帧钩子（端壳装配：TextureView/Surface 取当前画面归一）；未装配=认证放行。</summary>
     public static Func<GrayFrame?>? CaptureOnScreen;
 
-    /// <summary>源取帧钩子（端壳装配：MediaMetadataRetriever 按源 URL 取帧归一）；
-    /// offsetUs≥0 取流内偏移时刻（换屏终检与入库认证对齐口径），-1 取流头（旧口径）；
-    /// 未装配=认证放行。</summary>
-    public static Func<string, long, GrayFrame?>? CaptureSource;
+    /// <summary>源取帧钩子（端壳装配：MediaMetadataRetriever 按源 URL 取帧归一）；未装配=认证放行。</summary>
+    public static Func<string, GrayFrame?>? CaptureSource;
 
     /// <summary>同画阈值：平均绝对差归一相似度 ≥0.90 算同画（老板令口径）。</summary>
     public const double SimilarityThreshold = 0.90;
@@ -60,23 +58,19 @@ public static class ContentCertify
         lock (_lock) return _rejected.Contains(sourceUrl);
     }
 
-    /// <summary>入库资格闸（StandbyWater 首次 Deposit 前调）：返回 (可入库, 是否已实际评判)。
+    /// <summary>入库资格闸（StandbyWater 首次 Deposit 前调）：返回 true=可入库。
     /// 已认证/钩子未装配→放行；已拒绝→挡；未认证→现场三帧两票认证（约 2 秒，一源一次），
     /// 过→记账放行；不过→记账挡（10 分钟后可重验，最多 3 次，超限终身拒绝）。
-    /// 对齐口径（2026-12-16 同口径修，换屏终检 2026-12-09 同款）：alignOffsetUs≥0 时源帧按偏移取
-    /// （调用方传本地水代理地址＋窗口对准偏移），与在屏同刻才比得出同画——原口径拿源清单流头帧
-    /// （落后在屏几十秒）比在屏帧，直播内容常变，三帧两票系统性误杀。
-    /// 在屏无画（起播竞速期首片先到）→返回 (true, false)：本轮不评判不消费一验，调用方延到
-    /// 有画的首个分片再验；取帧失败→(true, true) 放行不挡播放（认证是闸不是墙）。</summary>
-    public static async Task<(bool Allowed, bool Evaluated)> ShouldDepositAsync(string sourceUrl, long alignOffsetUs = -1)
+    /// 取帧失败→放行不挡播放（认证是闸不是墙）。</summary>
+    public static async Task<bool> ShouldDepositAsync(string sourceUrl)
     {
-        if (CaptureOnScreen is null || CaptureSource is null) return (true, true);   // 未装配钩子：放行（旧口径）
+        if (CaptureOnScreen is null || CaptureSource is null) return true;   // 未装配钩子：放行
         lock (_lock)
         {
-            if (_certified.Contains(sourceUrl)) return (true, true);
-            if (_rejected.Contains(sourceUrl)) return (false, true);
+            if (_certified.Contains(sourceUrl)) return true;
+            if (_rejected.Contains(sourceUrl)) return false;
             // 重认证冷却内：本轮先挡（10 分钟后再验）
-            if (_pending.TryGetValue(sourceUrl, out var p) && NowMs() < p.NextAttemptMs) return (false, true);
+            if (_pending.TryGetValue(sourceUrl, out var p) && NowMs() < p.NextAttemptMs) return false;
         }
         // 三帧两票（帧间隔 1 秒）：≥2 帧与在屏同画算过
         var votes = 0;
@@ -88,11 +82,9 @@ public static class ContentCertify
                 catch { /* 等待异常按继续走 */ }
             }
             var onScreen = SafeCapture(CaptureOnScreen);
-            if (onScreen is null)
-                return (true, false);   // 在屏无画：时点不对评判必空转，延验不消费一验（调用方下个分片再来）
-            var sourceFrame = SafeCaptureSource(CaptureSource, sourceUrl, alignOffsetUs);
-            if (sourceFrame is null)
-                return (true, true);   // 取帧失败：放行不挡播放（不记账不判死）
+            var sourceFrame = SafeCapture(CaptureSource, sourceUrl);
+            if (onScreen is null || sourceFrame is null)
+                return true;   // 取帧失败：放行不挡播放（不记账不判死）
             if (IsSameContent(onScreen, sourceFrame)) votes++;
         }
         lock (_lock)
@@ -101,7 +93,7 @@ public static class ContentCertify
             {
                 _certified.Add(sourceUrl);   // 认证过终身有效
                 _pending.Remove(sourceUrl);
-                return (true, true);
+                return true;
             }
             var attempts = (_pending.TryGetValue(sourceUrl, out var q) ? q.Attempts : 0) + 1;
             if (attempts >= MaxAttempts)
@@ -113,20 +105,17 @@ public static class ContentCertify
             {
                 _pending[sourceUrl] = (attempts, NowMs() + (long)RetryGap.TotalMilliseconds);
             }
-            return (false, true);
+            return false;
         }
     }
 
     /// <summary>换屏终检（PlaybackSession.SwitchToStandbyAsync 调）：目标路单帧与在屏画面比对，
-    /// 同画 true；钩子未装配/取帧失败一律 true 放行（不挡换屏）。
-    /// 对齐口径（2026-12-09 老板令「热备一直不上岗」实锤修）：sourceUrl 传热备本地水代理地址、
-    /// offsetUs 传对准偏移（微秒）——取帧器把代理清单当点播从窗口头起播，偏移即对准到在屏时刻；
-    /// 原口径拿源清单流头帧（落后在屏几十秒）比在屏帧，直播内容常变，终检系统性误杀热备换屏。</summary>
-    public static bool VerifyFrame(string sourceUrl, long offsetUs = -1)
+    /// 同画 true；钩子未装配/取帧失败一律 true 放行（不挡换屏）。</summary>
+    public static bool VerifyFrame(string sourceUrl)
     {
         if (CaptureOnScreen is null || CaptureSource is null) return true;   // 未装配钩子：放行
         var onScreen = SafeCapture(CaptureOnScreen);
-        var sourceFrame = SafeCaptureSource(CaptureSource, sourceUrl, offsetUs);
+        var sourceFrame = SafeCapture(CaptureSource, sourceUrl);
         if (onScreen is null || sourceFrame is null) return true;            // 取帧失败：放行
         return IsSameContent(onScreen, sourceFrame, VerifyThreshold);   // 整改红3：终检走时点容差阈值
     }
@@ -148,9 +137,9 @@ public static class ContentCertify
         catch { return null; }   // 取帧失败放行（认证是闸不是墙）
     }
 
-    private static GrayFrame? SafeCaptureSource(Func<string, long, GrayFrame?> capture, string url, long offsetUs)
+    private static GrayFrame? SafeCapture(Func<string, GrayFrame?> capture, string url)
     {
-        try { return capture(url, offsetUs); }
+        try { return capture(url); }
         catch { return null; }
     }
 

@@ -1,4 +1,5 @@
 ﻿﻿using System;
+using System.Runtime.InteropServices;
 using System.Threading;
 using Android.Graphics;
 using Android.Runtime;
@@ -30,6 +31,8 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
     private const int GlRgba16f = 0x881A;          // 升16（老板 2026-12-08 13:4x 令）：中间纹理 RGBA16F
     private const int GlHalfFloatOes = 0x8D61;     // 升16：GLES2 半浮点类型
     private const int GlFramebufferComplete = 0x8CD5; // 升16：FBO 完整性探测（不支持 16F 自动回退）
+    private const int GlRgb10A2 = 0x8059;           // ⑬writer 10bit 离屏内部格式（ES3 核心可渲）
+    private const int GlUnsignedInt2101010Rev = 0x8368; // ⑬writer 10bit 读回类型（ES3 核心读回组合）
     private const int GlArrayBuffer = 0x8892;
     private const int GlRenderer = 0x1F01;
     private const int EglSurfaceType = 0x3033;
@@ -48,7 +51,7 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
     private const int EglHeight = 0x3056;
     private const int EglGlColorspace = 0x309D;              // ⑬真 HDR：EGL_GL_COLORSPACE
     private const int EglGlColorspaceBt2020Pq = 0x3340;      // ⑬真 HDR：BT2020_PQ 色彩空间（EGL_EXT_gl_colorspace_bt2020_pq）
-    private const int GlNearest = 0x2600;                    // ㉑MEMC：矢量网格 NEAREST 采样
+    private const int EglNativeBufferAndroid = 0x3140;       // ⑬加工帧直出屏：EGL_NATIVE_BUFFER_ANDROID（HardwareBuffer 挂 EGLImage）
 
     // 统计通道分辨率（短板补齐批五刀：读回链与采样链分离——局部映射采样图按档位自适应，
     // SdrEnhance 低端 64 / HdrGlobal 中端 128 / HdrFull 高端 256（顶点，纯 GPU 采样零读回）；
@@ -161,6 +164,11 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
     // 时域降噪历史帧（2026-12-08 画质增强批①）：双 FBO 乒乓——写 B 读 A，写完拷屏再交换；
     // 源质档直渲不落史（零开销），尺寸变化重建，首帧/复位后首帧 uDenoise=0 落史不混。
     private int _dnTexA, _dnFboA, _dnTexB, _dnFboB, _dnW, _dnH;
+    // HDR 输出档改道中间目标（2026-12-20 老板令「改道全链，让HDR档生效」）：直出帧经统计直通落全尺寸
+    // 中间 2D，再走 Output2D 全链（SDR→PQ 编码在输出口）。RGBA8：16F 渲染目标依赖浮点配置，
+    // 8 Gen3 实锤选不上（位深择路=10bit），不赌驱动；源本 SDR 8bit，中间 8bit 无精度损失。
+    private int _hdrMidTex, _hdrMidFbo, _hdrMidW, _hdrMidH;
+    private bool _pqExtDisp, _pqExtCli; // PQ 扩展两口落账（判档定位取证点）
     private bool _dnFlip, _dnValid;
 
     // —— 设备自适应批（2026-12-08 老板令「所有依赖设备能力的都自适应」）——
@@ -170,37 +178,29 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
 
     // ⑬ 真 HDR 通路：BT2020_PQ 扩展探测（InitGl 一次）+ 当前输出面是否 HDR（变化即重建窗口面）
     private bool _hdrOutSupported;
+    private volatile bool _bypassActive; // HDR 直通旁路在班旗（2026-12-20 老板令拍板）：PQ 全缺设备解码直出屏
     private bool _hdrOutActive;
 
-    // ⑳ 纯 GPU 超分：源尺寸 FBO（映射全链渲入）→ Catmull-Rom → 出口尺寸 FBO → RCAS → 降噪混算/上屏
-    private int _srSrcTex, _srSrcFbo, _srMidTex, _srMidFbo, _srSrcW, _srSrcH, _srMidW, _srMidH;
-    private int _srUpscaleProgram, _srRcasProgram, _srPostProgram;
-    private int _srLocUpsTex, _srLocUpsSrcSize, _srLocUpsTexMatrix;
-    private int _srLocRcasTex, _srLocRcasTexel, _srLocRcasSharp, _srLocRcasTexMatrix;
-    private int _srLocPostTex, _srLocPostPrev, _srLocPostTexel, _srLocPostDenoise, _srLocPostDeband, _srLocPostBlack, _srLocPostTemp, _srLocPostTexMatrix;
-    private bool _srDisabled;   // 超分链异常一次性收摊（回退原路径，防逐帧刷异常）
-    private const bool SrChainEnabled = false; // vc45 拆轮刀：老板令超分超帧全关（还原=改 true）
-
-    // ㉑ GPU MEMC：prev/cur 源尺寸中性帧（OES 轮换渲入 A/B 槽）→ 块网格矢量（NEAREST）→ 插值帧 → 走 RenderOutput(blend)
-    private int _mcTexA, _mcFboA, _mcTexB, _mcFboB;   // prev/cur 轮换槽
-    private int _mcMvTex, _mcMvFbo, _mcOutTex, _mcOutFbo;
-    private int _mcW, _mcH, _mcBlockSize, _mcGridW, _mcGridH;
-    private int _mcMeProgram, _mcInterpProgram;
-    private int _mcNeutralProgram;        // ㉑取材帧轻降噪（2026-12-08 执行顺序调优令）
-    private int _mcLocNeuTex, _mcLocNeuTexel, _mcLocNeuTexMatrix;
-    private bool _mcProgramsReady;        // ㉑程序懒建旗（2026-12-08 真机 P0 二修：出站关键路径零重编译）
-    private int _mcLocMeSadHalf;          // ㉑SAD 动态界半径 uniform
-    private int _mcLocMeCoarseHalf, _mcLocMeRefineHalf; // ㉑搜索动态界半径（真机 P0 五修：外层循环也动态界防展开）
-    private int _mcLocMePrev, _mcLocMeCur, _mcLocMeSrcSize, _mcLocMeBlockSize, _mcLocMeGridSize, _mcLocMeTexMatrix;
-    private int _mcLocInPrev, _mcLocInCur, _mcLocInMv, _mcLocInSrcSize, _mcLocInT, _mcLocInRange, _mcLocInTexMatrix;
-    private bool _mcWriteFlip;             // 轮换旗：false=下一真帧写 A 槽（写后翻转，cur=刚写槽）
-    private bool _mcPrevValid;             // 首帧无 prev，插帧从第二帧起
-    private bool _mcResReady;
-    private float _mcFrameIntervalMs = 0f; // 真帧间隔 EMA（插值 t 的分母）
-    private long _mcLastRealMs;            // 最近真帧时刻
-    private int _mcOverBudgetStreak;       // 超预算连击账（达限降级）
-    private bool _mcDisabledByBudget;      // 预算降级后本会话不再启用（防反复拉锯）
-    private const bool McChainEnabled = false; // vc45 拆轮刀：老板令超分超帧全关（vc44 已关，保持；还原=改 true）
+    // ⑬加工帧直出屏（2026-12-20 老板令拍板「一次做好」）：PQ 扩展两口全缺设备上，GL 加工帧写进
+    // ImageWriter 缓冲（RGBA_FP16/1010102 + BT2020_PQ 数据空间，API 33+ 公开口）直出屏——
+    // SDR 源加工后真 HDR 出画，不再困于 EGL PQ 扩展缺席。HDR 源仍走旁路优先（解码直出屏 DPU 映射）。
+    private Android.Media.ImageWriter? _writer;
+    private Android.Media.Image? _writerImg;    // 当前帧已取未还的 Image（queue 后置空）
+    private volatile bool _writerActive;        // writer 出口在班旗（渲染线程专用）
+    private bool _writerDisabled;               // 回退旗：Build/取图连续失败后本会话不再自动重开（防抖）
+    private int _writerFailStreak;              // 连续失败计数（达 3 回退）
+    private int _writerTex, _writerFbo;         // EGLImage 挂载纹理与 FBO（writer 会话内复用）
+    private IntPtr _writerEglImage;             // 当前帧 EGLImage（queue 后销毁防泄漏）
+    private Android.Hardware.HardwareBuffer? _writerHb; // 缓冲 Java 引用（防 GC 回收致 EGLImage 悬空）
+    private IntPtr _writerHbNative;             // acquire 后的原生缓冲（EGLImage 存续期持有）
+    private IntPtr _eglDpyNative;               // 原生 EGLDisplay（eglGetDisplay(0) 单例，与 EGL14 同一 display）
+    private static IntPtr _imgGetHbMid;         // Image.getHardwareBuffer JNI methodId（绑定缺口，缓存）
+    // HardwareBuffer 格式常量（绑定枚举带 API26 平台门槛，直用字面值：RGBA_FP16=22 / RGBA_1010102=55）
+    private const int HbRgbaFp16 = 22;
+    private const int HbRgba1010102 = 55;
+    private bool _writerFmtSwapped; // 格式换手旗：真机实锤 FP16 缓冲无 CPU 平面（Invalid format 22），换 1010102 重建一次，防乒乓
+    private int _writerFmt;                     // 选定缓冲格式（InitGl 探测落账，OpenWriter 取用）
+    private EGLSurface? _pbSurf;                // 统计 pbuffer（writer 期 GL 上下文挂靠，窗口面已让出）
 
     // ⑤呼吸感对齐（2026-12-08 老板令 21 项）：加工帧更锐/直出帧偏软的清晰度呼吸感——
     // 站开且本拍落直出帧时轻锐化补偿收窄差距；常规版无站恒零开销
@@ -341,6 +341,10 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
             throw new InvalidOperationException($"Aura 管线初始化失败：{_initError}");
         }
     }
+
+    public bool BypassActive => _bypassActive;
+
+    public Action<Surface?>? BypassSwitch { get; set; }
 
     public void SetOutputSurface(Surface? target)
     {
@@ -495,7 +499,6 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
             if (dirty) { _fxW = _pendingFxW; _fxH = _pendingFxH; }
         }
         if (dirty && _fxResReady) FreeStageResources(); // 旧尺寸资源作废，按新源尺寸重建
-        if (dirty) DestroyMcResources(); // ㉑MEMC 资源跟源尺寸走：旧尺寸作废，RecordMemcFrame 懒建重建（渲染线程内无竞态）
     }
 
     private void RenderLoop()
@@ -514,8 +517,7 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
                 // 默认帧沿直出——帧到即出（历史版本实锤没问题的行为），渲染循环只被帧到达唤醒；
                 // 节拍器锁拍只在源帧率×屏刷新率整倍匹配时启用（25帧@50Hz 每帧整 2 拍=节奏完美匀），
                 // 其余一律帧沿直出（25帧@60Hz 锁拍=2-2-3 量化顿挫，正是卡帧病根）。
-                bool memcEngaged = MemcEngaged();
-                int waitMs = memcEngaged ? AuraAdaptivePolicy.WaitBudgetMs(AuraVideoEngine.DisplayRefresh) : 100;
+                int waitMs = 100;
                 bool beatLocked = _vsyncSeen && IsBeatLockMatched();
                 UpdateMetronome(beatLocked); // 按需启停（性能优化 2026-12-16）：锁拍才续拍，直出态停拍不空烧
                 if (beatLocked)
@@ -551,18 +553,68 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
                 }
                 if (faceDirty && !ReferenceEquals(pending, _target))
                 {
-                    RecreateOutSurface(pending);
+                    if (_writerActive)
+                        CloseWriter(reopenEgl: false); // writer 期换面：先关 writer（旧面缓冲作废），新面下轮按条件重开
+                    if (_bypassActive)
+                        BypassSwitch?.Invoke(pending); // 旁路期换面：解码器直切新面（EGL 面已让出，不重建）
+                    else
+                        RecreateOutSurface(pending);
                     _target = pending;
                 }
 
                 // ⑬真 HDR 通路：源 HDR 状态变化即按 BT2020_PQ 属性重建窗口面（SDR 源/SDR 屏维持现状）
-                bool wantHdr = _hdrOutSupported && AuraAdaptivePolicy.ShouldOutputHdr(AuraVideoEngine.SourceColorTransfer, _tier);
+                // SDR→HDR 全源常开（2026-12-20 老板令「所有源先走SDR转HDR，再按设备能力走档位优化；包括原质也要走SDR转HDR」）：
+                // 源质档同样出真 HDR 面（前提：驱动支持 PQ 输出 + 判档真 HDR 屏）；PQ 编码开关跟面走，加工照旧全关。
+                bool wantHdr = _hdrOutSupported
+                    && AuraVideoEngine.HdrScreenDetected;
                 if (wantHdr != _hdrOutActive && _target is not null)
                 {
                     _hdrOutActive = wantHdr;
                     RecreateOutSurface(_target);
                     AuraLog.Sink?.Invoke($"[Aura] 真 HDR 输出{(wantHdr ? "开（BT2020_PQ 面）" : "关（回 SDR 面）")}（⑬设备自适应）");
                 }
+
+                // ⑬HDR 直通旁路（2026-12-20 老板令「快点改出包」拍板）：PQ 扩展两口全缺的设备上 GL 直出
+                // BT2020_PQ 无正规口（EGL 规范+高通 True HDR 文档双实锤：PQ 扩展是 GPU 直渲路径）——
+                // 主流视频路径=解码直出屏，色彩映射 DPU 做（Google HDR 播放官方口径）。条件与 wantHdr
+                // 同闸只换 PQ 项：HDR 源+HDR 屏+PQ 全缺（2026-12-20 老板令：源质档 HDR 源同样旁路=真 HDR 原样直出）；
+                // SDR 源不旁路——解码直出无转换语义，旁路会丢 SDR→HDR（待加工帧直出屏方案接管）。
+                bool wantBypass = !_hdrOutSupported
+                    && AuraVideoEngine.HdrScreenDetected
+                    && AuraAdaptivePolicy.IsHdrSource(AuraVideoEngine.SourceColorTransfer);
+                if (wantBypass != _bypassActive)
+                {
+                    _bypassActive = wantBypass;
+                    if (wantBypass)
+                    {
+                        RecreateOutSurface(null);      // 让面给解码器（EGL 面与解码器同面冲突）
+                        BypassSwitch?.Invoke(_target); // 解码直出屏
+                        FirstFrameOut?.Invoke();       // 直出首帧即刻上屏（防遮罩不退：GL 沿旁路期不再出）
+                        AuraLog.Info("[Aura] HDR直通旁路开（PQ扩展两口全缺，解码直出屏，DPU映射）");
+                    }
+                    else
+                    {
+                        BypassSwitch?.Invoke(_inputSurface); // 解码回引擎中间面
+                        RecreateOutSurface(_target);         // 重建 GL 输出面
+                        AuraLog.Info("[Aura] HDR直通旁路关（解码回引擎）");
+                    }
+                }
+                // ⑬加工帧直出屏（ImageWriter 出口，2026-12-20 老板令拍板）：PQ 扩展两口全缺 + 真 HDR 屏 + SDR 源
+                // （HDR 源走旁路优先，解码直出屏色彩映射 DPU 做；SDR 源旁路会丢转换，故接 writer）。
+                // GL 加工帧写进 BT2020_PQ 缓冲直出屏——SDR 源加工后真 HDR 出画（API 33+ 公开口，不赌 EGL 扩展）。
+                bool wantWriter = !_writerDisabled
+                    && !_hdrOutSupported
+                    && AuraVideoEngine.HdrScreenDetected
+                    && !AuraAdaptivePolicy.IsHdrSource(AuraVideoEngine.SourceColorTransfer)
+                    && _target is not null
+                    && (int)Android.OS.Build.VERSION.SdkInt >= 33;
+                if (wantWriter != _writerActive)
+                {
+                    if (wantWriter && _target is not null) OpenWriter(_target);
+                    else if (!wantWriter && _writerActive) CloseWriter(reopenEgl: true);
+                }
+                if (_bypassActive)
+                    FrameArrived?.Invoke(); // 旁路期帧沿代偿：解码直出屏引擎沿失明，按循环节拍补沿保帧活账（100ms 拍≈活）
 
                 if (_target is null)
                 {
@@ -610,8 +662,8 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
                         if (ptsNs > _metaLastPts)
                         {
                             long deltaNs = ptsNs - _metaLastPts;
-                            // 异常值护栏（2026-12-13 对齐 MEMC 间隔账口径）：≥1s 跳变不入账——
-                            // 原实现 0.1 权重直接吃进跳变，帧时长被毒化到几百 ms=槽位长时间不推进
+                            // 异常值护栏：≥1s 跳变不入账——原实现 0.1 权重直接吃进跳变，
+                            // 帧时长被毒化到几百 ms=槽位长时间不推进
                             if (deltaNs < 1_000_000_000)
                                 _metaFrameNs = _metaFrameNs * 0.9 + deltaNs * 0.1; // 帧时长平滑（0.9/0.1）
                         }
@@ -631,8 +683,8 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
                 if (ptsNs > 0) _lastPtsNs = ptsNs;
                 // 没新帧的拍不碰 GPU（老板 2026-12-14 拍板）：锁拍态空拍跳过重画——上一帧在屏上本来就停着，
                 // 重画是纯浪费（GPU 活直接回到历史水平）；新帧照旧锁刷新沿出画，节拍器锁沿好处一点不丢。
-                // 帧沿直出态唤醒即帧到照画（历史行为）；MEMC 在班时空拍要渲插值帧不跳。
-                bool drawDue = !beatLocked || newFrame || memcEngaged;
+                // 帧沿直出态唤醒即帧到照画（历史行为）。
+                bool drawDue = !beatLocked || newFrame;
 
                 _frameCount++;
                 if (_presetDirty)
@@ -696,23 +748,6 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
                     _pacingSkipStreak = 0;
                 }
 
-                // ㉑GPU MEMC：真帧轮换渲入 prev/cur；无新帧拍渲插值帧顶上（同受 pacing 门与追赶让路，不抢真帧拍）
-                // 真机 P0 五修（2026-12-08 10:4x 令「v18 出音不出画还是卡死」）：程序未就绪时本帧直出
-                // （出画优先，出画永不被编译挡住），出画后再懒建——原逻辑首帧就进 RecordMemcFrame，
-                // ME 编译若慢则首帧永出不来=出音不出画卡死（真机 MEMC 编译路径 v18 才首次到达）。
-                bool mcBuildDue = false;
-                if (memcEngaged)
-                {
-                    if (newFrame)
-                    {
-                        if (_mcProgramsReady) RecordMemcFrame(nowMs);
-                        else mcBuildDue = true;
-                    }
-                    else if (pacingOk && !catchingUp && _mcPrevValid)
-                        (blendFrame, blendTex) = TryRenderMemcInterp(nowMs);
-                }
-
-
                 // ⑭色彩空间标记核对：传输特征与色彩空间标记配对一次性落账（HDR 传输配非 BT2020 空间=标记可疑）
                 if (!_colorPairChecked && AuraVideoEngine.SourceColorTransfer > 0 && AuraVideoEngine.SourceColorSpace > 0)
                 {
@@ -729,10 +764,6 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
                     _lastDrawMs = Environment.TickCount64; // ⑮：实际出画才记账
                     if (newFrame) _realFramePending = false; // ③节拍器：真出画才清真帧账（held/pacing 拦截帧保持，补画仍算真帧）
                 }
-
-
-                // 真机 P0 五修：出画之后再懒建 MEMC 程序（编译持驱动锁，绝不挡出画）
-                if (mcBuildDue) EnsureMcProgramsSafe();
             }
             TeardownGl();
             CleanupManaged(); // 退场兜底：Dispose 等不到线程时由这里清（幂等，防泄漏）
@@ -769,19 +800,29 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
         // 每级「配置→上下文→统计 pbuffer」全链验证，任一环失败销毁半成品降下一级，不挡播放。
         var configs = new EGLConfig[1];
         int[] num = new int[1];
+        // 浮点扩展是 EGL 客户端扩展：正规查询口在 EGL_NO_DISPLAY 的客户扩展串，部分驱动不把它
+        // 重复进显示扩展串（骁龙8 Gen3 真机实锤：显示串无此串被误判中低端档锁 8bit）。两口都查，任一命中即算。
         var extStr = EGL14.EglQueryString(_dpy, EglExtensions);
-        bool floatExt = !string.IsNullOrEmpty(extStr) && extStr.Contains("EGL_EXT_pixel_format_float", StringComparison.Ordinal);
+        string? clientExt = null;
+        try { clientExt = EGL14.EglQueryString(EGL14.EglNoDisplay, EglExtensions); } catch { }
+        bool dispHas = !string.IsNullOrEmpty(extStr) && extStr.Contains("EGL_EXT_pixel_format_float", StringComparison.Ordinal);
+        bool cliHas = !string.IsNullOrEmpty(clientExt) && clientExt.Contains("EGL_EXT_pixel_format_float", StringComparison.Ordinal);
+        bool floatExt = dispHas || cliHas;
         int[] tier16F = { EglSurfaceType, EglPbufferBit | EglWindowBit, EglColorComponentType, EglColorComponentTypeFloat, EglRedSize, 16, EglGreenSize, 16, EglBlueSize, 16, EglNone };
         int[] tier10 = { EglSurfaceType, EglPbufferBit | EglWindowBit, EglRedSize, 10, EglGreenSize, 10, EglBlueSize, 10, EglAlphaSize, 2, EglNone };
         int[] tier8 = { EglSurfaceType, EglPbufferBit | EglWindowBit, EglNone };
         // 2026-12-15 晚老板令「按设备档锁，性能最好口径」：GPU 单链中低端档（无浮点扩展，TCL 50V8G 档）
         // 跳过 16F/10bit 直接锁 8bit 输出（10bit 中间链带宽照翻倍，性能不划算）；
         // 旗舰（浮点扩展可用）保持三级择路现状，画质不白丢。NPU 网络超分路径落码前全设备走 GPU 链，按浮点扩展分档。
-        var tiers = floatExt ? new[] { tier16F, tier10, tier8 } : new[] { tier8 };
-        // vc41 日志纠偏：名字数组与 tiers 对齐——原口径 floatExt=False 时 tiers={10bit,8bit} 而名字仍从
-        // "16F" 起，vc40 真机「位深择路=16F」实为 10bit（索引错位，非黑屏根因，取证口径须真）。
-        var tierNames = floatExt ? new[] { "16F", "10bit", "8bit" } : new[] { "8bit" };
-        _eglFloatExt = floatExt; // 落账：中间纹理升 16F 同口径按档锁（CreateAbTarget 取数）
+        // 骁龙8 Gen3 真机实锤（2026-12-20）：显示串/客户串都无 EGL_EXT_pixel_format_float，扩展串当档位闸
+        // 会把旗舰误锁 8bit。改能力探测：三级全试，配置选不上自然降级——驱动有没有 16F/10bit 配置，
+        // 试一把就知道，比扩展串旁证准。TCL 50V8G 档无此配置，照样落 8bit，12-15 按档锁令意图不变。
+        var tiers = new[] { tier16F, tier10, tier8 };
+        // vc41 真机崩溃修复（2026-12-20 19:49 8 Gen3 实锤 Arg_IndexOutOfRangeException）：98e7f987 改三级
+        // 全试后 tiers 恒 3 项，名字数组却按 floatExt 裁成 1 项——第二级取 tierNames[1] 越界，InitGl 整体
+        // 崩溃降级直出。名字必须与 tiers 恒等长（探测口径=三级全试，配置选不上自然降级，名字照实报）。
+        var tierNames = new[] { "16F", "10bit", "8bit" };
+
 
         int[] ctxAttribs = { EglContextClientVersion, 3, EglNone };
         int[] pbAttribs = { EglWidth, _statsSize, EglHeight, _statsSize, EglNone };
@@ -799,9 +840,11 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
             _config = cfg; _ctx = ctx; statsSurf = pb; tierWon = tierNames[ti];
             break;
         }
-        AuraLog.Info($"[Aura] EGL 位深择路={tierWon}（浮点扩展={floatExt}，真机取证点）");
+        _eglFloatExt = tierWon == "16F"; // 落账：中间纹理升 16F 跟实际赢的档走（CreateAbTarget 取数）
+        AuraLog.Info($"[Aura] EGL 位深择路={tierWon}（浮点扩展={floatExt}，显示串={dispHas}/客户串={cliHas}，真机取证点）");
         if (_config is null || _ctx is null || statsSurf is null)
             throw new InvalidOperationException("EGL 无可用配置");
+        _pbSurf = statsSurf; // writer 期 GL 上下文挂靠（窗口面让出后 FBO 渲染仍需 current）
         if (!EGL14.EglMakeCurrent(_dpy, statsSurf, statsSurf, _ctx))
             throw new InvalidOperationException("EGL makeCurrent 失败");
 
@@ -897,42 +940,25 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
         }
         _statsLocTex = GLES20.GlGetUniformLocation(_statsProgram, "uTex");
 
-        // ⑬真 HDR 通路：BT2020_PQ 输出扩展探测（驱动不暴露=HDR 输出关，维持 SDR 现状）
-        if (!string.IsNullOrEmpty(extStr) && extStr.Contains("EGL_EXT_gl_colorspace_bt2020_pq", StringComparison.Ordinal))
-            _hdrOutSupported = true;
-
-        // ⑳纯 GPU 超分程序（老板 2026-12-08 令「超分走纯 GPU 非 AI 路线」）：Catmull-Rom 放大 + RCAS 锐化 + 降噪混算收尾。
-        // 老板令拆分原则（2026-12-08 10:5x）：可能有问题的独立保险丝——编译失败只关超分，不挡出画不杀初始化。
-        try
-        {
-        _srUpscaleProgram = BuildProgram("SrUpscale", AuraShaders.VertexSrc, AuraShaders.SrUpscaleFragSrc);
-        _srLocUpsTex = GLES20.GlGetUniformLocation(_srUpscaleProgram, "uTex");
-        _srLocUpsSrcSize = GLES20.GlGetUniformLocation(_srUpscaleProgram, "uSrcSize");
-        _srLocUpsTexMatrix = GLES20.GlGetUniformLocation(_srUpscaleProgram, "uTexMatrix");
-        _srRcasProgram = BuildProgram("SrRcas", AuraShaders.VertexSrc, AuraShaders.SrRcasFragSrc);
-        _srLocRcasTex = GLES20.GlGetUniformLocation(_srRcasProgram, "uTex");
-        _srLocRcasTexel = GLES20.GlGetUniformLocation(_srRcasProgram, "uTexel");
-        _srLocRcasSharp = GLES20.GlGetUniformLocation(_srRcasProgram, "uSharp");
-        _srLocRcasTexMatrix = GLES20.GlGetUniformLocation(_srRcasProgram, "uTexMatrix");
-        _srPostProgram = BuildProgram("SrPost", AuraShaders.VertexSrc, AuraShaders.SrPostFragSrc);
-        _srLocPostTex = GLES20.GlGetUniformLocation(_srPostProgram, "uTex");
-        _srLocPostPrev = GLES20.GlGetUniformLocation(_srPostProgram, "uPrevTex");
-        _srLocPostTexel = GLES20.GlGetUniformLocation(_srPostProgram, "uTexel");
-        _srLocPostDenoise = GLES20.GlGetUniformLocation(_srPostProgram, "uDenoise");
-        _srLocPostDeband = GLES20.GlGetUniformLocation(_srPostProgram, "uDeband");
-        _srLocPostBlack = GLES20.GlGetUniformLocation(_srPostProgram, "uBlack");
-        _srLocPostTemp = GLES20.GlGetUniformLocation(_srPostProgram, "uTempShift");
-        _srLocPostTexMatrix = GLES20.GlGetUniformLocation(_srPostProgram, "uTexMatrix");
-        }
-        catch (Exception ex)
-        {
-            _srDisabled = true; // 超分独立保险丝：炸了只关超分，初始化照常走完（v22）
-            AuraLog.Info($"[Aura] 超分程序编译失败收摊（不挡出画，v22）：{ex.Message}");
-        }
-
-        // ㉑MEMC 程序懒建（2026-12-08 真机 P0 二修）：ME 着色器重，真机驱动编译秒级起且持驱动锁
-        // 饿死 UI 线程硬件渲染=进站即卡死、控制栏呼不起（v12 编译失败整线降级反而不卡，时间线实锤）。
-        // 修=出站关键路径零重编译，三个 MEMC 程序挪到首次用 MEMC 才建（EnsureMcPrograms），建失败 MEMC 收摊让路播放。
+        // ⑬真 HDR 通路：BT2020_PQ 输出扩展探测（驱动不暴露=HDR 输出关，维持 SDR 现状）。
+        // 两口都查（2026-12-20 老板令 Ace 5 实锤 HDR10+/杜比视界在班、判档落账却 HDR输出支持=False）：
+        // 同机浮点扩展前科——骁龙驱动不把扩展重复进显示串，显示串+客户串任一命中即算，不再单口误判。
+        string? clientExtPq = null;
+        try { clientExtPq = EGL14.EglQueryString(EGL14.EglNoDisplay, EglExtensions); } catch { }
+        bool pqDisp = !string.IsNullOrEmpty(extStr) && extStr.Contains("EGL_EXT_gl_colorspace_bt2020_pq", StringComparison.Ordinal);
+        bool pqCli = !string.IsNullOrEmpty(clientExtPq) && clientExtPq.Contains("EGL_EXT_gl_colorspace_bt2020_pq", StringComparison.Ordinal);
+        if (pqDisp || pqCli) _hdrOutSupported = true;
+        _pqExtDisp = pqDisp; _pqExtCli = pqCli;
+        // 判档落账一行（2026-12-20 老板令「切了HDR还是直出」定位盲区）：判档结果+HDR输出支持+两项探测值，
+        // 启动打一次。老板 12-20 撤过未令的判档日志，本行系 HDR 档定位专项、经老板选路「补判档日志定位」批准。
+        // ⑬加工帧直出屏格式择路：GL 浮点可渲（ES3 核心或扩展在）→ RGBA_FP16；否则 1010102（对齐位深 10bit 档）
+        string? glFboExt = null;
+        try { glFboExt = GLES20.GlGetString(GLES20.GlExtensions); } catch { }
+        _writerFmt = !string.IsNullOrEmpty(glFboExt) && (glFboExt.Contains("GL_EXT_color_buffer_float", StringComparison.Ordinal) || glFboExt.Contains("GL_EXT_color_buffer_half_float", StringComparison.Ordinal))
+            ? HbRgbaFp16 : HbRgba1010102;
+        AuraLog.Info($"[Aura] 判档落账：档位={_tier} HDR输出支持={_hdrOutSupported}（PQ扩展 显示={_pqExtDisp}/客户={_pqExtCli}） " +
+            $"HDR屏={AuraVideoEngine.HdrScreenDetected} 渲染器={GLES20.GlGetString(GLES20.GlRenderer)}（HDR档定位取证点） " +
+            $"ImageWriter口={((int)Android.OS.Build.VERSION.SdkInt >= 33 ? $"API≥33 可试（格式={(_writerFmt == HbRgbaFp16 ? "RGBA_FP16" : "RGBA_1010102")}）" : "不可用（API<33）")}");
 
         // ⑬HDR 输入/输出开关 uniform（OES 版与 2D 版；程序不在班跳过，防对 0 程序查询刷 GL 错）
         if (oesOk)
@@ -1209,7 +1235,11 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
                 return;
             }
             var u = AuraHdrModel.Compute(_tier, std, stats, AuraVideoEngine.QualityPreset);
-            if (u is not null) _uniforms = AuraQualityPresets.Apply(u.Value, AuraVideoEngine.QualityPreset);
+            // 档位与判档脱钩（2026-12-20 老板令「SDR转HDR常开底座，自然/标准/影院在HDR之上生效」）：
+            // 判档落直出档（Compute 返空）不再一票否死档位——中性账照套档位缩放，四档处处有账。
+            _uniforms = u is not null
+                ? AuraQualityPresets.Apply(u.Value, AuraVideoEngine.QualityPreset)
+                : AuraQualityPresets.Apply(NeutralizeUniforms(_uniforms), AuraVideoEngine.QualityPreset);
         }
         catch { /* 统计失败沿用上一次参数，不挡渲染 */ }
     }
@@ -1488,20 +1518,30 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
 
     private void RenderOutput(bool fxFrame = false, bool blendFrame = false, bool realFrame = false, int blendTex = 0)
     {
-        if (_dpy is null || _ctx is null || _outSurface is null) return;
-        // vc167 刀⑤：EGL 出口失败不再静默——MakeCurrent/SwapBuffers 任一失败连续超阈值即置失活旗，
-        // 内核看门狗（B15/R1）摘引擎回直出。原实现吞掉失败：首帧后出口失效=引擎活着却永不出画，
-        // 心跳照跳看门狗失明，真机 vc166 实锤「只出一帧冻住」。
-        if (!EGL14.EglMakeCurrent(_dpy, _outSurface, _outSurface, _ctx))
+        if (_dpy is null || _ctx is null) return;
+        // ⑬加工帧直出屏分流：writer 在班不碰 EGL 窗口面（已让出），GL 上下文挂统计 pbuffer，
+        // 最终帧渲进 ImageWriter 缓冲（BT2020_PQ）直出屏；EGL 面口径原样保留。
+        if (_writerActive)
         {
-            MarkEglFailure("MakeCurrent");
-            return;
+            if (!WriterBeginFrame()) return; // 取图失败计数在内部，达限自动回退
+        }
+        else
+        {
+            if (_outSurface is null) return;
+            // vc167 刀⑤：EGL 出口失败不再静默——MakeCurrent/SwapBuffers 任一失败连续超阈值即置失活旗，
+            // 内核看门狗（B15/R1）摘引擎回直出。原实现吞掉失败：首帧后出口失效=引擎活着却永不出画，
+            // 心跳照跳看门狗失明，真机 vc166 实锤「只出一帧冻住」。
+            if (!EGL14.EglMakeCurrent(_dpy, _outSurface, _outSurface, _ctx))
+            {
+                MarkEglFailure("MakeCurrent");
+                return;
+            }
         }
         // 合成时间线（老板 2026-12-05 00:2x 令「合」定稿）：加工帧与直出帧按时间戳合成同一条流——
         // 每一拍取「该时刻已就绪的最高质量帧」：加工帧就绪则占位，未就绪由合成中间帧顶上，
         // 再未就绪由直出帧顶上；不相加、不重复、不空拍（旧「加工一次+合成二次出画」相加模式退位）。
         // 已知代价：加工帧锐利/直出帧偏软的「清晰度呼吸感」，缓解=直出帧轻处理对齐 + 高算力机型直出占比趋零。
-        // ㉑MEMC：blendTex 非 0=插值帧纹理（精简版无 _fxTexFi，插值帧自带出口）
+        // blendTex 非 0=合成中间帧纹理（精简版无 _fxTexFi）
         bool fxPath;
         int tex;
         if (fxFrame) { fxPath = true; tex = _fxTexOut; }        // 加工帧：最高质量，占位
@@ -1511,12 +1551,20 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
         // EGL 窗口面跟窗走，但旧口径只在挂面时查一次，视口停留旧尺寸=画面按旧尺寸画在视图左上角、
         // 其余全黑（真机横屏实锤：竖屏挂面后转横屏，画面缩成竖屏尺寸一小块）。EglQuerySurface 读
         // 驱动缓存值，每帧两查开销可忽略；查询失败沿用旧值不挡渲染。
-        if (EGL14.EglQuerySurface(_dpy, _outSurface, EglWidth, _outWq, 0) && _outWq[0] > 0) _outW = _outWq[0];
-        if (EGL14.EglQuerySurface(_dpy, _outSurface, EglHeight, _outHq, 0) && _outHq[0] > 0) _outH = _outHq[0];
+        if (!_writerActive) // writer 期出口面已让出（_outSurface=null），尺寸跟缓冲走（BeginFrame 落账），查询会抛异常中断渲染=泄漏根因
+        {
+            if (EGL14.EglQuerySurface(_dpy, _outSurface, EglWidth, _outWq, 0) && _outWq[0] > 0) _outW = _outWq[0];
+            if (EGL14.EglQuerySurface(_dpy, _outSurface, EglHeight, _outHq, 0) && _outHq[0] > 0) _outH = _outHq[0];
+        }
         GLES20.GlViewport(0, 0, _outW, _outH);
+        if (_writerActive) GLES20.GlBindFramebuffer(GlFramebuffer, _writerFbo); // writer 出口=ImageWriter 缓冲 FBO
         DrawOutputDenoised(fxPath, tex);
         _watermark.Draw(_outW, _outH); // 起播水印叠画在正片之后、上屏之前（3 秒自动消失，异常退场不挡播放）
-        if (!EGL14.EglSwapBuffers(_dpy, _outSurface))
+        if (_writerActive)
+        {
+            WriterEndFrame(); // 渲染完排队上屏（内部 glFinish 保序 + EGLImage 销毁防泄漏）
+        }
+        else if (!EGL14.EglSwapBuffers(_dpy, _outSurface))
         {
             MarkEglFailure("SwapBuffers");
             return;
@@ -1527,9 +1575,12 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
         if (realFrame && !_firstOutLogged)
         {
             _firstOutLogged = true;
-            // v24 探针：首帧出画落账——切分「画没画、走的哪条路」（fxFrame=全链加工，blendFrame=合成中间帧，否则直出）
-            string path = fxFrame ? "全链" : blendFrame ? "合成中间帧" : "直出";
-            AuraLog.Sink?.Invoke($"[Aura] 首帧出画（路径={path}）");
+            // v24 探针：首帧出画落账。旧标签「路径=直出」跟的是合成时间线帧源（加工/合成/直出顶上），
+            // 不是 GL 走管——真机被误读成「没走转换链」（2026-12-20 老板令追问实锤）。改双口径如实报：
+            // 帧源=合成时间线口径；转换链=两段（OES→中间2D→Output2D，SDR→PQ 编码在此链）/一段直出。
+            string frameSrc = _writerActive ? "加工帧直出屏(ImageWriter)" : fxFrame ? "加工帧" : blendFrame ? "合成中间帧" : "直出帧顶上";
+            bool twoPass = _writerActive || ((AuraVideoEngine.QualityPreset != AuraQualityPreset.Source || _hdrOutActive) && _fxProgram != 0);
+            AuraLog.Sink?.Invoke($"[Aura] 首帧出画（帧源={frameSrc}，转换链={(twoPass ? "两段" : "一段直出")}）");
             FirstFrameOut?.Invoke(); // 首帧出画沿（2026-12-09 病根修复）：内核进出画账、壳层撤遮罩改吃本沿
             if (!_pixelAbAutoArmed)
             {
@@ -1545,9 +1596,8 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
     }
 
     /// <summary>画一帧到当前出口：fxPath=true 走 2D 纹理（加工/合成输出，恒等矩阵——翻转已在第一遍处理），
-    /// false 走原 OES 直渲（站关=零差异零开销）。texelW/H&gt;0 时 uTexel 按指定尺寸算（⑳超分映射链按源尺寸）；
-    /// denoiseOff=true 时 uDenoise 强制 0 且不挂历史帧（⑳超分映射链降噪收尾后置）。</summary>
-    private void DrawFrame(bool fxPath, int fxTex, int texelW = 0, int texelH = 0, bool denoiseOff = false)
+    /// false 走原 OES 直渲（站关=零差异零开销）。</summary>
+    private void DrawFrame(bool fxPath, int fxTex)
     {
         if (_directOnlyMode) { DrawFrameDirect(fxPath, fxTex); return; } // Tier0 直出保底（v23）
         // vc41 黑屏定因修复（老板 2026-12-08 13:3x 令「快点」）：真机 A/B 取证跨版本对表实锤——OES 全链程序
@@ -1558,7 +1608,24 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
         // 2026-12-13 探针定案（vc38 真机实锤）：Output(OES) 全链程序在该驱动编译过但执行输出黑，
         // 参数层四项嫌疑全豁免、离屏同黑=纯程序体病。老板令「砍掉轻锐化，全部都只一段」：
         // 直出（无映射语义）统一走统计直通一段上屏（真机反复实证出画），两段管与 OES 全链退役。
-        if (!fxPath) { DrawFrameDirect(fxPath, fxTex); return; }
+        if (!fxPath)
+        {
+            // 档位生效改道（2026-12-20 老板令「源画全部走SDR转HDR链路，再走画质档位 自然/标准/影院」）：
+            // 非源质档直出帧全部改走两段管（OES→统计直通中间 2D→Output2D 全链）——画质映射与 SDR→PQ
+            // 编码只在链上存在，一段直出无映射语义。OES 全链程序在该驱动执行输出黑（vc38 实锤）不可用，
+            // 两段管为定版保留路径（12-08 令「留啊」）。源质档 HDR 面在班时同样走两段管
+            // （2026-12-20 老板令「包括原质也要走SDR转HDR」：一段直出无 PQ 编码头，编码只在链上存在）；
+            // SDR 面 SDR 源维持一段直出零开销（12-13 令对无转换场景继续成立）。
+            bool hdrChainDue = AuraVideoEngine.QualityPreset != AuraQualityPreset.Source || _hdrOutActive || _writerActive;
+            if (hdrChainDue && _fxProgram != 0)
+            {
+                DrawFrameHdrMid();
+                if (_hdrMidFbo == 0) { DrawFrameDirect(fxPath, fxTex); return; } // 中间目标建失败：Tier0 直出保底
+                fxPath = true;
+                fxTex = _hdrMidTex;
+            }
+            else { DrawFrameDirect(fxPath, fxTex); return; }
+        }
         if (fxPath && _fxProgram == 0) { DrawFrameDirect(fxPath, fxTex); return; } // Output2D 不在班：2D 路径 Tier0（v23）
         if (!fxPath && _program == 0) { DrawFrameDirect(fxPath, fxTex); return; }  // 护栏：OES 程序不在班走 Tier0
         if (fxPath)
@@ -1610,12 +1677,11 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
         var ep = AuraQualityPresets.EnhanceScaledOf(AuraVideoEngine.QualityPreset);
         int locPrev = fxPath ? _fxLocPrev : _locPrev;
         int locTexel = fxPath ? _fxLocTexel : _locTexel;
-        // ⑳超分映射链：texel 按调用方指定尺寸（源尺寸），未指定=出口尺寸（原口径）
-        GLES20.GlUniform2f(locTexel, 1f / Math.Max(texelW > 0 ? texelW : _outW, 1), 1f / Math.Max(texelH > 0 ? texelH : _outH, 1));
-        GLES20.GlUniform1f(fxPath ? _fxLocDenoise : _locDenoise, denoiseOff ? 0f : (_dnValid ? ep.Denoise : 0f)); // 历史无效首帧不混（落史帧）；denoiseOff=映射链降噪后置
+        GLES20.GlUniform2f(locTexel, 1f / Math.Max(_outW, 1), 1f / Math.Max(_outH, 1));
+        GLES20.GlUniform1f(fxPath ? _fxLocDenoise : _locDenoise, _dnValid ? ep.Denoise : 0f); // 历史无效首帧不混（落史帧）
         // ⑬真 HDR 通路：输入解码开关跟源色彩传输走（PQ/HLG=标准 EOTF），输出编码开关跟 BT2020_PQ 面走
         GLES20.GlUniform1f(fxPath ? _fxLocHdrIn : _locHdrIn, AuraAdaptivePolicy.IsHdrSource(AuraVideoEngine.SourceColorTransfer) ? 1f : 0f);
-        GLES20.GlUniform1f(fxPath ? _fxLocHdrOut : _locHdrOut, _hdrOutActive ? 1f : 0f);
+        GLES20.GlUniform1f(fxPath ? _fxLocHdrOut : _locHdrOut, (_hdrOutActive || _writerActive) ? 1f : 0f); // writer 缓冲同为 BT2020_PQ，编码开关跟面走
         GLES20.GlUniform1f(fxPath ? _fxLocSpatial : _locSpatial, ep.Spatial);
         // ⑤呼吸感对齐：直出帧轻锐化补偿收窄与加工帧的清晰度差距（仅直出路径生效）
         GLES20.GlUniform1f(fxPath ? _fxLocSharpen : _locSharpen, ep.Sharpen);
@@ -1623,7 +1689,7 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
         GLES20.GlUniform1f(fxPath ? _fxLocSkinProt : _locSkinProt, ep.SkinProt);
         GLES20.GlUniform1f(fxPath ? _fxLocBlack : _locBlack, ep.Black);
         GLES20.GlUniform1f(fxPath ? _fxLocTemp : _locTemp, ep.TempShift);
-        if (!denoiseOff && ep.Denoise > 0f && _dnValid)
+        if (ep.Denoise > 0f && _dnValid)
         {
             // 历史帧挂 texture2（uPrevTex）；未绑纹理采样=未定义，历史无效帧上方已置 Denoise=0 不采样
             GLES20.GlActiveTexture(GLES20.GlTexture2);
@@ -1656,29 +1722,11 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
     }
 
     /// <summary>出画（画质增强批 2026-12-08 老板令①时域降噪）：降噪开=渲入历史 FBO 乒乓再拷屏（写 B 读 A 免反馈环）；
-    /// 关（源质档/历史无效首帧）=直渲上屏零开销。水印仍叠画在正片后、上屏前，顺序不变。
-    /// ⑳纯 GPU 超分（老板令「超分走纯 GPU 非 AI 路线」）：出口长边超源 1.25 倍先走超分链
-    /// （映射全链→Catmull-Rom→RCAS→降噪收尾），异常一次性收摊回原路径，播放永不被挡。</summary>
+    /// 关（源质档/历史无效首帧）=直渲上屏零开销。水印仍叠画在正片后、上屏前，顺序不变。</summary>
     private void DrawOutputDenoised(bool fxPath, int tex)
     {
-        if (_directOnlyMode) { DrawFrameDirect(fxPath, tex); return; } // Tier0 直出保底：不进超分/降噪链（v22）
+        if (_directOnlyMode) { DrawFrameDirect(fxPath, tex); return; } // Tier0 直出保底（v22）
         var ep = AuraQualityPresets.EnhanceScaledOf(AuraVideoEngine.QualityPreset);
-        // 老板 2026-12-08 14:0x 令「超分超帧全关」（vc45 拆轮刀）：vc44 开超分关插帧未复验即改判——
-        // 超分整链关（SrChainEnabled 常量闸），插帧保持关（McChainEnabled），升16 保持。还原各自改 true。
-        bool srEngage = SrChainEnabled && !_srDisabled && AuraAdaptivePolicy.ShouldEngageSr(_outW, _outH, _fxW, _fxH);
-        if (srEngage)
-        {
-            try
-            {
-                DrawOutputSr(fxPath, tex, ep);
-                return;
-            }
-            catch (Exception ex)
-            {
-                _srDisabled = true; // 超分链异常一次性收摊（回退原路径，防逐帧刷异常）
-                AuraLog.Sink?.Invoke($"[Aura] 超分链异常收摊回原路径：{ex.Message}");
-            }
-        }
         if (ep.Denoise <= 0f)
         {
             _dnValid = false;   // 源质档直出：不落史（重开档位后首帧重建历史，杜绝跨档残影）
@@ -1691,7 +1739,7 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
         GLES20.GlBindFramebuffer(GlFramebuffer, writeFbo);
         GLES20.GlViewport(0, 0, _outW, _outH);
         DrawFrame(fxPath, tex);          // 写入历史帧（首帧 _dnValid=false 时 uDenoise=0 纯落史不混）
-        GLES20.GlBindFramebuffer(GlFramebuffer, 0);
+        GLES20.GlBindFramebuffer(GlFramebuffer, _writerActive ? _writerFbo : 0); // writer 期默认出口=ImageWriter 缓冲 FBO
         // 拷屏：历史帧纹理 → 默认出口（拷贝程序恒等矩阵，vc30 热修口径）
         GLES20.GlViewport(0, 0, _outW, _outH);
         GLES20.GlUseProgram(_copyProgram);
@@ -1704,359 +1752,36 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
         _dnFlip = !_dnFlip;              // 乒乓交换：本轮写者成下轮读者
     }
 
-    /// <summary>⑳纯 GPU 超分链（老板 2026-12-08 令）：①映射全链（音画质映射+档位参数，降噪后置）渲入源尺寸 FBO；
-    /// ②Catmull-Rom 负三瓣 16-tap 放大到出口尺寸；③RCAS 锐化（锐度跟档位）；④降噪开=再过 SrPost
-    /// （时域降噪+去色带+黑位+色温收尾）上屏并落史，关=RCAS 直出上屏。渲染线程串行调用。</summary>
-    private void DrawOutputSr(bool fxPath, int tex, AuraQualityPresets.EnhanceParams ep)
-    {
-        EnsureSrResources(_fxW, _fxH, _outW, _outH);
-        // ①映射全链 → 源尺寸 FBO（降噪后置：uDenoise=0，历史帧不在此挂）
-        GLES20.GlBindFramebuffer(GlFramebuffer, _srSrcFbo);
-        GLES20.GlViewport(0, 0, _srSrcW, _srSrcH);
-        DrawFrame(fxPath, tex, _fxW, _fxH, denoiseOff: true);
-        // ②Catmull-Rom 放大 → 出口尺寸 FBO
-        GLES20.GlBindFramebuffer(GlFramebuffer, _srMidFbo);
-        GLES20.GlViewport(0, 0, _srMidW, _srMidH);
-        GLES20.GlUseProgram(_srUpscaleProgram);
-        GLES20.GlActiveTexture(GLES20.GlTexture0);
-        GLES20.GlBindTexture(GLES20.GlTexture2d, _srSrcTex);
-        GLES20.GlUniform1i(_srLocUpsTex, 0);
-        GLES20.GlUniform2f(_srLocUpsSrcSize, _srSrcW, _srSrcH);
-        UploadMatrix(_srLocUpsTexMatrix, _fxIdentity);
-        DrawQuad();
-        // ③RCAS 锐化 → 降噪开=渲入历史写槽，关=直接默认出口
-        bool dnOn = ep.Denoise > 0f;
-        int rcasTex;
-        if (dnOn)
-        {
-            EnsureDnTargets(_outW, _outH);
-            int writeFbo = _dnFlip ? _dnFboB : _dnFboA;
-            rcasTex = _dnFlip ? _dnTexB : _dnTexA;
-            GLES20.GlBindFramebuffer(GlFramebuffer, writeFbo);
-        }
-        else
-        {
-            rcasTex = _srMidTex;
-            GLES20.GlBindFramebuffer(GlFramebuffer, 0);
-        }
-        GLES20.GlViewport(0, 0, _outW, _outH);
-        GLES20.GlUseProgram(_srRcasProgram);
-        GLES20.GlActiveTexture(GLES20.GlTexture0);
-        GLES20.GlBindTexture(GLES20.GlTexture2d, _srMidTex);
-        GLES20.GlUniform1i(_srLocRcasTex, 0);
-        GLES20.GlUniform2f(_srLocRcasTexel, 1f / Math.Max(_outW, 1), 1f / Math.Max(_outH, 1));
-        GLES20.GlUniform1f(_srLocRcasSharp, ep.Sharpen);
-        UploadMatrix(_srLocRcasTexMatrix, _fxIdentity);
-        DrawQuad();
-        if (!dnOn)
-        {
-            _dnValid = false; // 降噪关：不落史（重开档位后首帧重建历史，杜绝跨档残影）
-            return;
-        }
-        // ④SrPost 收尾：RCAS 帧 + 历史帧时域降噪 + 去色带/黑位/色温 → 默认出口上屏
-        int readTex = _dnFlip ? _dnTexA : _dnTexB; // 历史读槽（本轮写者对面）
-        GLES20.GlBindFramebuffer(GlFramebuffer, 0);
-        GLES20.GlViewport(0, 0, _outW, _outH);
-        GLES20.GlUseProgram(_srPostProgram);
-        GLES20.GlActiveTexture(GLES20.GlTexture0);
-        GLES20.GlBindTexture(GLES20.GlTexture2d, rcasTex);
-        GLES20.GlUniform1i(_srLocPostTex, 0);
-        GLES20.GlActiveTexture(GLES20.GlTexture2);
-        GLES20.GlBindTexture(GLES20.GlTexture2d, readTex);
-        GLES20.GlUniform1i(_srLocPostPrev, 2);
-        GLES20.GlActiveTexture(GLES20.GlTexture0);
-        GLES20.GlUniform2f(_srLocPostTexel, 1f / Math.Max(_outW, 1), 1f / Math.Max(_outH, 1));
-        GLES20.GlUniform1f(_srLocPostDenoise, _dnValid ? ep.Denoise : 0f); // 历史无效首帧不混（落史帧）
-        GLES20.GlUniform1f(_srLocPostDeband, ep.Deband);
-        GLES20.GlUniform1f(_srLocPostBlack, ep.Black);
-        GLES20.GlUniform1f(_srLocPostTemp, ep.TempShift);
-        UploadMatrix(_srLocPostTexMatrix, _fxIdentity);
-        DrawQuad();
-        _dnValid = true;
-        _dnFlip = !_dnFlip;              // 乒乓交换：本轮写者成下轮读者
-    }
-
-    /// <summary>⑳超分链目标懒建/尺寸变化重建（源尺寸对+出口尺寸对，渲染线程专用）。</summary>
-    private void EnsureSrResources(int srcW, int srcH, int outW, int outH)
-    {
-        if (_srSrcFbo != 0 && _srSrcW == srcW && _srSrcH == srcH && _srMidW == outW && _srMidH == outH) return;
-        DestroySrResources();
-        (_srSrcTex, _srSrcFbo) = CreateAbTarget(srcW, srcH);
-        (_srMidTex, _srMidFbo) = CreateAbTarget(outW, outH);
-        _srSrcW = srcW; _srSrcH = srcH;
-        _srMidW = outW; _srMidH = outH;
-    }
-
-    /// <summary>⑳超分链目标销毁（尺寸变化/引擎退场，幂等）。</summary>
-    private void DestroySrResources()
-    {
-        if (_srSrcTex != 0) { GLES20.GlDeleteTextures(1, new[] { _srSrcTex }, 0); _srSrcTex = 0; }
-        if (_srSrcFbo != 0) { GLES20.GlDeleteFramebuffers(1, new[] { _srSrcFbo }, 0); _srSrcFbo = 0; }
-        if (_srMidTex != 0) { GLES20.GlDeleteTextures(1, new[] { _srMidTex }, 0); _srMidTex = 0; }
-        if (_srMidFbo != 0) { GLES20.GlDeleteFramebuffers(1, new[] { _srMidFbo }, 0); _srMidFbo = 0; }
-        _srSrcW = 0; _srSrcH = 0; _srMidW = 0; _srMidH = 0;
-    }
-
-    /// <summary>㉑MEMC 是否在班：老板 2026-12-08 13:5x 令「开超分，关超帧」——vc43 只关超分未复验即改判，
-    /// 本刀超分恢复、插帧整链关（McChainEnabled 常量闸，四条件判据保留，还原=改 true）。</summary>
-    private bool MemcEngaged()
-        => McChainEnabled
-           && !_mcDisabledByBudget
-           && !AuraAdaptivePolicy.SourceBitrateLow(AuraVideoEngine.SourceBitrateMbps)
-           && !AuraAdaptivePolicy.BufferLow(AuraVideoEngine.BufferLevelMs)
-           && AuraAdaptivePolicy.ShouldEngageMemc(_tier, AuraVideoEngine.StageInputCap is null, AuraVideoEngine.QualityPreset);
-
-    /// <summary>㉑真帧记账：真帧间隔 EMA（插值 t 分母）+ OES 经统计程序中性渲入写槽（prev/cur 轮换）。
-    /// 资源懒建（首帧建，源尺寸变化由 ApplyStageSourceSize 作废重建）；异常一次性收摊不挡播放。</summary>
-    private void RecordMemcFrame(long nowMs)
-    {
-        try
-        {
-            EnsureMcPrograms(); // ㉑程序懒建（真机 P0 二修）：首次用 MEMC 才编译，出站关键路径零重编译
-            EnsureMcResources();
-            if (!_mcResReady) return;
-            // 真帧间隔 EMA：首帧只记时刻；异常值（≤0 或 ≥1s，换台/卡顿）不入账
-            if (_mcLastRealMs > 0)
-            {
-                long delta = nowMs - _mcLastRealMs;
-                if (delta > 0 && delta < 1000)
-                    _mcFrameIntervalMs = _mcFrameIntervalMs <= 0f ? delta : 0.8f * _mcFrameIntervalMs + 0.2f * delta;
-            }
-            _mcLastRealMs = nowMs;
-            // OES 中性渲入写槽（_mcNeutralProgram 轻降噪直出——噪声不进运动估计/插值；写 A 后 flip=true → cur=A、prev=B）
-            int writeFbo = _mcWriteFlip ? _mcFboB : _mcFboA;
-            GLES20.GlBindFramebuffer(GlFramebuffer, writeFbo);
-            GLES20.GlViewport(0, 0, _mcW, _mcH);
-            GLES20.GlUseProgram(_mcNeutralProgram);
-            GLES20.GlActiveTexture(GLES20.GlTexture0);
-            GLES20.GlBindTexture(GlTextureExternalOes, _oesTex);
-            GLES20.GlUniform1i(_mcLocNeuTex, 0);
-            GLES20.GlUniform2f(_mcLocNeuTexel, 1f / Math.Max(_mcW, 1), 1f / Math.Max(_mcH, 1));
-            UploadTexMatrix(_mcLocNeuTexMatrix);
-            DrawQuad();
-            GLES20.GlBindFramebuffer(GlFramebuffer, 0);
-            _mcWriteFlip = !_mcWriteFlip;
-            _mcPrevValid = true;
-        }
-        catch (Exception ex)
-        {
-            DestroyMcResources();
-            _mcDisabledByBudget = true;
-            AuraLog.Sink?.Invoke($"[Aura] MEMC 真帧记账异常收摊：{ex.Message}");
-        }
-    }
-
-    /// <summary>㉑插值帧渲染：块 SAD 运动估计（prev/cur → 矢量网格）+ 矢量插值（prev/cur/mv → 中间帧），
-    /// t=距最近真帧的归一化时刻。秒表计账，超档位预算连续达限降级（ReportOverBudget 交引擎让路）。
-    /// 返回 (是否出帧, 插值帧纹理)；异常返回不出帧。</summary>
-    private (bool ok, int tex) TryRenderMemcInterp(long nowMs)
-    {
-        try
-        {
-            if (!_mcResReady || _mcFrameIntervalMs <= 0f) return (false, 0);
-            EnsureMcPrograms(); // ㉑程序懒建（真机 P0 二修）：首次用 MEMC 才编译，出站关键路径零重编译
-            float t = Math.Clamp((nowMs - _mcLastRealMs) / _mcFrameIntervalMs, 0f, 1f);
-            int prevTex = _mcWriteFlip ? _mcTexB : _mcTexA;
-            int curTex = _mcWriteFlip ? _mcTexA : _mcTexB;
-            long startMs = Environment.TickCount64;
-            // ME pass：prev/cur → 矢量网格（NEAREST，块粒度）
-            GLES20.GlBindFramebuffer(GlFramebuffer, _mcMvFbo);
-            GLES20.GlViewport(0, 0, _mcGridW, _mcGridH);
-            GLES20.GlUseProgram(_mcMeProgram);
-            GLES20.GlActiveTexture(GLES20.GlTexture0);
-            GLES20.GlBindTexture(GLES20.GlTexture2d, prevTex);
-            GLES20.GlUniform1i(_mcLocMePrev, 0);
-            GLES20.GlActiveTexture(GLES20.GlTexture1);
-            GLES20.GlBindTexture(GLES20.GlTexture2d, curTex);
-            GLES20.GlUniform1i(_mcLocMeCur, 1);
-            GLES20.GlActiveTexture(GLES20.GlTexture0);
-            GLES20.GlUniform2f(_mcLocMeSrcSize, _mcW, _mcH);
-            GLES20.GlUniform1f(_mcLocMeBlockSize, _mcBlockSize);
-            GLES20.GlUniform1f(_mcLocMeSadHalf, _mcBlockSize / 8f); // SAD 动态界半径（4x4 步块/4 覆盖整块）
-            GLES20.GlUniform1f(_mcLocMeCoarseHalf, 2f); // 粗搜 ±2 步 4（动态界，真机 P0 五修）
-            GLES20.GlUniform1f(_mcLocMeRefineHalf, 2f); // 细化 ±2 步 1（动态界，真机 P0 五修）
-            GLES20.GlUniform2f(_mcLocMeGridSize, _mcGridW, _mcGridH);
-            UploadMatrix(_mcLocMeTexMatrix, _fxIdentity);
-            DrawQuad();
-            // 插值 pass：prev/cur/mv → 中间帧
-            GLES20.GlBindFramebuffer(GlFramebuffer, _mcOutFbo);
-            GLES20.GlViewport(0, 0, _mcW, _mcH);
-            GLES20.GlUseProgram(_mcInterpProgram);
-            GLES20.GlActiveTexture(GLES20.GlTexture0);
-            GLES20.GlBindTexture(GLES20.GlTexture2d, prevTex);
-            GLES20.GlUniform1i(_mcLocInPrev, 0);
-            GLES20.GlActiveTexture(GLES20.GlTexture1);
-            GLES20.GlBindTexture(GLES20.GlTexture2d, curTex);
-            GLES20.GlUniform1i(_mcLocInCur, 1);
-            GLES20.GlActiveTexture(GLES20.GlTexture2);
-            GLES20.GlBindTexture(GLES20.GlTexture2d, _mcMvTex);
-            GLES20.GlUniform1i(_mcLocInMv, 2);
-            GLES20.GlActiveTexture(GLES20.GlTexture0);
-            GLES20.GlUniform2f(_mcLocInSrcSize, _mcW, _mcH);
-            GLES20.GlUniform1f(_mcLocInT, t);
-            GLES20.GlUniform1f(_mcLocInRange, AuraAdaptivePolicy.MemcSearchRange);
-            UploadMatrix(_mcLocInTexMatrix, _fxIdentity);
-            DrawQuad();
-            GLES20.GlBindFramebuffer(GlFramebuffer, 0);
-            // 预算计账：超预算连击达限降级（瞬时毛刺不清零不误伤，快帧清零）
-            long cost = Environment.TickCount64 - startMs;
-            float budget = AuraAdaptivePolicy.MemcFrameBudgetMs(_tier);
-            if (cost > budget)
-            {
-                _mcOverBudgetStreak++;
-                if (_mcOverBudgetStreak >= AuraAdaptivePolicy.OverBudgetStrikes)
-                {
-                    _mcDisabledByBudget = true;
-                    AuraVideoEngine.Current.ReportOverBudget();
-                    AuraLog.Sink?.Invoke($"[Aura] MEMC 连续 {_mcOverBudgetStreak} 帧超预算（{cost}ms > {budget:F0}ms），降级停用让路播放（㉑）");
-                }
-            }
-            else
-            {
-                _mcOverBudgetStreak = 0;
-            }
-            return (true, _mcOutTex);
-        }
-        catch (Exception ex)
-        {
-            DestroyMcResources();
-            _mcDisabledByBudget = true;
-            AuraLog.Sink?.Invoke($"[Aura] MEMC 插帧异常收摊：{ex.Message}");
-            return (false, 0);
-        }
-    }
-
-    /// <summary>㉑MEMC 程序懒建（2026-12-08 真机 P0 二修）：ME 着色器重，真机驱动编译秒级起且持驱动锁
-    /// 饿死 UI 线程硬件渲染=进站即卡死、控制栏呼不起（v12 编译失败整线降级反而不卡，时间线实锤）。
-    /// 修=出站关键路径零重编译，程序挪到首次用 MEMC 才建；建失败抛给调用方 catch（MEMC 收摊让路播放）。
-    /// 渲染线程专用（RecordMemcFrame/TryRenderMemcInterp 均在渲染循环 try 块内）。
-    /// 真机 P0 五修（2026-12-08 10:4x 令）：①探针闸——McNeutral 轻程序先建并计时，超 300ms=驱动编译慢，
-    /// 本会话收摊不再碰 ME 重程序（防卡死）；②逐程序编译耗时落账（台账可定位卡在哪）。</summary>
-    private void EnsureMcPrograms()
-    {
-        if (_mcProgramsReady) return;
-        if (_oesTwoStage || _directOnlyMode)
-        {
-            // 老板令「可能有问题的都拆开」（2026-12-08 10:5x）：编译器已被证实挑食的设备，
-            // 不再喂重着色器——MEMC 本会话直接收摊，零编译零风险，出画照常。
-            _mcDisabledByBudget = true;
-            AuraLog.Info("[Aura] 两段管/直出模式设备：MEMC 本会话不建不碰（防再喂编译器重着色器，v23）");
-            return;
-        }
-        AuraLog.Info("[Aura] MEMC 程序懒建开始（真机取证点：此处编译持驱动锁，若卡死卡在这）");
-        long t0 = Environment.TickCount64;
-        _mcNeutralProgram = BuildProgram("McNeutral", AuraShaders.VertexSrc, AuraShaders.McNeutralFragSrc);
-        long neutralMs = Environment.TickCount64 - t0;
-        AuraLog.Info($"[Aura] MEMC 探针：McNeutral 编译 {neutralMs}ms（真机取证点）");
-        if (neutralMs > 300)
-        {
-            _mcDisabledByBudget = true;
-            AuraLog.Sink?.Invoke($"[Aura] MEMC 探针：轻程序编译 {neutralMs}ms 超 300ms，驱动编译慢，本会话收摊让路播放（防卡死，真机 P0 五修）");
-            return;
-        }
-        _mcLocNeuTex = GLES20.GlGetUniformLocation(_mcNeutralProgram, "uTex");
-        _mcLocNeuTexel = GLES20.GlGetUniformLocation(_mcNeutralProgram, "uTexel");
-        _mcLocNeuTexMatrix = GLES20.GlGetUniformLocation(_mcNeutralProgram, "uTexMatrix");
-        long t1 = Environment.TickCount64;
-        _mcMeProgram = BuildProgram("McMotionEst", AuraShaders.VertexSrc, AuraShaders.McMotionEstFragSrc);
-        AuraLog.Info($"[Aura] MEMC 探针：McMotionEst 编译 {Environment.TickCount64 - t1}ms（真机取证点）");
-        _mcLocMePrev = GLES20.GlGetUniformLocation(_mcMeProgram, "uPrev");
-        _mcLocMeCur = GLES20.GlGetUniformLocation(_mcMeProgram, "uCur");
-        _mcLocMeSrcSize = GLES20.GlGetUniformLocation(_mcMeProgram, "uSrcSize");
-        _mcLocMeBlockSize = GLES20.GlGetUniformLocation(_mcMeProgram, "uBlockSize");
-        _mcLocMeGridSize = GLES20.GlGetUniformLocation(_mcMeProgram, "uGridSize");
-        _mcLocMeSadHalf = GLES20.GlGetUniformLocation(_mcMeProgram, "uSadHalf");
-        _mcLocMeCoarseHalf = GLES20.GlGetUniformLocation(_mcMeProgram, "uCoarseHalf");   // 真机 P0 五修：外层搜索动态界
-        _mcLocMeRefineHalf = GLES20.GlGetUniformLocation(_mcMeProgram, "uRefineHalf");
-        _mcLocMeTexMatrix = GLES20.GlGetUniformLocation(_mcMeProgram, "uTexMatrix");     // 顶点着色器共用 uTexMatrix，不传=零矩阵 vUv 恒 0
-        long t2 = Environment.TickCount64;
-        _mcInterpProgram = BuildProgram("McInterp", AuraShaders.VertexSrc, AuraShaders.McInterpFragSrc);
-        AuraLog.Info($"[Aura] MEMC 探针：McInterp 编译 {Environment.TickCount64 - t2}ms（真机取证点）");
-        _mcLocInPrev = GLES20.GlGetUniformLocation(_mcInterpProgram, "uPrev");
-        _mcLocInCur = GLES20.GlGetUniformLocation(_mcInterpProgram, "uCur");
-        _mcLocInMv = GLES20.GlGetUniformLocation(_mcInterpProgram, "uMv");
-        _mcLocInSrcSize = GLES20.GlGetUniformLocation(_mcInterpProgram, "uSrcSize");
-        _mcLocInT = GLES20.GlGetUniformLocation(_mcInterpProgram, "uT");
-        _mcLocInRange = GLES20.GlGetUniformLocation(_mcInterpProgram, "uRange");
-        _mcLocInTexMatrix = GLES20.GlGetUniformLocation(_mcInterpProgram, "uTexMatrix");
-        _mcProgramsReady = true;
-        AuraLog.Info($"[Aura] MEMC 程序懒建完成（真机取证点，总耗时 {Environment.TickCount64 - t0}ms）");
-    }
-
-    /// <summary>㉑MEMC 程序懒建安全壳（真机 P0 五修）：渲染循环出画后调用，任何异常收摊 MEMC 不上抛
-    /// （外层 catch 会杀渲染循环，懒建失败只该收摊 MEMC 让路播放）。</summary>
-    private void EnsureMcProgramsSafe()
-    {
-        try { EnsureMcPrograms(); }
-        catch (Exception ex)
-        {
-            DestroyMcResources();
-            _mcDisabledByBudget = true;
-            AuraLog.Sink?.Invoke($"[Aura] MEMC 程序懒建异常收摊：{ex.Message}");
-        }
-    }
-
-    /// <summary>㉑MEMC 资源懒建（渲染线程专用）：prev/cur 轮换槽 + 插值出口跟源尺寸走，
-    /// 矢量网格跟块网格走（RGBA8+NEAREST+ClampToEdge）；失败一次性收摊。</summary>
-    private void EnsureMcResources()
-    {
-        if (_mcResReady && _mcW == _fxW && _mcH == _fxH) return;
-        DestroyMcResources();
-        _mcW = _fxW; _mcH = _fxH;
-        _mcBlockSize = AuraAdaptivePolicy.MemcBlockSize(_mcW, _mcH);
-        _mcGridW = Math.Max(1, (_mcW + _mcBlockSize - 1) / _mcBlockSize);
-        _mcGridH = Math.Max(1, (_mcH + _mcBlockSize - 1) / _mcBlockSize);
-        try
-        {
-            (_mcTexA, _mcFboA) = CreateAbTarget(_mcW, _mcH);
-            (_mcTexB, _mcFboB) = CreateAbTarget(_mcW, _mcH);
-            (_mcOutTex, _mcOutFbo) = CreateAbTarget(_mcW, _mcH);
-            // 矢量网格：NEAREST 采样（块粒度矢量不做插值模糊）
-            int[] t = new int[1];
-            GLES20.GlGenTextures(1, t, 0);
-            _mcMvTex = t[0];
-            GLES20.GlBindTexture(GLES20.GlTexture2d, _mcMvTex);
-            GLES20.GlTexParameteri(GLES20.GlTexture2d, GLES20.GlTextureMinFilter, GlNearest);
-            GLES20.GlTexParameteri(GLES20.GlTexture2d, GLES20.GlTextureMagFilter, GlNearest);
-            GLES20.GlTexParameteri(GLES20.GlTexture2d, GLES20.GlTextureWrapS, GLES20.GlClampToEdge);
-            GLES20.GlTexParameteri(GLES20.GlTexture2d, GLES20.GlTextureWrapT, GLES20.GlClampToEdge);
-            GLES20.GlTexImage2D(GLES20.GlTexture2d, 0, GLES20.GlRgba, _mcGridW, _mcGridH, 0, GlRgba, GlUnsignedByte, null);
-            int[] f = new int[1];
-            GLES20.GlGenFramebuffers(1, f, 0);
-            _mcMvFbo = f[0];
-            GLES20.GlBindFramebuffer(GlFramebuffer, _mcMvFbo);
-            GLES20.GlFramebufferTexture2D(GlFramebuffer, GlColorAttachment0, GLES20.GlTexture2d, _mcMvTex, 0);
-            GLES20.GlBindFramebuffer(GlFramebuffer, 0);
-            _mcResReady = true;
-        }
-        catch (Exception ex)
-        {
-            DestroyMcResources();
-            _mcDisabledByBudget = true;
-            AuraLog.Sink?.Invoke($"[Aura] MEMC 资源创建失败收摊：{ex.Message}");
-        }
-    }
-
-    /// <summary>㉑MEMC 资源销毁（源尺寸变化/引擎退场/异常收摊，幂等）。</summary>
-    private void DestroyMcResources()
-    {
-        if (_mcTexA != 0) { GLES20.GlDeleteTextures(1, new[] { _mcTexA }, 0); _mcTexA = 0; }
-        if (_mcTexB != 0) { GLES20.GlDeleteTextures(1, new[] { _mcTexB }, 0); _mcTexB = 0; }
-        if (_mcFboA != 0) { GLES20.GlDeleteFramebuffers(1, new[] { _mcFboA }, 0); _mcFboA = 0; }
-        if (_mcFboB != 0) { GLES20.GlDeleteFramebuffers(1, new[] { _mcFboB }, 0); _mcFboB = 0; }
-        if (_mcMvTex != 0) { GLES20.GlDeleteTextures(1, new[] { _mcMvTex }, 0); _mcMvTex = 0; }
-        if (_mcMvFbo != 0) { GLES20.GlDeleteFramebuffers(1, new[] { _mcMvFbo }, 0); _mcMvFbo = 0; }
-        if (_mcOutTex != 0) { GLES20.GlDeleteTextures(1, new[] { _mcOutTex }, 0); _mcOutTex = 0; }
-        if (_mcOutFbo != 0) { GLES20.GlDeleteFramebuffers(1, new[] { _mcOutFbo }, 0); _mcOutFbo = 0; }
-        _mcW = 0; _mcH = 0; _mcBlockSize = 0; _mcGridW = 0; _mcGridH = 0;
-        _mcResReady = false;
-        _mcPrevValid = false;
-        _mcWriteFlip = false;
-        _mcFrameIntervalMs = 0f;
-        _mcLastRealMs = 0;
-    }
-
     /// <summary>历史帧目标懒建/尺寸变化重建（渲染线程专用，复用 A/B 取证目标创建口径）。</summary>
+    /// <summary>HDR 改道第一遍：OES → 全尺寸中间 2D（统计直通，真机实证可编译体），变换矩阵第一遍套完。</summary>
+    private void DrawFrameHdrMid()
+    {
+        EnsureHdrMidTarget(_outW, _outH);
+        GLES20.GlBindFramebuffer(GlFramebuffer, _hdrMidFbo);
+        GLES20.GlViewport(0, 0, _outW, _outH);
+        GLES20.GlUseProgram(_statsProgram);
+        GLES20.GlActiveTexture(GLES20.GlTexture0);
+        GLES20.GlBindTexture(GlTextureExternalOes, _oesTex);
+        GLES20.GlUniform1i(_statsLocTex, 0);
+        UploadTexMatrix(_statsLocTexMatrix); // 第一遍套 SurfaceTexture 变换矩阵（翻转/裁切），第二遍恒等
+        DrawQuad();
+        GLES20.GlBindFramebuffer(GlFramebuffer, _writerActive ? _writerFbo : 0); // writer 期恢复到 writer 出口（第二遍 Output2D 渲进缓冲）
+    }
+
+    private void EnsureHdrMidTarget(int w, int h)
+    {
+        if (_hdrMidFbo != 0 && _hdrMidW == w && _hdrMidH == h) return;
+        DestroyHdrMidTarget();
+        (_hdrMidTex, _hdrMidFbo) = CreateAbTarget(w, h, halfFloat: false); // RGBA8：16F 配置本机选不上，不赌驱动
+        _hdrMidW = w; _hdrMidH = h;
+    }
+
+    private void DestroyHdrMidTarget()
+    {
+        if (_hdrMidTex != 0) { GLES20.GlDeleteTextures(1, new[] { _hdrMidTex }, 0); _hdrMidTex = 0; }
+        if (_hdrMidFbo != 0) { GLES20.GlDeleteFramebuffers(1, new[] { _hdrMidFbo }, 0); _hdrMidFbo = 0; }
+    }
+
     private void EnsureDnTargets(int w, int h)
     {
         if (_dnFboA != 0 && _dnW == w && _dnH == h) return;
@@ -2311,6 +2036,243 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
         GLES20.GlBindBuffer(GlArrayBuffer, 0);
     }
 
+#pragma warning disable CA1416 // writer 全链仅 SDK>=33 运行时闸内进入（603 行判定），静态分析不认整型比较
+    // —— EGLImage 零拷贝 P/Invoke（绑定缺口自补：绑定库无 eglCreateImageKHR / IntPtr 版 glEGLImageTargetTexture2DOES）——
+    [DllImport("libEGL.so")] private static extern IntPtr eglGetDisplay(IntPtr displayId);
+    [DllImport("libEGL.so")] private static extern IntPtr eglCreateImageKHR(IntPtr dpy, IntPtr ctx, int target, IntPtr buffer, int[] attribs);
+    [DllImport("libEGL.so")] private static extern int eglDestroyImageKHR(IntPtr dpy, IntPtr image);
+    [DllImport("libEGL.so")] private static extern IntPtr eglGetNativeClientBufferANDROID(IntPtr buffer); // EGL_ANDROID_get_native_client_buffer：AHardwareBuffer→EGLClientBuffer 正规口
+    [DllImport("libandroid.so")] private static extern IntPtr AHardwareBuffer_fromHardwareBuffer(IntPtr env, IntPtr buffer);
+    [DllImport("libGLESv2.so")] private static extern void glEGLImageTargetTexture2DOES(int target, IntPtr image);
+    [DllImport("libEGL.so")] private static extern int eglGetError();
+    [DllImport("libEGL.so")] private static extern IntPtr eglQueryString(IntPtr dpy, int name);
+    [DllImport("libandroid.so")] private static extern void AHardwareBuffer_acquire(IntPtr buffer);
+    [DllImport("libandroid.so")] private static extern void AHardwareBuffer_release(IntPtr buffer);
+    [DllImport("libandroid.so")] private static extern void AHardwareBuffer_describe(IntPtr buffer, out AHardwareBufferDesc desc);
+    [StructLayout(LayoutKind.Sequential)]
+    private struct AHardwareBufferDesc { public uint Width, Height, Layers, Format; public ulong Usage; public uint Stride, Rfu; }
+    // —— ⑬加工帧直出屏（ImageWriter 出口）——
+    // 开：窗口面让出（RecreateOutSurface(null)）→ GL 上下文挂统计 pbuffer → 建 ImageWriter
+    // （缓冲格式按浮点可渲择路，数据空间 BT2020_PQ）→ 纹理/FBO 懒建。
+    // 每帧：DequeueInputImage → HardwareBuffer 挂 EGLImage → 两段链渲最终帧（uHdrOut=1 SDR→PQ 编码）
+    // → 水印叠画 → glFinish 保序 → QueueInputImage 上屏 → EGLImage 销毁防泄漏。
+    // 关/回退：关 writer 删纹理 FBO，回 EGL SDR 面；连续失败达限本会话不再自动重开（防抖）。
+    private void OpenWriter(Surface target)
+    {
+        try
+        {
+            RecreateOutSurface(null); // 让出窗口面（writer 缓冲直出屏，EGL 面不再参与出画）
+            if (_dpy is null || _ctx is null || _pbSurf is null || !EGL14.EglMakeCurrent(_dpy, _pbSurf, _pbSurf, _ctx))
+                throw new InvalidOperationException("pbuffer makeCurrent 失败");
+            _writer = new Android.Media.ImageWriter.Builder(target)
+                .SetHardwareBufferFormat(_writerFmt)
+                .SetDataSpace((int)Android.Hardware.DataSpaceType.Bt2020Pq)
+                .SetUsage((long)(Android.Hardware.HardwareBufferUsage.UsageGpuColorOutput | Android.Hardware.HardwareBufferUsage.UsageGpuSampledImage)) // 零拷贝：GPU 出口+采样，不带 CPU 位（真机实锤 CPU 位被 gralloc 拒）
+                .Build();
+            if (_writer is null) throw new InvalidOperationException("ImageWriter Build 返回空");
+            _writerActive = true;
+            _writerFailStreak = 0;
+            AuraLog.Info($"[Aura] 加工帧直出屏开（ImageWriter 格式={(_writerFmt == HbRgbaFp16 ? "RGBA_FP16" : "RGBA_1010102")} API={(int)Android.OS.Build.VERSION.SdkInt}）");
+        }
+        catch (Exception ex)
+        {
+            WriterFallback($"Build 失败 {ex.Message}");
+        }
+    }
+
+    private void CloseWriter(bool reopenEgl)
+    {
+        _writerActive = false;
+        try { _writer?.Close(); } catch { /* 面已废弃时 Close 竞态无害 */ }
+        _writer = null;
+        _writerImg = null;
+        DestroyWriterTarget();
+        if (reopenEgl) RecreateOutSurface(_target);
+        AuraLog.Info("[Aura] 加工帧直出屏关（回 EGL 面）");
+    }
+
+    private void WriterFallback(string reason)
+    {
+        _writerDisabled = true; // 本会话不再自动重开（老板令防抖：坏口不反复试）
+        if (_writerActive) CloseWriter(reopenEgl: true);
+        else
+        {
+            try { _writer?.Close(); } catch { }
+            _writer = null;
+            DestroyWriterTarget();
+            RecreateOutSurface(_target);
+        }
+        AuraLog.Info($"[Aura] 加工帧直出屏回退（{reason}）");
+    }
+
+    /// <summary>取本帧缓冲并挂 EGLImage 零拷贝出口（真机实锤：HDR 格式 gralloc 不给 CPU 平面，读回路径死路）。</summary>
+    private bool WriterBeginFrame()
+    {
+        Android.Media.Image? img = null;
+        try
+        {
+            img = _writer!.DequeueInputImage(); // 阻塞取图：消费端是屏合成器，释放节奏≈刷新率
+            if (img is null) throw new InvalidOperationException("DequeueInputImage 返回空");
+            _outW = Math.Max(1, img.Width);   // writer 期无 EGL 面可查，尺寸跟缓冲走
+            _outH = Math.Max(1, img.Height);
+            EnsureWriterTarget(_outW, _outH); // 纹理对象+FBO 懒建（存储跟 EGLImage 走，不再 TexImage2D）
+            EnsureWriterEglImage(img);        // 缓冲挂 EGLImage → 绑纹理 → 挂 FBO → 完整性校验
+            _writerImg = img;
+            return true;
+        }
+        catch (Exception ex)
+        {
+            if (img is not null && _writer is not null)
+            {
+                try { _writer.QueueInputImage(img); } catch { } // 防泄漏：取图后段异常把缓冲还回去
+                img = null;
+            }
+            // 格式被拒（真机实锤：FP16 Invalid format 22 / 1010102 dequeue failed，CPU 读回全死）：
+            // 换备选格式重建 writer 一次，两格式都不行才回退
+            if (!_writerFmtSwapped)
+            {
+                _writerFmtSwapped = true;
+                _writerFailStreak = 0;
+                _writerFmt = _writerFmt == HbRgbaFp16 ? HbRgba1010102 : HbRgbaFp16;
+                _writerActive = false;
+                try { _writer?.Close(); } catch { }
+                _writer = null;
+                DestroyWriterTarget();
+                AuraLog.Info($"[Aura] writer 格式换手（{(_writerFmt == HbRgbaFp16 ? "RGBA_FP16" : "RGBA_1010102")}，原格式被拒：{ex.Message}）");
+                if (_target is not null) OpenWriter(_target);
+                return false;
+            }
+            if (++_writerFailStreak >= 3) WriterFallback($"取图连续失败 {ex.Message}");
+            return false;
+        }
+    }
+
+    /// <summary>缓冲零拷贝挂载：Image→HardwareBuffer（JNI，绑定缺口）→AHardwareBuffer→EGLImage→纹理→FBO。</summary>
+    private void EnsureWriterEglImage(Android.Media.Image img)
+    {
+        DestroyWriterEglImage(); // 上一帧残留先清（正常时 EndFrame 已销毁，防串帧）
+        if (_imgGetHbMid == IntPtr.Zero)
+        {
+            var cls = JNIEnv.FindClass("android/media/Image");
+            _imgGetHbMid = JNIEnv.GetMethodID(cls, "getHardwareBuffer", "()Landroid/hardware/HardwareBuffer;");
+            JNIEnv.DeleteGlobalRef(cls);
+        }
+        if (_imgGetHbMid == IntPtr.Zero) throw new InvalidOperationException("JNI 找不到 Image.getHardwareBuffer");
+        IntPtr hbObj = JNIEnv.CallObjectMethod(img.Handle, _imgGetHbMid);
+        if (hbObj == IntPtr.Zero) throw new InvalidOperationException("缓冲无 HardwareBuffer（设备拒绝）");
+        _writerHb = Java.Lang.Object.GetObject<Android.Hardware.HardwareBuffer>(hbObj, JniHandleOwnership.TransferLocalRef); // Java 引用持有防 GC
+        if (_writerHb is null) throw new InvalidOperationException("HardwareBuffer 包装失败");
+        IntPtr native = AHardwareBuffer_fromHardwareBuffer(JNIEnv.Handle, _writerHb.Handle);
+        if (native == IntPtr.Zero) throw new InvalidOperationException("AHardwareBuffer 转换失败");
+        AHardwareBuffer_acquire(native); // EGLImage 存续期显式持有，queue 后 release
+        _writerHbNative = native;
+        if (_eglDpyNative == IntPtr.Zero)
+        {
+            _eglDpyNative = (IntPtr)((Android.Opengl.EGLObjectHandle)_dpy!).NativeHandle; // Java 侧 display 原生指针实锤值
+            if (_eglDpyNative == IntPtr.Zero) _eglDpyNative = eglGetDisplay(IntPtr.Zero);
+        }
+        // 规范实锤（EGL_ANDROID_image_native_buffer.txt）：EGL_NATIVE_BUFFER_ANDROID 的 <buffer> 必须是 ANativeWindowBuffer*；
+        // AHardwareBuffer 必须经 eglGetNativeClientBufferANDROID（EGL_ANDROID_get_native_client_buffer）转 EGLClientBuffer 再挂，
+        // 直接把 AHardwareBuffer* 当 ClientBuffer 传=指针类型错，eglCreateImageKHR 必失败（真机实锤）。
+        IntPtr clientBuf = eglGetNativeClientBufferANDROID(native);
+        if (clientBuf == IntPtr.Zero)
+        {
+            int cerr = eglGetError();
+            AuraLog.Info($"[Aura] writer ClientBuffer 转换失败（err=0x{cerr:X}，eglGetNativeClientBufferANDROID）");
+            throw new InvalidOperationException("eglGetNativeClientBufferANDROID 失败");
+        }
+        _writerEglImage = eglCreateImageKHR(_eglDpyNative, IntPtr.Zero, EglNativeBufferAndroid, clientBuf, new[] { EglNone });
+        if (_writerEglImage == IntPtr.Zero)
+        {
+            int err = eglGetError();
+            AHardwareBufferDesc d;
+            AHardwareBuffer_describe(native, out d);
+            IntPtr ext = eglQueryString(_eglDpyNative, EglExtensions);
+            string exts = ext != IntPtr.Zero ? global::System.Runtime.InteropServices.Marshal.PtrToStringAnsi(ext) ?? "" : "";
+            bool hasNb = exts.Contains("EGL_ANDROID_image_native_buffer");
+            bool hasKhr = exts.Contains("EGL_KHR_image");
+            bool hasNcb = exts.Contains("EGL_ANDROID_get_native_client_buffer");
+            AuraLog.Info($"[Aura] writer EGLImage 失败（err=0x{err:X} buf={d.Width}x{d.Height} fmt={d.Format} usage=0x{d.Usage:X} stride={d.Stride} native_buffer扩展={hasNb} KHR_image={hasKhr} get_native_client_buffer={hasNcb}）");
+        }
+        if (_writerEglImage == IntPtr.Zero) throw new InvalidOperationException("eglCreateImageKHR 失败");
+        GLES20.GlBindTexture(GLES20.GlTexture2d, _writerTex);
+        glEGLImageTargetTexture2DOES(GLES20.GlTexture2d, _writerEglImage); // 纹理存储=缓冲本体，零拷贝
+        GLES20.GlBindFramebuffer(GlFramebuffer, _writerFbo);
+        GLES20.GlFramebufferTexture2D(GlFramebuffer, GlColorAttachment0, GLES20.GlTexture2d, _writerTex, 0);
+        if (GLES20.GlCheckFramebufferStatus(GlFramebuffer) != GlFramebufferComplete)
+        {
+            GLES20.GlBindFramebuffer(GlFramebuffer, 0);
+            throw new InvalidOperationException("EGLImage FBO 不完整（格式不可渲）");
+        }
+    }
+
+    private void DestroyWriterEglImage()
+    {
+        if (_writerEglImage != IntPtr.Zero && _eglDpyNative != IntPtr.Zero)
+        {
+            try { eglDestroyImageKHR(_eglDpyNative, _writerEglImage); } catch { }
+        }
+        _writerEglImage = IntPtr.Zero;
+        if (_writerHbNative != IntPtr.Zero) { try { AHardwareBuffer_release(_writerHbNative); } catch { } _writerHbNative = IntPtr.Zero; }
+        try { _writerHb?.Dispose(); } catch { }
+        _writerHb = null;
+    }
+
+    /// <summary>渲染完排队上屏：glFinish 保序 → queue 还缓冲 → 销毁 EGLImage（所有权交还合成器）。</summary>
+    private void WriterEndFrame()
+    {
+        Android.Media.Image? img = _writerImg;
+        try
+        {
+            if (_writer is null || img is null) return;
+            GLES20.GlFinish(); // 保序：渲染完才交合成器
+            _writer.QueueInputImage(img);
+            _writerImg = null;
+            _writerFailStreak = 0;
+        }
+        catch (Exception ex)
+        {
+            _writerImg = null;
+            try { if (img is not null && _writer is not null) _writer.QueueInputImage(img); } catch { } // 异常帧也还缓冲
+            AuraLog.Info($"[Aura] writer 排队异常（{ex.Message}）");
+            if (++_writerFailStreak >= 3) WriterFallback($"排队失败 {ex.Message}");
+        }
+        finally
+        {
+            DestroyWriterEglImage(); // queue 后销毁：GL 引用释放，缓冲本体由 BufferQueue 持有
+            GLES20.GlBindFramebuffer(GlFramebuffer, 0);
+        }
+    }
+
+    private int _writerW, _writerH;
+    private void EnsureWriterTarget(int w, int h)
+    {
+        if (_writerFbo != 0 && _writerW == w && _writerH == h) return;
+        DestroyWriterTarget();
+        int[] t = new int[1];
+        GLES20.GlGenTextures(1, t, 0);
+        _writerTex = t[0];
+        GLES20.GlBindTexture(GLES20.GlTexture2d, _writerTex);
+        GLES20.GlTexParameteri(GLES20.GlTexture2d, GLES20.GlTextureMinFilter, GLES20.GlLinear);
+        GLES20.GlTexParameteri(GLES20.GlTexture2d, GLES20.GlTextureMagFilter, GLES20.GlLinear);
+        GLES20.GlTexParameteri(GLES20.GlTexture2d, GLES20.GlTextureWrapS, GLES20.GlClampToEdge);
+        GLES20.GlTexParameteri(GLES20.GlTexture2d, GLES20.GlTextureWrapT, GLES20.GlClampToEdge);
+        // 存储不在此分配：纹理由 EGLImage（writer 缓冲本体）供装，每帧挂载（零拷贝）
+        int[] f = new int[1];
+        GLES20.GlGenFramebuffers(1, f, 0);
+        _writerFbo = f[0];
+        GLES20.GlBindFramebuffer(GlFramebuffer, 0);
+        _writerW = w; _writerH = h;
+    }
+
+    private void DestroyWriterTarget()
+    {
+        DestroyWriterEglImage();
+        if (_writerFbo != 0) { try { GLES20.GlDeleteFramebuffers(1, new[] { _writerFbo }, 0); } catch { } _writerFbo = 0; }
+        if (_writerTex != 0) { try { GLES20.GlDeleteTextures(1, new[] { _writerTex }, 0); } catch { } _writerTex = 0; }
+    }
+
+#pragma warning restore CA1416
     private void TeardownGl()
     {
         try
@@ -2318,8 +2280,11 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
             FreeStageResources(); // 加工共享内存与 GL 对象（幂等，异常路径已释放则空跑）
             _watermark.Shutdown(); // 水印 GL 对象退场（幂等）
             DestroyDnTargets();    // 时域降噪历史帧退场（画质增强批 2026-12-08，幂等）
-            DestroySrResources();  // ⑳超分链目标退场（设备自适应批，幂等）
-            DestroyMcResources();  // ㉑MEMC 资源退场（设备自适应批，幂等）
+            DestroyHdrMidTarget(); // HDR 改道中间目标退场（幂等）
+            try { _writer?.Close(); } catch { } // 加工帧直出屏退场（幂等）
+            _writer = null;
+            _writerActive = false;
+            DestroyWriterTarget();
             if (_dpy is null) return;
             if (_outSurface is not null) EGL14.EglDestroySurface(_dpy, _outSurface);
             if (_ctx is not null) EGL14.EglDestroyContext(_dpy, _ctx);

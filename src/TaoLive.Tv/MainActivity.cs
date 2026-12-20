@@ -2064,7 +2064,6 @@ public partial class MainActivity : Activity
                 _epgMarquee.TranslationX = _epgScrollX;
             }
         }
-
     }
 
     private void AttachSurfaceIfShown()

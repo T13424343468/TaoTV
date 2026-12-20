@@ -1,6 +1,7 @@
 ﻿extern alias l3session;
 
 using TaoLive.Contracts;
+using Playback = TaoLive.Playback;
 using Xunit;
 using L3PlaybackSession = l3session::TaoLive.Session.PlaybackSession;
 

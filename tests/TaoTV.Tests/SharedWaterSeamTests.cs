@@ -1,9 +1,10 @@
 extern alias l3session;
 
 using Xunit;
+using Playback = TaoLive.Playback;
 using L3Standby = l3session::TaoLive.Session.Standby;
 
-namespace TaoLive.Tests;
+namespace TaoTV.Tests;
 
 /// <summary>
 /// 共享水接缝 ±0.1 秒与无感知喂水回归（老板 2026-12-11 令「接缝 ±0.1 秒」「无感知」）：

@@ -41,6 +41,10 @@ public sealed class AuraVideoEngine
     /// 静态注入（仿 SetDisplayTarget 风格）：管线逐帧套用，Standard=映射产出原样直出，不调=零差异。</summary>
     public static AuraQualityPreset QualityPreset { get; private set; } = AuraQualityPreset.Standard;
 
+    /// <summary>HDR 屏探测值（2026-12-20 老板令「SDR转HDR常开底座」直连口）：常开底座只认
+    /// 驱动 PQ 输出支持+HDR 屏两项探测，不再经旧判档阶梯转手——判档哪环落假都不拖累底座。</summary>
+    public static bool HdrScreenDetected => Current._caps.HdrScreen;
+
     /// <summary>档位变更通知（2026-12-08 老板令「档位旋钮必须即时生效」）：管线订阅，
     /// 切档下一帧立即换参数（源质=立即直出；加工档=立即重算），不等统计周期。</summary>
     public static event Action<AuraQualityPreset>? PresetChanged;
@@ -77,7 +81,7 @@ public sealed class AuraVideoEngine
     public static void SetSourceColorSpace(int colorSpace) => System.Threading.Volatile.Write(ref _sourceColorSpace, colorSpace);
 
     /// <summary>播放缓冲存货（毫秒，⑱缓冲水位联动，2026-12-08 老板令 21 项）：内核缓冲快照灌入，
-    /// 管线消费判插帧让路；0=无读数（不判低水位，防误降）。</summary>
+    /// 留作水位联动判据（超分插帧链已删）；0=无读数（不判低水位，防误降）。</summary>
     private static long _bufferLevelMs;
     public static long BufferLevelMs => System.Threading.Volatile.Read(ref _bufferLevelMs);
     public static void SetBufferLevelMs(long ms) => System.Threading.Volatile.Write(ref _bufferLevelMs, ms);
@@ -91,7 +95,7 @@ public sealed class AuraVideoEngine
     public static int DisplayH { get; private set; } = 720;
 
     /// <summary>设备屏幕真实刷新率（系统实读支持档最大值，无人为上限，165Hz 也照追；
-    /// 插帧目标与画质读数取数口，同令）。</summary>
+    /// 画质读数取数口，同令）。</summary>
     public static float DisplayRefresh { get; private set; } = 60f;
 
     /// <summary>屏幕目标已由宿主首装账灌入（DeviceCaps 首装读一次落盘口径，老板 2026-12-04 令
@@ -167,7 +171,7 @@ public sealed class AuraVideoEngine
             var disp = activity.WindowManager?.DefaultDisplay;
             if (disp is { } d) maxRefresh = d.RefreshRate; // 兜底=当前刷新率（主路径走宿主首装账直灌）
             if (maxRefresh > 0) DisplayRefresh = maxRefresh;
-            // 超分输出目标=屏幕真实分辨率（无人为上限，8K 屏也照追）
+            // 输出目标=屏幕真实分辨率（无人为上限，8K 屏也照追）
             AuraVideoPipeline.StageOutW = DisplayW;
             AuraVideoPipeline.StageOutH = DisplayH;
         }
@@ -247,17 +251,6 @@ public sealed class AuraVideoEngine
         {
             AuraLog.Info($"[Aura] 视频挂点创建失败降级直出：{ex.Message}");
             return null;
-        }
-    }
-
-    /// <summary>功耗看门狗（方案 07-1：超预算自动降级 局部→全局→旁路直出）。帧耗时超预算时调用。</summary>
-    public void ReportOverBudget()
-    {
-        var next = AuraTierPolicy.Downgrade(_tier);
-        if (next != _tier)
-        {
-            _tier = next;
-            AuraLog.Info($"[Aura] 功耗超预算降级 → {_tier}");
         }
     }
 }
