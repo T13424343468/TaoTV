@@ -40,14 +40,14 @@ internal sealed class AuraVideoPipeline : IAuraVideoSink
     private const int EglGreenSize = 0x3023;  // ⑫10-bit：G 分量最小尺寸
     private const int EglBlueSize = 0x3022;   // ⑫10-bit：B 分量最小尺寸
     private const int EglAlphaSize = 0x3021;  // ⑫10-bit：A 分量最小尺寸（RGBA1010102）
-    private const int EglExtensions = 0x3053;                       // ⑫三级择路：扩展串查询
+    private const int EglExtensions = 0x3055;                       // ⑫三级择路：扩展串查询
     private const int EglColorComponentType = 0x333B;               // ⑫16F：分量类型属性（EGL_EXT_pixel_format_float）
     private const int EglColorComponentTypeFloat = 0x333D;          // ⑫16F：浮点分量类型值
     private const int EglContextClientVersion = 0x3098;
     private const int EglWidth = 0x3057;
     private const int EglHeight = 0x3056;
     private const int EglGlColorspace = 0x309D;              // ⑬真 HDR：EGL_GL_COLORSPACE
-    private const int EglGlColorspaceBt2020Pq = 0x309A;      // ⑬真 HDR：BT2020_PQ 色彩空间（EGL_EXT_gl_colorspace_bt2020_pq）
+    private const int EglGlColorspaceBt2020Pq = 0x3340;      // ⑬真 HDR：BT2020_PQ 色彩空间（EGL_EXT_gl_colorspace_bt2020_pq）
     private const int GlNearest = 0x2600;                    // ㉑MEMC：矢量网格 NEAREST 采样
 
     // 统计通道分辨率（短板补齐批五刀：读回链与采样链分离——局部映射采样图按档位自适应，
