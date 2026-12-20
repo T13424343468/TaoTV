@@ -566,7 +566,7 @@ print(next((t for t in tiers if t <= m*0.7), 1) * 1_000_000)" 2>/dev/null || ech
 # 全台定档：候选台=预置库首源非 ysp 的卫视（ysp 源云上 IP 被封必 403，选了必红——预置库实查 37 卫视
 # 中 28 台首源 ysp，非 ysp 仅 9 台，其中 EPG 可查且可预约的候选池=浙江卫视[cztv 已实弹验证]/
 # 河北4K[hebtv 直连]/贵州卫视[gzstv 直连]）。逐台拉 CNTV 节目单，全台范围选「起等+时长」最小者
-# （=最早结束的可预约档），总等待上限 90 分钟（120 分钟预算 − 前置段约12分钟 − 收口约3分钟）；
+# （=最早结束的可预约档），总等待+时长上限 150 分钟（240 分钟预算 − 前置段约12分钟 − 收口约10分钟）；
 # 不是单看时长——短档开在两小时后不如长档 5 分钟后开。UI 按「HH:mm – HH:mm」Range 文本匹配
 # 该档卡片点其「预约录制」钮；API 失败/列表滚尽未现/匹配失败一律回退「首个可预约档」旧路径，
 # 选档问题不记红（软件零改动）。
@@ -593,7 +593,7 @@ try:
         if st <= now: continue
         total = (st - now) + (et - st)
         if near is None: near = (st, et, total)
-        if total <= 5400 and (best is None or total < best[0]):
+        if total <= 9000 and (best is None or total < best[0]):
             best = (total, st, et)
     if best: print(best[1], best[2])
     elif near:
@@ -1121,8 +1121,8 @@ NOW_EPOCH=$(adb shell date +%s | tr -d '\r')
 WAITSEC=$(( START_EPOCH - 90 - NOW_EPOCH ))
 # 起等上界闸（Run#50019327703 防呆：兜底路径「首个可预约档」无 90 分钟上界，极端情况真实等待
 # 拖到 job 超时一轮白烧 2 小时——起等超 90 分钟上限如实记红快败，不陪烧）
-if [ -n "$START_EPOCH" ] && [ "$WAITSEC" -gt 5400 ]; then
-  red S8 "预约档起等 ${WAITSEC}s 超 90 分钟上限（兜底首档过远），如实记红不陪烧"
+if [ -n "$START_EPOCH" ] && [ "$WAITSEC" -gt 9000 ]; then
+  red S8 "预约档起等 ${WAITSEC}s 超 150 分钟上限（兜底首档过远），如实记红不陪烧"
   echo "LEDGER[S8]: $(ledger_dump | tr '\n' ' ' | head -c 700)"
   shot diag-S8-far-slot; evd S8; return 0
 fi
