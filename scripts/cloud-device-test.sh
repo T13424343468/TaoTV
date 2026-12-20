@@ -591,7 +591,7 @@ try:
     near = None
     for e in (d.get(code, {}) or {}).get('program', []):
         st, et = int(e['st']), int(e['et'])
-        if st <= now: continue
+        if st <= now or et <= st: continue  # et<=st 简并档（Run#50627183932 PICK 22:15–22:15 疑）不参与选档
         wait = st - now
         total = wait + (et - st)
         if near is None: near = (st, et, wait, total)
@@ -657,7 +657,11 @@ book_short_or_first(){
   fi
   if [ -n "$TARGET" ]; then
     # TARGET 格式：code 频道名 st et（全台选档，2026-12-18 老板令）
-    local _rest; _rest="${TARGET#* }"; CH="${_rest%% *}"; _rest="${_rest#* }"
+    # Run#50627183932 实锤：pair 是「code:频道名」冒号单 token，旧解析按「code 频道名 st et」
+    # 切空格——CH 吃到 st 纪元（按纪元名找台必 MISS）、ST=ET=et（RNG 拼成「22:15 – 22:15」），
+    # 短档路径再次回退首档。改按首个空格拆 pair，CH 取冒号后台名，ST/ET 取余下两段
+    local _pair="${TARGET%% *}" _rest="${TARGET#* }"
+    CH="${_pair#*:}"
     ST="${_rest% *}"; ET="${_rest#* }"
     # Run#50612108854 全量趟实锤：date -u 把北京时刻格式化成 UTC（16:11→08:11），UI 行文本
     # 永不匹配→滚动 12 轮必落空回退首档，短档路径从未真正命中——改按 Asia/Shanghai 格式化
