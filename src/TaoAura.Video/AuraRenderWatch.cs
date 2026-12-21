@@ -24,7 +24,7 @@ internal sealed class AuraRenderWatch
     public bool RecordFailure()
     {
         _failStreak++;
-        return _failStreak >= FailLimit;
+        return _failStreak == FailLimit; // 恰达限报一次（原 >= 达限后每帧重报=刷屏，2026-12-20 TCL 实锤）
     }
 
     /// <summary>出口恢复（换面成功/上屏成功）：清失败账，间歇性失败不误伤。</summary>

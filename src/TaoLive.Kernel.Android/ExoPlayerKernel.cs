@@ -1390,6 +1390,14 @@ public sealed class ExoPlayerKernel : KernelBase, IPlayerKernel, IPlayerKernelEx
     /// <summary>已对屏档位（读数口径=实际对屏要的档位值；0=未对过）。</summary>
     public float AppliedFrameRate => _frameRateMatcher?.AppliedRate ?? 0f;
 
+    /// <summary>实测内容帧率（读数口径 2026-12-21 老板令「显示=真实源帧率×整数倍数」取数口，常规线 32772570 同步）：
+    /// 匹配器窗满评估沿更新（≈2 秒一拍），掉帧时实测值下降=读数掉到屏率下面现形；0=未探得。</summary>
+    public float MeasuredContentRate => _frameRateMatcher?.LastMeasuredRate ?? 0f;
+
+    /// <summary>源标称基准（读数倍数锁定取数口，2026-12-21 老板令：屏60、源25、只解出23→显示46）：
+    /// 匹配器实测沿只升不降，掉帧不降基准=倍数不重算；换源清账重立；0=未探得。</summary>
+    public float ContentBaselineRate => _frameRateMatcher?.BaselineRate ?? 0f;
+
     /// <summary>解码真实出帧计数（2026-12-21 读数口径统一）：只数 Media3 帧元数据回调（解码器真实出帧节奏），
     /// 引擎沿不计——引擎沿随屏刷新走（50/60Hz），混进出帧账=引擎档读数拿屏率冒充内容帧率（老板实机实锤：
     /// 引擎档读 50、源质档读 25，同一个数两个意思）。</summary>

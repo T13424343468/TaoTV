@@ -48,6 +48,15 @@ public sealed class FrameRateMatcher
     /// <summary>已对屏档（诊断读数；0=未对过）。</summary>
     public float AppliedRate => _appliedRate;
 
+    /// <summary>实测内容帧率（读数口径 2026-12-21 老板令「显示=真实源帧率×整数倍数」取数口）：
+    /// 窗满评估沿更新（≈2 秒一拍），不受对屏下限/滞回影响——掉帧时实测值下降，读数上现形；0=未探得。</summary>
+    public float LastMeasuredRate { get; private set; }
+
+    /// <summary>源标称基准（读数倍数锁定取数口，2026-12-21 老板令：屏60、源25、只解出23→显示23×2=46）：
+    /// 实测沿只升不降——掉帧只降实测不降基准，倍数不随掉帧重算，显示=实测×锁定倍数直接现形；
+    /// 换源 ResetProbe 清账重立（同源真帧率不变，只升不降无漂移）。</summary>
+    public float BaselineRate { get; private set; }
+
     /// <summary>最近一次对屏要档的窗内构成诊断（仅切档沿更新；空串=尚无）：
     /// 窗内同戳对（0 间隔）条数、有效间隔最小/最大（us）、算出档位。</summary>
     public string LastEvalDebug { get; private set; } = string.Empty;
@@ -84,6 +93,7 @@ public sealed class FrameRateMatcher
         _intervalHead = 0;
         _candidateRate = 0f;
         _candidateSinceMs = -1;
+        BaselineRate = 0f;   // 换源重立基准：新源真帧率不同，旧基准不残留
     }
 
     /// <summary>挂面沿重放：新 Surface 不继承旧面档位，已对屏档立即重放（幂等）。</summary>
@@ -94,6 +104,8 @@ public sealed class FrameRateMatcher
     private void Evaluate(double rate)
     {
         if (rate <= 0 || double.IsNaN(rate) || double.IsInfinity(rate)) return;
+        LastMeasuredRate = (float)rate; // 实测内容帧率（读数取数口）：评估沿即更新，不受对屏下限/滞回影响
+        if (rate > BaselineRate) BaselineRate = (float)rate;   // 源标称基准只升不降（掉帧不降基准，倍数锁定不重算）
         // 对屏要档下限（2026-12-21 老板实机实锤）：低于 50Hz 的档不对屏不降档——
         // 对屏要 25Hz 把屏锁到 25Hz 低刷=频闪病根；候选账清掉，已对屏档保留。
         if (rate < MinApplyRateHz)

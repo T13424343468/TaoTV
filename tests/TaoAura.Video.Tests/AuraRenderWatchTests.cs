@@ -49,6 +49,6 @@ public class AuraRenderWatchTests
         var watch = new AuraRenderWatch();
         for (int i = 0; i < AuraRenderWatch.FailLimit; i++) watch.RecordFailure();
         for (int i = 0; i < AuraRenderWatch.NullReportLoops; i++) watch.RecordNullLoop();
-        Assert.True(watch.RecordFailure(), "摘面账满不影响失败账已达限的判定");
+        Assert.False(watch.RecordFailure(), "摘面账满不影响失败账已达限的判定；且达限后不重复上报（只报一次不刷屏，2026-12-20 TCL 实锤口径）");
     }
 }
